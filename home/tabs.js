@@ -17,7 +17,7 @@ function drawTabs() {
     const who = [t.agent ? agentName(t.agent) : '', t.anon ? 'anonymous' : ''].filter(Boolean).join(' · ');
     const busy = t.status === 'running' || t.status === 'queued' ? ' busy' : '';
     return `<span class="jobtab${t.id === jobs.current ? ' on' : ''}${busy}" data-tab="${t.id}" title="${escT(t.note || [t.title || 'New', who].filter(Boolean).join(' · '))}">` +
-      `<i class="${mark}"></i><b>${escT(t.title || 'New')}</b>${who ? `<small>${escT(who)}</small>` : ''}${extra}<button class="x" data-close="${t.id}" title="${t.anon ? 'Close and erase (Ctrl+W)' : busy ? 'Stop and close (Ctrl+W) · kept in Kiroku' : 'Close (Ctrl+W)'}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>`;
+      `<i class="${mark}"></i><b>${escT(t.title || 'New')}</b>${extra}<button class="x" data-close="${t.id}" title="${t.anon ? 'Close and erase (Ctrl+W)' : busy ? 'Stop and close (Ctrl+W) · kept in Kiroku' : 'Close (Ctrl+W)'}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>`;
   }).join('') : '') + '</div>' +
     '<button class="jobplus" id="jobPlus" title="Another job, side by side (Ctrl+T)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>';
   const on = nav.querySelector('.jobtab.on');

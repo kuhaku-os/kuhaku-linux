@@ -43,6 +43,7 @@ from miru_files import (
     MESH_LIMIT,
     MESH_TYPES,
     WEB_IMAGES,
+    MediaServer,
     human_size,
     kind_of,
     load_mesh,
@@ -79,6 +80,7 @@ class Miru:
         self.folder: Path | None = None  # the folder being browsed, if Miru is the Files app
         self.hidden = False
         self.cloud_mode = None  # the cloud whose setup page is showing
+        self.media: MediaServer | None = None  # started the first time a video or song is shown
         self.drives = [d["path"] for d in usb_drives()]
         self.clouds = self.cloud_places()
         self.cloud_last = self.cloud_syncs()
@@ -459,8 +461,12 @@ class Miru:
             self.load_model(path)
         elif kind == "image" and mime not in WEB_IMAGES:
             item["src"] = "miru://image?" + urllib.parse.urlencode({"p": str(path)})
-        elif kind in ("image", "video", "audio"):
+        elif kind == "image":
             item["src"] = path.as_uri()
+        elif kind in ("video", "audio"):
+            if not self.media:
+                self.media = MediaServer()
+            item["src"] = self.media.url(path)
         elif kind == "pdf":
             pages, ratio = pdf_pages(path)
             item["pages"], item["ratio"] = pages, ratio

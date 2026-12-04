@@ -4,9 +4,11 @@ Plain functions with no window code, used by miru.py and tested on their own."""
 
 import json
 import mimetypes
+import os
 import re
 import shutil
 import subprocess
+import urllib.parse
 from pathlib import Path
 
 from gi.repository import Gio, GLib
@@ -277,3 +279,95 @@ def load_mesh(path):
     for item in build if build is not None else []:
         emit(main, item.get("objectid"), mat(item.get("transform")))
     return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+
+
+class MediaServer:
+    """Plays video and sound to Miru's page from 127.0.0.1.
+
+    WebKit's sandbox hides the user's files from its player (a file:// video says "No such
+    file"), and its player will not take a custom scheme. So a small server on this computer
+    only hands out the files Miru was asked to show, by a secret token, with byte ranges so
+    the player can seek."""
+
+    def __init__(self):
+        import secrets
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.files: dict[str, Path] = {}
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_a):
+                pass
+
+            def do_HEAD(self):
+                self.serve(body=False)
+
+            def do_GET(self):
+                self.serve(body=True)
+
+            def serve(self, body):
+                path = server.files.get(self.path.strip("/").split("/")[0])
+                if not path:
+                    return self.send_error(404)
+                try:
+                    f = open(path, "rb")  # noqa: SIM115  (closed by the with below)
+                except OSError:
+                    return self.send_error(404)
+                with f:
+                    size = os.fstat(f.fileno()).st_size
+                    span = byte_range(self.headers.get("Range"), size)
+                    if span is False:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.end_headers()
+                        return
+                    start, end = span or (0, size - 1)
+                    self.send_response(206 if span else 200)
+                    self.send_header("Content-Type", mime_of(path)[0])
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(max(0, end - start + 1)))
+                    if span:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.end_headers()
+                    if not body:
+                        return
+                    f.seek(start)
+                    left = end - start + 1
+                    try:
+                        while left > 0:
+                            chunk = f.read(min(left, 1 << 20))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass  # the player seeked elsewhere or closed: normal
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd.daemon_threads = True
+        self.port = self.httpd.server_address[1]
+        self._token = secrets.token_urlsafe
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def url(self, path: Path) -> str:
+        """An address for this one file; earlier ones are forgotten so only the shown file is served."""
+        token = self._token(16)
+        self.files = {token: path}
+        return f"http://127.0.0.1:{self.port}/{token}/{urllib.parse.quote(path.name)}"
+
+
+def byte_range(header, size):
+    """(start, end) from an HTTP Range header, None for the whole file, False if it cannot be met."""
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", header or "")
+    if not m or (not m[1] and not m[2]):
+        return None
+    if m[1]:
+        start = int(m[1])
+        end = min(int(m[2]), size - 1) if m[2] else size - 1
+    else:
+        start, end = max(0, size - int(m[2])), size - 1
+    if start >= size or start > end:
+        return False
+    return start, end

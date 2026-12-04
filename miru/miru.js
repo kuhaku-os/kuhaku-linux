@@ -481,6 +481,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault(); return send({ type: 'folder' });
   }
   const media = document.querySelector('video, audio');
+  if (e.key === ' ' && media && e.target !== media) { e.preventDefault(); return media.paused ? media.play() : media.pause(); }
   if (e.key === 'Escape' || (e.key === ' ' && !media) || ((e.ctrlKey || e.metaKey) && /^[wq]$/i.test(e.key))) { e.preventDefault(); return send({ type: 'close' }); }
   if (e.key === 'ArrowRight' && !media) return send({ type: 'next' });
   if (e.key === 'ArrowLeft' && !media) return send({ type: 'prev' });

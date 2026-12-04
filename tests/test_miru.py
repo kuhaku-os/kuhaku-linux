@@ -353,6 +353,40 @@ class FileOps(TempDirCase):
         self.m.browse.assert_called_with(self.tmp, select="Photos 2")
 
 
+class MediaServing(TempDirCase):
+    """Video and sound reach WebKit's sandboxed player over 127.0.0.1, with byte ranges for seeking."""
+
+    def test_byte_range(self):
+        br = miru_files.byte_range
+        self.assertIsNone(br(None, 100))
+        self.assertEqual(br("bytes=0-", 100), (0, 99))
+        self.assertEqual(br("bytes=10-19", 100), (10, 19))
+        self.assertEqual(br("bytes=90-500", 100), (90, 99))
+        self.assertEqual(br("bytes=-10", 100), (90, 99))
+        self.assertFalse(br("bytes=100-", 100))
+
+    def test_serves_only_the_shown_file(self):
+        import urllib.error
+        import urllib.request
+
+        a, b = Path(self.tmp) / "a.mp3", Path(self.tmp) / "b.mp3"
+        a.write_bytes(bytes(range(100)))
+        b.write_bytes(b"x")
+        server = miru_files.MediaServer()
+        try:
+            old = server.url(b)
+            url = server.url(a)
+            req = urllib.request.Request(url, headers={"Range": "bytes=10-19"})
+            with urllib.request.urlopen(req) as r:
+                self.assertEqual(r.status, 206)
+                self.assertEqual(r.read(), bytes(range(10, 20)))
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(old)
+        finally:
+            server.httpd.shutdown()
+            server.httpd.server_close()
+
+
 class Page(unittest.TestCase):
     def test_page_loaded(self):
         self.assertIn("<html", miru.PAGE.lower())

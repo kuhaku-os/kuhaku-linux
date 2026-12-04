@@ -218,7 +218,7 @@ function aiPlace(p) {
       { n: 'Home uses', h: 'The AI the home screen asks.', k: 'assistant provider openai gemini grok copilot',
         c: PICK('account_home', [['', 'Claude']].concat(ready.filter((x) => x.kind !== 'claude').map((x) => [x.id, esc(x.label)])), homeUses) },
       sets.length > 1 && { n: 'Claude account', k: 'personal work subscription', c: OPT('home_set', sets.map((x) => [x.name, esc(x.name)]), home.set) },
-      { n: 'Model', k: 'opus sonnet haiku claude', c: OPT('model', [['default', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']], p.model) },
+      { n: 'Model', k: 'opus fable sonnet haiku claude', c: OPT('model', [['default', 'Default'], ['opus', 'Opus'], ['fable', 'Fable'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']], p.model) },
       { n: 'May do', h: mode === 'acceptEdits' ? 'Reads and edits files, but runs no commands.' : 'Edits, runs and installs on its own. Asks before anything that cannot be undone.',
         k: 'permissions safety careful commands', c: OPT('permission_mode', [['bypassPermissions', 'Anything'], ['acceptEdits', 'Careful']], mode) },
       { n: 'Jobs at once', h: 'How many questions are worked on together.', k: 'parallel tabs memory',

@@ -167,6 +167,11 @@ class ClaudeJobs(Home):
                 "about": "the default; most capable, for building and hard problems",
             },
             {
+                "id": "model:fable",
+                "name": jobs.model_label(seen.get("model:fable") or "claude-fable-5-2"),
+                "about": "another Claude model, for a different take on a job",
+            },
+            {
                 "id": "model:sonnet",
                 "name": jobs.model_label(seen.get("model:sonnet") or "claude-sonnet-5-5"),
                 "about": "quick and capable, for everyday jobs; lighter on your plan",

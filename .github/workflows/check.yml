@@ -41,7 +41,7 @@ jobs:
         run: KUHAKU_RELEASE=1 os/build-deb.sh
       - name: lintian
         run: lintian --fail-on error --info --display-info os/out/kuhaku_*.deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: kuhaku-deb
           path: os/out/kuhaku_*.deb

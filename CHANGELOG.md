@@ -5,6 +5,8 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-04
+
 ### New
 - **Settings, redrawn.** Settings now look like the rest of Kūhaku's design: the places on the left in three groups (You, Computer, System) under **Find a setting**, which finds any setting by name and opens nothing else (Enter asks Claude when nothing matches); one place at a time on the right, with a title, one line on how things stand, and each setting as a name, a grey hint and its control on one right edge. Switches are a square, levels a bar beneath their name, long choices a list. New places: **Battery** (the charge with the tick where it will stop, Protect the battery, Fill for a trip, the last hours and the battery's health, all in Settings now), **Network** (Wi‑Fi on or off, then networks, VPN and Bluetooth), **Storage** and **About**. Nothing was taken away.
 - **Notices, Privacy, and Language and time in Settings.** Notices: quiet for an hour, until 7:00 or always (urgent ones still show, everything waits in the list), cards without their words, how long a card stays, and any app quieted on its own. Privacy: lock when the screen goes off, lock now, the fingerprints, what the AI may do and its safety net, whether it may look through your phone, and forgetting the kept answers or the phone's last picture. Language and time: keyboard layouts (Alt+Shift moves between them) beside the clock and time zone.

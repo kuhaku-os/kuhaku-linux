@@ -7,7 +7,7 @@
   <project_license>MIT</project_license>
   <developer id="space.kuhaku"><name>Kūhaku</name></developer>
   <url type="homepage">https://www.kuhaku.space/tegami/</url>
-  <url type="vcs-browser">https://github.com/rudolfkrcmar/kuhaku-linux</url>
+  <url type="vcs-browser">https://github.com/kuhaku-os/kuhaku-linux</url>
   <launchable type="desktop-id">space.kuhaku.Tegami.desktop</launchable>
   <description>
     <p>Tegami opens on the few letters that need you today, in the order to read them. The rest sorts itself into Important, Purchases, Updates and Newsletters.</p>

@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEV="$(pwd)"
-REPO="${KUHAKU_REPO:-rudolfkrcmar/kuhaku-linux}"
+REPO="${KUHAKU_REPO:-kuhaku-os/kuhaku-linux}"
 SITE="${KUHAKU_SITE_DIR:-$HOME/Projects/kuhaku-site}"
 VERSION="$(cat VERSION)"
 DRY=; [ "${1:-}" = "--dry-run" ] && DRY=1

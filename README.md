@@ -1,6 +1,6 @@
 # Kūhaku (空白)
 
-[![check](https://github.com/rudolfkrcmar/kuhaku-linux/actions/workflows/check.yml/badge.svg)](https://github.com/rudolfkrcmar/kuhaku-linux/actions/workflows/check.yml)
+[![check](https://github.com/kuhaku-os/kuhaku-linux/actions/workflows/check.yml/badge.svg)](https://github.com/kuhaku-os/kuhaku-linux/actions/workflows/check.yml)
 
 *"Blank space."* A calm, full screen home for Claude on Linux.
 
@@ -36,7 +36,7 @@ Personal project, early and changing quickly. Some parts are tuned for specific 
 
 ## Installing
 
-The easiest way is **[kuhaku.space/download](https://www.kuhaku.space/download/)**. See also **[INSTALL.md](INSTALL.md)**: a USB stick that installs Kūhaku as the whole system, or a package that adds it to Debian 13 or Linux Mint. Downloads are on the [releases page](https://github.com/rudolfkrcmar/kuhaku-linux/releases/latest).
+The easiest way is **[kuhaku.space/download](https://www.kuhaku.space/download/)**. See also **[INSTALL.md](INSTALL.md)**: a USB stick that installs Kūhaku as the whole system, or a package that adds it to Debian 13 or Linux Mint. Downloads are on the [releases page](https://github.com/kuhaku-os/kuhaku-linux/releases/latest).
 
 `os/` holds how the package and the install image are built (`os/build-deb.sh`, `os/image/build-iso.sh`).
 

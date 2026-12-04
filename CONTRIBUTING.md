@@ -5,7 +5,7 @@ Thank you for wanting to help. Kūhaku is small on purpose: calm screens, few se
 ## Getting started
 
 ```sh
-git clone https://github.com/rudolfkrcmar/kuhaku-linux ~/Projects/kuhaku-linux
+git clone https://github.com/kuhaku-os/kuhaku-linux ~/Projects/kuhaku-linux
 cd ~/Projects/kuhaku-linux
 git config core.hooksPath dev/hooks      # dev/check quick before every commit
 git config blame.ignoreRevsFile .git-blame-ignore-revs

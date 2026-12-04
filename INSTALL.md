@@ -11,7 +11,7 @@ There are two ways in:
 
 **You need:** a 64-bit Intel or AMD computer, a USB stick of 8 GB or more, an internet connection (Wi‑Fi is fine), and about 20 minutes.
 
-1. **Download** `kuhaku-amd64.iso` from the [latest release](https://github.com/rudolfkrcmar/kuhaku-linux/releases/latest).
+1. **Download** `kuhaku-amd64.iso` from the [latest release](https://github.com/kuhaku-os/kuhaku-linux/releases/latest).
    To check it arrived whole, compare its checksum with `SHA256SUMS` in the same release (`sha256sum kuhaku-amd64.iso`).
 2. **Write it to the stick.** This erases the stick.
    - Any system: [balenaEtcher](https://etcher.balena.io): choose the file, choose the stick, Flash.
@@ -36,7 +36,7 @@ There are two ways in:
    ```sh
    curl -fsSL https://www.kuhaku.space/install.sh | sh
    ```
-   It downloads the latest package and installs it with apt. Or by hand: download `kuhaku_all.deb` from the [latest release](https://github.com/rudolfkrcmar/kuhaku-linux/releases/latest) and run `sudo apt install ./kuhaku_all.deb`.
+   It downloads the latest package and installs it with apt. Or by hand: download `kuhaku_all.deb` from the [latest release](https://github.com/kuhaku-os/kuhaku-linux/releases/latest) and run `sudo apt install ./kuhaku_all.deb`.
 2. Log out. On the login screen choose the **Kūhaku** session, and log in.
 3. Kūhaku sets itself up in `~/.local/share/kuhaku`, installs Claude Code and shows **First steps**, one page with the installer's choices: sign in to Claude (and OpenAI or Gemini, if you like), how freely it works, and video formats. It shows once; it stays in Settings → Updates.
 
@@ -54,4 +54,4 @@ The system (Debian) updates itself quietly. Kūhaku updates come as new releases
 
 ## Something wrong?
 
-Open an [issue](https://github.com/rudolfkrcmar/kuhaku-linux/issues). The installer keeps its log in `/var/log/kuhaku-install.log`.
+Open an [issue](https://github.com/kuhaku-os/kuhaku-linux/issues). The installer keeps its log in `/var/log/kuhaku-install.log`.

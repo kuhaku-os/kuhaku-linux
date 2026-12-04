@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Kūhaku
-Source: https://github.com/rudolfkrcmar/kuhaku-linux
+Source: https://github.com/kuhaku-os/kuhaku-linux
 Comment: The full list of bundled components, with their license texts, is in
  /usr/share/kuhaku/app/THIRD_PARTY_NOTICES.md. Mado uses PyQt6 and Qt WebEngine
  from Debian (GPL-3.0); they are not bundled.

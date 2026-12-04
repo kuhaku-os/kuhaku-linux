@@ -7,7 +7,7 @@
   <project_license>MIT</project_license>
   <developer id="space.kuhaku"><name>Kūhaku</name></developer>
   <url type="homepage">https://www.kuhaku.space/miru/</url>
-  <url type="vcs-browser">https://github.com/rudolfkrcmar/kuhaku-linux</url>
+  <url type="vcs-browser">https://github.com/kuhaku-os/kuhaku-linux</url>
   <launchable type="desktop-id">space.kuhaku.Miru.desktop</launchable>
   <description>
     <p>Miru shows a folder as a quiet list, with your places on the left, and opens everything right there.</p>

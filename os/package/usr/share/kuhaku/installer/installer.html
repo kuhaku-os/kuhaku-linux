@@ -1,0 +1,299 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Install Kūhaku</title>
+<style>
+  :root { --bg:#f7f4f1; --fg:#111111; --muted:#666666; --faint:rgba(17,17,17,.08); --accent:#e0301e; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
+               font-family:'Inter Variable','Inter',system-ui,sans-serif; font-weight:300; -webkit-font-smoothing:antialiased; }
+  button, input { font:inherit; }
+  [hidden] { display:none !important; }
+  .screen { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; animation:rise .6s cubic-bezier(.2,.7,.2,1) both; }
+  @keyframes rise { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+  .col { width:min(760px, 86vw); }
+  .kicker { font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); margin-bottom:28px; }
+  h1 { margin:0 0 24px; font-size:clamp(40px, 5.6vw, 72px); font-weight:200; letter-spacing:-.035em; line-height:1.05; }
+  p { font-size:20px; line-height:1.55; margin:0 0 18px; }
+  .quiet { color:var(--muted); }
+  .row { display:flex; align-items:stretch; gap:18px; margin:22px 0; }
+  .row .line { width:1.5px; background:var(--accent); flex-shrink:0; }
+  .row input { flex:1; border:0; outline:none; background:none; font-size:26px; font-weight:200; color:var(--fg); caret-color:var(--accent); padding:4px 0; }
+  .row input::placeholder { color:var(--muted); opacity:.6; }
+  .acts { display:flex; gap:34px; align-items:center; margin-top:44px; }
+  .go { border:0; background:none; cursor:pointer; padding:0 0 4px; font-size:19px; color:var(--fg); border-bottom:1.5px solid var(--accent); }
+  .go:disabled { opacity:.35; cursor:default; }
+  .soft { border:0; background:none; cursor:pointer; padding:0; font-size:17px; color:var(--muted); }
+  .soft:hover { color:var(--fg); }
+  .why { color:var(--accent); font-size:15px; min-height:1.4em; }
+  .drive { font-size:26px; font-weight:200; margin:6px 0 14px; }
+  .work { display:flex; align-items:center; gap:20px; }
+  .work { cursor:pointer; }
+  .detail { font:13px/1.6 "JetBrains Mono", monospace; color:#777; white-space:pre-wrap; margin:22px 0 0; max-height:40vh; overflow:auto; }
+  .since { color:#aaa; margin-left:12px; font-size:.7em; }
+  .work .line { width:1.5px; height:40px; background:var(--accent); animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.15 } }
+  .work .what { font-size:30px; font-weight:200; }
+  .bar { height:1.5px; background:var(--faint); margin:40px 0 14px; position:relative; }
+  .bar i { position:absolute; left:0; top:0; bottom:0; background:var(--accent); width:0; transition:width .6s; }
+  .steps { display:flex; gap:24px; font-size:14px; color:var(--muted); }
+  .steps span.on { color:var(--fg); }
+  .steps span.done { color:var(--muted); opacity:.5; }
+  .modes { display:flex; flex-direction:column; gap:22px; margin:30px 0 0; }
+  .mode { display:flex; gap:18px; align-items:stretch; border:0; background:none; text-align:left; cursor:pointer; padding:0; color:var(--fg); }
+  .mode .line { width:1.5px; background:var(--faint); flex-shrink:0; }
+  .mode.on .line { background:var(--accent); }
+  .mode b { display:block; font-weight:300; font-size:24px; }
+  .mode span.t { color:var(--muted); font-size:16px; line-height:1.5; }
+  .mode em { font-style:normal; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin-left:12px; }
+  .groups { display:grid; grid-template-columns:1fr 1fr; gap:48px; margin:30px 0 0; }
+  .group h2 { margin:0 0 6px; font-size:13px; font-weight:400; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); }
+  .group .note { font-size:14px; color:var(--muted); margin:0 0 16px; }
+  .apps { display:flex; flex-direction:column; gap:12px; max-height:44vh; overflow:auto; }
+  .app { display:flex; gap:14px; align-items:stretch; border:0; background:none; text-align:left; cursor:pointer; padding:0; color:var(--fg); }
+  .app .line { width:1.5px; background:var(--faint); flex-shrink:0; }
+  .app.on .line { background:var(--accent); }
+  .app:not(.on) b { color:var(--muted); }
+  .app b { display:block; font-weight:300; font-size:19px; }
+  .app span.t { color:var(--muted); font-size:14px; line-height:1.4; }
+  .app.fixed { cursor:default; }
+  .field { display:flex; align-items:baseline; gap:22px; margin:16px 0; }
+  .field label { width:130px; flex-shrink:0; font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); }
+  .field select, .field input { flex:1; min-width:0; -webkit-appearance:none; appearance:none; border:0; border-bottom:1.5px solid var(--faint);
+                                background:none; outline:none; font:inherit; font-size:22px; font-weight:200; color:var(--fg); padding:4px 0; border-radius:0; }
+  .field select { cursor:pointer; }
+  .field select:focus, .field input:focus { border-bottom-color:var(--accent); }
+  .field input { caret-color:var(--accent); }
+  .field input::placeholder { color:var(--muted); opacity:.6; }
+  .app.fixed b::after { content:'always'; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-left:10px; }
+</style></head>
+<body>
+<section class="screen" id="s-welcome"><div class="col">
+  <div class="kicker">Kūhaku</div>
+  <h1>Make this computer Kūhaku.</h1>
+  <p>Kūhaku will replace everything on this computer's drive with a calm, empty screen and one line.</p>
+  <p class="quiet" id="carryNote">It takes about ten minutes.</p>
+  <div class="acts"><button class="go" id="bBegin">Begin</button><button class="soft" id="bLook">Not now, just look around</button></div>
+</div></section>
+
+<section class="screen" id="s-place" hidden><div class="col">
+  <div class="kicker">Keyboard and language</div>
+  <h1>How do you type?</h1>
+  <p class="quiet">Choose the keyboard printed on this computer. Your password is typed with it, also on the screen where the computer starts.</p>
+  <div class="field"><label for="iKeys">Keyboard</label><select id="iKeys"></select></div>
+  <div class="field"><label for="iTry">Try it</label><input id="iTry" placeholder="Type a few letters here" spellcheck="false" autocomplete="off"></div>
+  <div class="field"><label for="iLang">Language</label><select id="iLang"></select></div>
+  <div class="field"><label for="iZone">Time zone</label><select id="iZone"></select></div>
+  <p class="quiet" id="zoneWhy" style="font-size:15px" hidden>Kūhaku could not tell where this computer is. Choose your time zone, so the clock is right.</p>
+  <p class="quiet" style="font-size:15px;margin-top:22px">Kūhaku itself speaks English. The language is for other programs, dates and numbers.</p>
+  <div class="acts"><button class="go" id="bPlace">Continue</button><button class="soft" id="bBackP">Back</button></div>
+</div></section>
+
+<section class="screen" id="s-you" hidden><div class="col">
+  <div class="kicker">You</div>
+  <h1>Your name and one password.</h1>
+  <p class="quiet">The password opens the computer when it starts. You will not be asked again after that.</p>
+  <div class="row"><span class="line"></span><input id="iName" placeholder="Your name" spellcheck="false" autocomplete="off"></div>
+  <div class="row"><span class="line"></span><input id="iPass" type="password" placeholder="Password"></div>
+  <div class="row"><span class="line"></span><input id="iPass2" type="password" placeholder="Once more"></div>
+  <div class="why" id="why"></div>
+  <div class="acts"><button class="go" id="bNext">Continue</button><button class="soft" id="bBack">Back</button></div>
+</div></section>
+
+<section class="screen" id="s-claude" hidden><div class="col">
+  <div class="kicker">Claude</div>
+  <h1>How freely may Claude work?</h1>
+  <p class="quiet">You can change this later in Settings.</p>
+  <div class="modes">
+    <button class="mode on" data-mode="bypassPermissions"><span class="line"></span><span><b>Anything, without asking<em>Recommended</em></b>
+      <span class="t">Claude edits files, runs commands, changes settings and installs things on its own. It is told to ask first before deleting anything or doing what cannot be undone. This is how Kūhaku is meant to feel.</span></span></button>
+    <button class="mode" data-mode="acceptEdits"><span class="line"></span><span><b>Careful</b>
+      <span class="t">Claude reads, searches and edits your files, but does not run commands or programs, so it cannot change settings or install anything for you.</span></span></button>
+  </div>
+  <div class="acts"><button class="go" id="bMode">Continue</button><button class="soft" id="bBackM">Back</button></div>
+</div></section>
+
+<section class="screen" id="s-apps" hidden><div class="col" style="width:min(980px, 90vw)">
+  <div class="kicker">Programs</div>
+  <h1>What would you like?</h1>
+  <p class="quiet">Choose what appears on this computer. Programs by others are fetched from their makers once you are online. Claude can add or remove any of them later.</p>
+  <div class="groups">
+    <div class="group"><h2>Made for Kūhaku</h2><p class="note">By the Kūhaku project, in its quiet design.</p><div class="apps" id="ours"></div></div>
+    <div class="group"><h2>Made by others</h2><p class="note">Free programs from their own makers.</p><div class="apps" id="theirs"></div></div>
+  </div>
+  <div class="acts"><button class="go" id="bApps">Continue</button><button class="soft" id="bBackA">Back</button></div>
+</div></section>
+
+<section class="screen" id="s-drive" hidden><div class="col">
+  <div class="kicker">The drive</div>
+  <h1>Everything on this drive will be replaced.</h1>
+  <div class="drive" id="driveName"></div>
+  <p class="quiet" id="driveNote"></p>
+  <div class="acts"><button class="go" id="bErase">Replace and install</button><button class="soft" id="bBack2">Back</button></div>
+</div></section>
+
+<section class="screen" id="s-work" hidden><div class="col">
+  <div class="kicker">Installing</div>
+  <div class="work"><span class="line"></span><span class="what" id="what">Preparing the drive</span><span class="since" id="since"></span></div>
+  <div class="bar"><i id="bar"></i></div>
+  <pre class="detail" id="detail" hidden></pre>
+  <div class="steps" id="steps"><span>Drive</span><span>Kūhaku</span><span>Start</span><span>Your things</span><span>Finish</span></div>
+</div></section>
+
+<section class="screen" id="s-done" hidden><div class="col">
+  <div class="kicker">Done</div>
+  <h1>Kūhaku is ready.</h1>
+  <p>Take out the stick, then restart. When the computer starts, type your password once.</p>
+  <div class="acts"><button class="go" id="bRestart">Restart</button></div>
+</div></section>
+
+<section class="screen" id="s-failed" hidden><div class="col">
+  <div class="kicker">Stopped</div>
+  <h1>The install did not finish.</h1>
+  <p class="quiet" id="failWhy"></p>
+  <pre class="detail" id="failDetail"></pre>
+  <div class="acts"><button class="go" id="bAgain">Try again</button><button class="soft" id="bClose">Close</button></div>
+</div></section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const send = (m) => window.webkit.messageHandlers.install.postMessage(JSON.stringify(m));
+  let known = { disk: null, carry: null }, curStep = 0, mode = 'bypassPermissions';
+  const show = (id) => { document.querySelectorAll('.screen').forEach((s) => (s.hidden = s.id !== 's-' + id)); const f = document.querySelector('#s-' + id + ' input'); if (f) f.focus(); };
+  const gb = (b) => Math.round(b / 1e9) + ' GB';
+  window.facts = (f) => {
+    known = f;
+    if (f.carry) {
+      $('carryNote').textContent = `Your files from the old system are on the stick and come along (${gb(f.carry.size) === '0 GB' ? 'under 1 GB' : gb(f.carry.size)}). It takes about ten minutes.`;
+      if (f.carry.name) $('iName').value = f.carry.name;
+    }
+    if (f.disk) { $('driveName').textContent = `${f.disk.model || 'This computer\'s drive'} · ${gb(f.disk.size)}`; }
+    else { $('driveName').textContent = 'No drive found'; $('bErase').disabled = true; }
+    place(f);
+  };
+  const driveNote = () => {
+    $('driveNote').textContent = (known.carry ? 'Your files from the old system are safe on the stick and will be copied back.'
+      : 'Copy anything you want to keep to another drive first.') + ` Time zone: ${$('iZone').value.replace(/_/g, ' ')}.`;
+  };
+  // Keyboard, language and time zone. A layout is "layout" or "layout:variant" (XKB names).
+  const KEYS = [
+    ['us', 'English (US)'], ['us:intl', 'English (US, international)'], ['gb', 'English (UK)'], ['ie', 'English (Ireland)'],
+    ['cz', 'Czech'], ['cz:qwerty', 'Czech (QWERTY)'], ['sk', 'Slovak'], ['sk:qwerty', 'Slovak (QWERTY)'], ['pl', 'Polish'],
+    ['de', 'German'], ['at', 'German (Austria)'], ['ch', 'Swiss German'], ['ch:fr', 'Swiss French'],
+    ['fr', 'French'], ['be', 'Belgian'], ['ca', 'French (Canada)'], ['es', 'Spanish'], ['latam', 'Spanish (Latin America)'],
+    ['it', 'Italian'], ['pt', 'Portuguese'], ['br', 'Portuguese (Brazil)'], ['nl', 'Dutch'],
+    ['se', 'Swedish'], ['no', 'Norwegian'], ['dk', 'Danish'], ['fi', 'Finnish'], ['is', 'Icelandic'],
+    ['hu', 'Hungarian'], ['ro', 'Romanian'], ['hr', 'Croatian'], ['si', 'Slovenian'], ['tr', 'Turkish'],
+    ['jp', 'Japanese'], ['us:dvorak', 'English (Dvorak)'], ['us:colemak', 'English (Colemak)'],
+  ];
+  const LANGS = [
+    ['en_US', 'English (US)'], ['en_GB', 'English (UK)'], ['cs_CZ', 'Čeština'], ['sk_SK', 'Slovenčina'], ['pl_PL', 'Polski'],
+    ['de_DE', 'Deutsch'], ['de_AT', 'Deutsch (Österreich)'], ['de_CH', 'Deutsch (Schweiz)'], ['fr_FR', 'Français'],
+    ['es_ES', 'Español'], ['it_IT', 'Italiano'], ['pt_PT', 'Português'], ['pt_BR', 'Português (Brasil)'], ['nl_NL', 'Nederlands'],
+    ['sv_SE', 'Svenska'], ['nb_NO', 'Norsk'], ['da_DK', 'Dansk'], ['fi_FI', 'Suomi'], ['hu_HU', 'Magyar'],
+    ['ro_RO', 'Română'], ['hr_HR', 'Hrvatski'], ['sl_SI', 'Slovenščina'], ['tr_TR', 'Türkçe'], ['ja_JP', '日本語'],
+  ];
+  // Where the time zone points: the keyboard and language most likely there (offered, not chosen for you).
+  const NEAR = { Prague: ['cz', 'cs_CZ'], Bratislava: ['sk', 'sk_SK'], Warsaw: ['pl', 'pl_PL'], Berlin: ['de', 'de_DE'],
+    Vienna: ['at', 'de_AT'], Zurich: ['ch', 'de_CH'], Paris: ['fr', 'fr_FR'], Brussels: ['be', 'fr_FR'], Madrid: ['es', 'es_ES'],
+    Rome: ['it', 'it_IT'], Lisbon: ['pt', 'pt_PT'], Sao_Paulo: ['br', 'pt_BR'], Amsterdam: ['nl', 'nl_NL'], Stockholm: ['se', 'sv_SE'],
+    Oslo: ['no', 'nb_NO'], Copenhagen: ['dk', 'da_DK'], Helsinki: ['fi', 'fi_FI'], Budapest: ['hu', 'hu_HU'],
+    Bucharest: ['ro', 'ro_RO'], Zagreb: ['hr', 'hr_HR'], Ljubljana: ['si', 'sl_SI'], Istanbul: ['tr', 'tr_TR'],
+    Tokyo: ['jp', 'ja_JP'], London: ['gb', 'en_GB'], Dublin: ['ie', 'en_GB'] };
+  // A choice already made is kept when the facts arrive late (the time zone lookup can take seconds).
+  const fill = (sel, items, on) => { if (sel.dataset.touched) on = sel.value; sel.innerHTML = ''; items.forEach(([v, t]) => { const o = document.createElement('option');
+    o.value = v; o.textContent = t; o.selected = v === on; sel.append(o); }); };
+  const place = (f) => {
+    const near = NEAR[(f.zone || '').split('/').pop()] || [];
+    const live = f.keyboard || 'us';
+    fill($('iKeys'), KEYS.some((k) => k[0] === live) ? KEYS : [[live, live], ...KEYS], live);
+    if (near[0]) [...$('iKeys').options].forEach((o) => { if (o.value === near[0] && o.value !== live) o.textContent += ' · likely here'; });
+    fill($('iLang'), LANGS, 'en_US');
+    // The zone found where the computer is; if none was found, nothing is picked: the person chooses.
+    const zones = (f.zones && f.zones.length ? f.zones : f.zone ? [f.zone] : ['UTC']);
+    fill($('iZone'), (f.zone ? [] : [['', 'Choose where you are']]).concat(zones.map((z) => [z, z.replace(/_/g, ' ').replace(/\//g, ' / ')])), f.zone || '');
+    driveNote();
+  };
+  // The chosen keyboard works at once, so the password on the next screen is typed with it.
+  $('iKeys').onchange = () => { $('iKeys').dataset.touched = 1; send({ type: 'keyboard', keys: $('iKeys').value }); $('iTry').value = ''; $('iTry').focus(); };
+  $('iZone').onchange = () => { $('iZone').dataset.touched = 1; $('zoneWhy').hidden = true; driveNote(); };
+  $('iLang').onchange = () => { $('iLang').dataset.touched = 1; };
+  place({});
+  // Programs: ours are hidden when left out (they stay installed, so nothing breaks); others are installed online.
+  const OURS = [
+    ['mado', 'Mado', 'The web, quietly. The browser.', true],
+    ['kuhaku-terminal', 'Terminal', 'A shell in Kūhaku\'s quiet design.', true],
+    ['tsukuru', 'Tsukuru', 'Make things with Claude. The code editor.'],
+    ['tegami', 'Tegami', 'Letters, even offline. Mail.'],
+    ['miru', 'Miru', 'Your files, and a previewer.'],
+    ['kansei', 'Kansei', 'Everything this computer is doing, live.'],
+  ];
+  const THEIRS = [
+    ['claude-desktop', 'Claude', 'Anthropic', 'The Claude app, next to Kūhaku.', true],
+    ['firefox-esr', 'Firefox', 'Mozilla', 'A second web browser.'],
+    ['thunderbird', 'Thunderbird', 'Mozilla', 'Mail and calendar.'],
+    ['libreoffice', 'LibreOffice', 'The Document Foundation', 'Documents, spreadsheets, slides.'],
+    ['gimp', 'GIMP', 'The GIMP team', 'Photos and pictures.'],
+    ['inkscape', 'Inkscape', 'The Inkscape project', 'Drawings and vector graphics.'],
+    ['krita', 'Krita', 'KDE', 'Painting.'],
+    ['vlc', 'VLC', 'VideoLAN', 'Plays any video or music.'],
+    ['audacity', 'Audacity', 'Audacity team', 'Records and edits sound.'],
+    ['blender', 'Blender', 'Blender Foundation', '3D models and animation.'],
+    ['freecad', 'FreeCAD', 'FreeCAD project', '3D design for making things.'],
+    ['solidcraft', 'SolidCraft', 'Tangency Labs', 'Parametric 3D design; Claude can model in it with you.'],
+    ['codecs', 'More video formats', 'Debian', 'H.264, AAC and others. Patents cover them in some countries, so the choice is yours.'],
+  ];
+  const picked = new Set([...OURS.map((a) => a[0]), ...THEIRS.filter((a) => a[4]).map((a) => a[0])]);
+  const appBtn = (id, name, text, fixed) => {
+    const b = document.createElement('button'); b.className = 'app on' + (fixed ? ' fixed' : '');
+    b.innerHTML = '<span class="line"></span><span><b></b><span class="t"></span></span>';
+    b.querySelector('b').textContent = name; b.querySelector('.t').textContent = text;
+    if (!fixed) b.onclick = () => { picked.has(id) ? picked.delete(id) : picked.add(id); b.classList.toggle('on', picked.has(id)); };
+    return b;
+  };
+  OURS.forEach(([id, n, t, fixed]) => $('ours').append(appBtn(id, n, t, fixed)));
+  THEIRS.forEach(([id, n, by, t, on]) => { const b = appBtn(id, n, by + ' · ' + t); b.classList.toggle('on', !!on); $('theirs').append(b); });
+  const hidden = () => OURS.filter((a) => !a[3] && !picked.has(a[0])).map((a) => a[0]);
+  const extra = () => THEIRS.filter((a) => picked.has(a[0])).map((a) => a[0]);
+  $('bApps').onclick = () => show('drive');
+  $('bBackA').onclick = () => show('claude');
+  $('bBegin').onclick = () => show('place');
+  $('bPlace').onclick = () => { if (!$('iZone').value) { $('zoneWhy').hidden = false; $('iZone').focus(); return; } show('you'); };
+  $('bBackP').onclick = () => show('welcome');
+  $('bLook').onclick = () => send({ type: 'close' });
+  $('bBack').onclick = () => show('place');
+  $('bBack2').onclick = () => show('apps');
+  $('bBackM').onclick = () => show('you');
+  $('bMode').onclick = () => show('apps');
+  document.querySelectorAll('.mode').forEach((b) => (b.onclick = () => {
+    mode = b.dataset.mode; document.querySelectorAll('.mode').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  $('bNext').onclick = () => {
+    const n = $('iName').value.trim(), a = $('iPass').value, b = $('iPass2').value;
+    if (!n) return ($('why').textContent = 'Write your name.');
+    if (a !== b) return ($('why').textContent = 'The two passwords are different.');
+    $('why').textContent = 'Checking…';
+    send({ type: 'check', name: n, password: a });
+  };
+  window.checked = (r) => { $('why').textContent = r.why; if (r.ok) show('claude'); };
+  ['iName', 'iPass', 'iPass2'].forEach((id, i, all) => $(id).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); i < 2 ? $(all[i + 1]).focus() : $('bNext').click(); }
+  }));
+  $('bErase').onclick = () => { stepAt = Date.now(); show('work'); send({ type: 'install', name: $('iName').value.trim(), password: $('iPass').value, mode, hide: hidden(), add: extra(),
+    keys: $('iKeys').value, lang: $('iLang').value, zone: $('iZone').value }); };
+  // What is happening right now: the last lines behind the breathing line, shown when it is clicked.
+  const lines = []; let stepAt = Date.now();
+  window.detail = (l) => { lines.push(l); if (lines.length > 200) lines.shift(); $('detail').textContent = lines.slice(-14).join('\n'); $('failDetail').textContent = lines.slice(-8).join('\n'); };
+  document.querySelector('.work').onclick = () => { $('detail').hidden = !$('detail').hidden; };
+  setInterval(() => { const s = Math.round((Date.now() - stepAt) / 1000); $('since').textContent = s >= 20 ? (s < 120 ? s + ' s' : Math.round(s / 60) + ' min') : ''; }, 1000);
+  window.step = ({ n, text }) => {
+    curStep = n; stepAt = Date.now(); $('what').textContent = text;
+    [...$('steps').children].forEach((s, i) => { s.className = i + 1 < n ? 'done' : i + 1 === n ? 'on' : ''; });
+    $('bar').style.width = Math.min(100, (n - 1) * 20) + '%';
+  };
+  window.pct = (p) => { if (curStep === 2) $('bar').style.width = (20 + p * 0.2) + '%'; };
+  window.done = () => { $('bar').style.width = '100%'; show('done'); };
+  window.failed = (why) => { $('failWhy').textContent = why; show('failed'); };
+  $('bRestart').onclick = () => send({ type: 'restart' });
+  $('bAgain').onclick = () => show('drive');
+  $('bClose').onclick = () => send({ type: 'close' });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('s-welcome').hidden) send({ type: 'close' }); });
+</script>
+</body></html>

@@ -1,0 +1,11 @@
+[Unit]
+Description=Kūhaku power savings
+Documentation=https://github.com/rudolfkrcmar/kuhaku-linux/blob/main/ARCHITECTURE.md
+After=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/kuhaku-powersave
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Keys on the keyboard that Kūhaku answers itself: display (F7), notices (F9), talk (F10),
+# apps (Super+Space: find an app and start it, like Spotlight),
+# overview (a mouse button set to show the open apps as cards).
+f="${XDG_STATE_HOME:-$HOME/.local/state}/kuhaku/kuhaku.fifo"
+if [ "$1" = overview ]; then
+	# The cards are kuhaku-gestures.py's own; asked directly, and Kūhaku only when it is not running.
+	pid=$(cat "${XDG_RUNTIME_DIR:-/tmp}/kuhaku-gestures.pid" 2>/dev/null)
+	if [ -n "$pid" ] && grep -q kuhaku-gestures "/proc/$pid/cmdline" 2>/dev/null && kill -USR1 "$pid"; then
+		exit 0
+	fi
+fi
+case "$1" in display|notices|talk|apps|overview) [ -p "$f" ] && echo "$1" > "$f" ;; esac

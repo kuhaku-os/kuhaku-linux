@@ -1,0 +1,18 @@
+#!/bin/sh
+# Brightness for Kūhaku: "up"/"down" 5% steps (never fully dark) or "set N" percent.
+# Read from sysfs, set through logind (the active session may, no password and no helper).
+# The first backlight, as Settings and the on-screen level read it.
+bl=$(find /sys/class/backlight/ -mindepth 1 -maxdepth 1 2>/dev/null | sort | head -n 1)
+[ -n "$bl" ] || exit 1
+max=$(cat "$bl/max_brightness") || exit 1
+cur=$(cat "$bl/brightness") || exit 1
+step=$(( max / 20 )); [ "$step" -lt 1 ] && step=1
+case "$1" in
+  up)   new=$(( cur + step )); [ "$new" -gt "$max" ] && new=$max ;;
+  down) new=$(( cur - step )); [ "$new" -lt "$step" ] && new=$step ;;
+  set) new=$(( max * $2 / 100 )); [ "$new" -lt 1 ] && new=1 ;;
+  *) exit 1 ;;
+esac
+touch "${XDG_RUNTIME_DIR:-/tmp}/kuhaku-brightness-asked"   # the on-screen level shows only for asked changes
+busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session \
+  SetBrightness ssu backlight "$(basename "$bl")" "$new"

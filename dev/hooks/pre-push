@@ -1,0 +1,16 @@
+#!/bin/bash
+# Turned on with: git config core.hooksPath dev/hooks
+# Every push is checked for private things first (os/privacy-check.sh): what would be published
+# and the messages of the commits being pushed.
+top="$(git rev-parse --show-toplevel)"
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r _local sha _remote remote_sha; do
+  [ "$sha" = "$zero" ] && continue
+  stage="$(mktemp -d)"
+  git archive "$sha" | tar -x -C "$stage"
+  if [ "$remote_sha" = "$zero" ]; then range="$sha"; else range="$remote_sha..$sha"; fi
+  "$top/os/privacy-check.sh" "$stage" "$range" || { echo "Push stopped: something private would be published."; status=1; }
+  rm -rf "$stage"
+done
+exit "$status"

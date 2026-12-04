@@ -1,0 +1,915 @@
+"""Tsukuru's Claude sessions: Claude Code runs headless (stream-json) in the project and its
+steps become chat blocks: what you asked, what Claude said, the plan, and each tool it used
+with its diff or output. Past sessions are read back from Claude Code's own transcripts, so
+anything started in a terminal shows up here too, and the other way round (claude --resume).
+
+Block kinds (the page draws them):
+  {k:'user', t}            {k:'text', t}  (markdown)        {k:'todo', items:[[text, done]]}
+  {k:'tool', id, verb, arg, path, note, diff:[{s,t,n}], out:[...], running, error}
+  {k:'denied', items:[...]}  Claude wanted to do something the mode did not allow
+  {k:'error', t}
+"""
+
+import difflib
+import json
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import claude_accounts as accounts
+import tsukuru_work as work
+from kuhaku_log import report  # faults go to the log instead of vanishing
+
+HOME = Path.home()
+# Tsukuru commits and pushes after each turn, so Claude should not ask about it or wait for it.
+AUTOCOMMIT_NOTE = (
+    "Tsukuru commits and pushes your changes automatically when your turn ends. "
+    "Do not ask whether to commit or push, and do not tell the user to do it; just finish the work."
+)
+# Several sessions can work in one folder at the same time.
+TOGETHER_NOTE = (
+    "Other Claude sessions may be working in this same folder at the same time. "
+    "Leave changes you did not make alone, and do not undo, reset, stash or commit them."
+)
+MODES = {"auto": "bypassPermissions", "plan": "plan", "ask": "default"}
+VERBS = {
+    "Bash": "Run",
+    "Read": "Read",
+    "Write": "Write",
+    "Edit": "Edit",
+    "MultiEdit": "Edit",
+    "NotebookEdit": "Edit",
+    "Glob": "Find",
+    "Grep": "Search",
+    "WebFetch": "Fetch",
+    "WebSearch": "Search the web",
+    "Task": "Agent",
+    "Agent": "Agent",
+    "Skill": "Skill",
+    "ToolSearch": "Tools",
+}
+SKIP_TOOLS = {"ToolSearch", "ExitPlanMode", "EnterPlanMode"}
+
+
+def account():
+    """The Claude account Tsukuru's sessions use: the one chosen for dev tools when it is a Claude
+    account, else the home screen's."""
+    a = accounts.pick(purpose="dev")
+    return a if accounts.kind(a) == "claude" else accounts.active()
+
+
+def project_dir(root, acct=None):
+    """Where Claude Code keeps a folder's transcripts: every character but letters and digits becomes '-'."""
+    return accounts.config_dir(acct or account()) / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
+
+
+def claude_accounts():
+    """Every signed-in Claude account, the one in use first: sessions from all of them show, and each
+    carries on with the account it was made with."""
+    cur = account()
+    return [cur] + [a for a in accounts.ready("claude") if a["id"] != cur["id"]]
+
+
+def session_file(root, sid):
+    """(transcript, account) for a session, whichever account made it; (None, the current one) if none."""
+    for a in claude_accounts():
+        f = project_dir(root, a) / f"{sid}.jsonl"
+        if f.is_file():
+            return f, a
+    return None, account()
+
+
+# Sessions with another AI (ChatGPT through Codex) are kept by Tsukuru itself: one JSON file each,
+# with the AI's own thread id for carrying on, a title and the chat blocks.
+AGENTS = {"claude": "Claude", "codex": "ChatGPT", "agy": "Gemini"}
+STORE = HOME / ".local" / "state" / "kuhaku" / "tsukuru-agents"
+
+
+def store_file(root, sid):
+    return STORE / re.sub(r"[^A-Za-z0-9]", "-", str(root)) / f"{sid}.json"
+
+
+def stored(root, sid):
+    """A session kept by Tsukuru (another AI's), or None for Claude's own."""
+    f = store_file(root, sid)
+    try:
+        return json.loads(f.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        report()
+        return None
+
+
+def keep(root, sid, data):
+    f = store_file(root, sid)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(f)
+
+
+def agent_of(root, sid):
+    return (stored(root, sid) or {}).get("agent") or "claude"
+
+
+def codex_account():
+    """The OpenAI account for ChatGPT sessions: the one chosen for dev tools when it is OpenAI, else the first signed in."""
+    a = accounts.pick(purpose="dev")
+    if accounts.kind(a) == "codex":
+        return a
+    ready = accounts.ready("codex")
+    return ready[0] if ready else None
+
+
+def agents_ready():
+    """The AIs a new session can be with: Claude always; ChatGPT once an OpenAI account is signed in."""
+    out = [{"id": "claude", "label": "Claude"}]
+    if codex_account():
+        out.append({"id": "codex", "label": "ChatGPT"})
+    if agy():
+        out.append({"id": "agy", "label": "Gemini"})
+    return out
+
+
+def agy():
+    """Google's Antigravity CLI (Gemini, on the Google account's own plan), if installed."""
+    import shutil
+
+    return shutil.which("agy") or (str(HOME / ".local/bin/agy") if (HOME / ".local/bin/agy").exists() else None)
+
+
+def short(t, n=140):
+    t = " ".join(str(t or "").split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def user_text(content):
+    """The words the person typed, without Claude Code's own notes in the same message."""
+    if isinstance(content, str):
+        parts = [content]
+    else:
+        parts = [c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
+    keep = []
+    for p in parts:
+        p = re.sub(r"<system-reminder>.*?</system-reminder>", "", p, flags=re.S).strip()
+        if p and not p.startswith(("<command-", "<local-command", "Caveat:", "[Request interrupted")):
+            keep.append(p)
+    return "\n\n".join(keep)
+
+
+def sessions(root, limit=14, names=None, closed=(), with_closed=False):
+    """A project's sessions, newest first: id, title and when. `names` are the person's own titles
+    (renames), `closed` the ones put away from the sidebar; History asks for them too."""
+    names = names or {}
+    out = []
+    accts = claude_accounts()
+    files = []
+    for a in accts:
+        d = project_dir(root, a)
+        if d.is_dir():
+            files += [(f, a) for f in d.glob("*.jsonl")]
+    for f, a in sorted(files, key=lambda x: x[0].stat().st_mtime, reverse=True):
+        if f.stem in closed and not with_closed:
+            continue
+        title = names.get(f.stem)
+        try:
+            with open(f, errors="ignore") as fh:
+                for n, line in enumerate(fh):
+                    if n > 400:
+                        break
+                    if '"custom-title"' in line or '"summary"' in line:
+                        try:
+                            e = json.loads(line)
+                            title = e.get("customTitle") or e.get("summary") or title
+                        except ValueError:
+                            pass
+                    if title or '"user"' not in line:
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("isSidechain") or e.get("isMeta"):
+                        continue
+                    t = user_text((e.get("message") or {}).get("content"))
+                    if t:
+                        title = short(t, 60)
+        except OSError:
+            continue
+        if not title:
+            continue
+        out.append(
+            {
+                "id": f.stem,
+                "title": names.get(f.stem) or title,
+                "at": f.stat().st_mtime,
+                "closed": f.stem in closed,
+                "acct": accounts.label(a) if len(accts) > 1 else "",
+            }
+        )
+        if len(out) >= limit:
+            break
+    d = store_file(root, "x").parent
+    if d.is_dir():
+        for f in d.glob("*.json"):
+            if f.stem in closed and not with_closed:
+                continue
+            try:
+                data = json.loads(f.read_text())
+            except (OSError, ValueError):
+                report()
+                continue
+            out.append(
+                {
+                    "id": f.stem,
+                    "title": names.get(f.stem) or data.get("title") or "Session",
+                    "at": f.stat().st_mtime,
+                    "closed": f.stem in closed,
+                    "acct": "",
+                    "agent": data.get("agent") or "codex",
+                }
+            )
+        out.sort(key=lambda x: x["at"], reverse=True)
+        out = out[:limit]
+    return out
+
+
+def rename(root, sid, title):
+    """Give a session a title the way Claude Code's /rename does, so `claude --resume` shows it too."""
+    data = stored(root, sid)
+    if data:
+        data["title"] = title
+        keep(root, sid, data)
+        return
+    f, _ = session_file(root, sid)
+    if f:
+        with open(f, "a") as fh:
+            fh.write(json.dumps({"type": "custom-title", "customTitle": title, "sessionId": sid}) + "\n")
+
+
+def diff_lines(old, new, cap=400):
+    """A line diff with a little context, in the page's {s, t, n} rows; '⋯' marks a gap."""
+    a, b = (old or "").split("\n"), (new or "").split("\n")
+    rows: list[dict] = []
+    for group in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(2):
+        if rows:
+            rows.append({"s": " ", "t": "⋯", "n": ""})
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                rows += [{"s": " ", "t": b[j], "n": j + 1} for j in range(j1, j2)]
+                continue
+            if tag in ("replace", "delete"):
+                rows += [{"s": "-", "t": a[i], "n": ""} for i in range(i1, i2)]
+            if tag in ("replace", "insert"):
+                rows += [{"s": "+", "t": b[j], "n": j + 1} for j in range(j1, j2)]
+        if len(rows) > cap:
+            break
+    return rows[:cap]
+
+
+def rel(root, p):
+    try:
+        return str(Path(p).relative_to(root))
+    except Exception:
+        report()
+        return str(p or "")
+
+
+def tool_block(root, b):
+    name, i = b.get("name", ""), b.get("input") or {}
+    if name == "TodoWrite":
+        return {
+            "k": "todo",
+            "id": b.get("id"),
+            "items": [
+                [t.get("content") or t.get("activeForm") or "", t.get("status") == "completed"]
+                for t in i.get("todos") or []
+            ],
+        }
+    path = i.get("file_path") or i.get("notebook_path") or i.get("path") or ""
+    block = {
+        "k": "tool",
+        "id": b.get("id"),
+        "verb": VERBS.get(name) or name.replace("mcp__", "").replace("__", " ").replace("_", " "),
+        "arg": "",
+        "path": path,
+        "running": True,
+    }
+    if name == "Bash":
+        block["arg"] = short(i.get("command"), 200)
+        block["note"] = short(i.get("description"), 60) if i.get("description") else ""
+    elif name in ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit"):
+        block["arg"] = rel(root, path)
+    elif name in ("Glob", "Grep"):
+        block["arg"] = short(i.get("pattern"), 120)
+    elif name in ("WebFetch",):
+        block["arg"] = short(i.get("url"), 120)
+    elif name in ("WebSearch",):
+        block["arg"] = short(i.get("query"), 120)
+    elif name in ("Task", "Agent"):
+        block["arg"] = short(i.get("description") or i.get("prompt"), 120)
+    elif name == "Skill":
+        block["arg"] = short(i.get("skill") or i.get("command"), 80)
+    else:
+        block["arg"] = short(", ".join(f"{k}: {v}" for k, v in list(i.items())[:2]), 120)
+    if name == "Edit":
+        block["diff"] = diff_lines(i.get("old_string"), i.get("new_string"))
+    elif name == "MultiEdit":
+        rows: list[dict] = []
+        for e in i.get("edits") or []:
+            if rows:
+                rows.append({"s": " ", "t": "⋯", "n": ""})
+            rows += diff_lines(e.get("old_string"), e.get("new_string"))
+        block["diff"] = rows[:400]
+    elif name == "Write":
+        lines = (i.get("content") or "").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        block["diff"] = [{"s": "+", "t": t, "n": n + 1} for n, t in enumerate(lines[:400])]
+    return block
+
+
+def result_text(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
+
+
+def apply_result(block, r, extra=None):
+    """Fill a tool block in from its result: a note and, for commands, the end of the output."""
+    text = result_text(r.get("content"))
+    err = bool(r.get("is_error"))
+    upd = {"id": block.get("id"), "running": False, "error": err}
+    verb = block.get("verb")
+    if err:
+        first = text.strip().splitlines()[0] if text.strip() else "Failed"
+        upd["note"] = "Not allowed" if "permission" in text.lower() or "denied" in text.lower() else "Failed"
+        upd["out"] = [short(first, 200)] if verb != "Run" else text.strip().splitlines()[-30:]
+    elif verb == "Read":
+        n = len(re.findall(r"^\s*\d+[\t→]", text, re.M)) or text.count("\n")
+        upd["note"] = f"{n} lines"
+    elif verb == "Run":
+        lines = [ln for ln in text.rstrip().splitlines()]
+        upd["out"] = lines[-40:]
+        if not block.get("note"):
+            upd["note"] = "Done" if lines else "No output"
+    elif verb in ("Find", "Search"):
+        n = len([ln for ln in text.splitlines() if ln.strip()])
+        upd["note"] = "Nothing found" if not n or text.startswith("No ") else f"{n} found"
+    elif verb == "Agent":
+        upd["note"] = "Done"
+    if extra and isinstance(extra, dict) and verb == "Run" and not upd.get("out"):
+        out = (extra.get("stdout") or "") + (extra.get("stderr") or "")
+        upd["out"] = out.rstrip().splitlines()[-40:]
+    return upd
+
+
+def history(root, sid):
+    """A past session as blocks, read from its transcript."""
+    data = stored(root, sid)
+    if data:
+        return (data.get("blocks") or [])[-400:]
+    f, _ = session_file(root, sid)
+    if not f:
+        return []
+    blocks: list = []
+    tools: dict = {}
+    try:
+        fh = open(f, errors="ignore")  # noqa: SIM115  closed by the `with fh` below
+    except OSError:
+        return blocks
+    with fh:
+        for line in fh:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("isSidechain") or e.get("type") not in ("user", "assistant"):
+                continue
+            msg = e.get("message") or {}
+            content = msg.get("content")
+            if e["type"] == "user":
+                if isinstance(content, list) and any(
+                    c.get("type") == "tool_result" for c in content if isinstance(c, dict)
+                ):
+                    for c in content:
+                        if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in tools:
+                            b = tools[c["tool_use_id"]]
+                            b.update(apply_result(b, c, e.get("toolUseResult")))
+                    continue
+                if e.get("isMeta"):
+                    continue
+                t = user_text(content)
+                if t:
+                    blocks.append({"k": "user", "t": t})
+            else:
+                for b in content or []:
+                    if b.get("type") == "text" and b.get("text", "").strip():
+                        blocks.append({"k": "text", "t": b["text"].strip()})
+                    elif b.get("type") == "tool_use" and b.get("name") not in SKIP_TOOLS:
+                        tb = tool_block(root, b)
+                        if tb["k"] == "todo":
+                            # One plan per session: the latest version replaces the earlier one in place.
+                            old = next((x for x in blocks if x["k"] == "todo"), None)
+                            if old:
+                                old["items"] = tb["items"]
+                                continue
+                        tb["running"] = False
+                        tools[b.get("id")] = tb
+                        blocks.append(tb)
+    for b in blocks:
+        b.pop("running", None)
+    return blocks[-400:]
+
+
+class Runner:
+    """One Claude turn at a time per session; several sessions (and projects) can work at once."""
+
+    def __init__(self, emit, claude=None):
+        self.emit = emit  # emit(kind, payload), called on the GTK thread by the caller's wrapper
+        self.procs = {}  # sid -> Popen
+        self.asked = {}  # sid -> what the person last asked (for the auditor)
+        self.answered = {}  # sid -> Claude's last answer
+        self.roots = {}  # sid -> project folder it works in
+        self.claude = claude or "claude"
+        self.model = None
+
+    def busy(self, sid):
+        p = self.procs.get(sid)
+        return bool(p and p.poll() is None)
+
+    def busy_in(self, root):
+        """Is any session still working in this project?"""
+        return any(self.busy(sid) for sid, r in list(self.roots.items()) if r == str(root))
+
+    def stop(self, sid):
+        p = self.procs.get(sid)
+        if p and p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGINT)
+            except OSError:
+                pass
+
+    def send(self, root, sid, text, mode="auto", new=False, autocommit=False, rules="", agent="claude"):
+        """Ask Claude in a session. A new session gets its id now, so the page can follow it."""
+        if self.busy(sid):
+            return sid
+        sid = sid or str(uuid.uuid4())
+        who = agent if new else agent_of(root, sid)
+        if who == "codex":
+            return self.send_codex(root, sid, text, mode, new, autocommit, rules)
+        if who == "agy":
+            return self.send_agy(root, sid, text, mode, autocommit, rules)
+        acct = account() if new else session_file(root, sid)[1]
+        argv = [
+            self.claude,
+            "-p",
+            text,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            MODES.get(mode, mode),
+        ]
+        argv += ["--session-id", sid] if new else ["--resume", sid]
+        argv += [
+            "--append-system-prompt",
+            " ".join(x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE, rules) if x),
+        ]
+        self.asked[sid] = text
+        env = accounts.env(ident=acct["id"])
+        self.roots[sid] = str(root)
+        threading.Thread(target=self._run, args=(root, sid, argv, env), daemon=True).start()
+        return sid
+
+    def _run(self, root, sid, argv, env):
+        root = str(root)
+        tools, denied, error, last_text = {}, [], None, ""
+        self.emit("busy", {"root": root, "sid": sid, "busy": True})
+        try:
+            proc = self.procs[sid] = subprocess.Popen(
+                argv,
+                cwd=root,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except FileNotFoundError:
+            self.emit(
+                "block", {"root": root, "sid": sid, "block": {"k": "error", "t": "Claude Code is not installed yet."}}
+            )
+            self.emit("busy", {"root": root, "sid": sid, "busy": False})
+            return
+        for line in proc.stdout or []:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            t = ev.get("type")
+            if t == "rate_limit_event":
+                lim = work.note_limits(ev.get("rate_limit_info"))
+                if lim:
+                    self.emit("limits", lim)
+                continue
+            if ev.get("subtype") == "init" and ev.get("model"):
+                self.model = ev["model"]
+                self.emit("model", {"model": ev["model"]})
+            if t == "assistant" and not ev.get("parent_tool_use_id"):
+                for b in (ev.get("message") or {}).get("content") or []:
+                    if b.get("type") == "text" and b.get("text", "").strip():
+                        last_text = b["text"].strip()
+                        self.emit("block", {"root": root, "sid": sid, "block": {"k": "text", "t": last_text}})
+                    elif b.get("type") == "tool_use" and b.get("name") not in SKIP_TOOLS:
+                        tb = tool_block(root, b)
+                        tools[b.get("id")] = tb
+                        self.emit("block", {"root": root, "sid": sid, "block": tb})
+            elif t == "user" and not ev.get("parent_tool_use_id"):
+                for c in (ev.get("message") or {}).get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in tools:
+                        b = tools[c["tool_use_id"]]
+                        self.emit(
+                            "update", {"root": root, "sid": sid, "upd": apply_result(b, c, ev.get("tool_use_result"))}
+                        )
+            elif t == "result":
+                for d in ev.get("permission_denials") or []:
+                    i = d.get("tool_input") or {}
+                    what = i.get("command") or rel(root, i.get("file_path")) or d.get("tool_name")
+                    denied.append(f"{VERBS.get(d.get('tool_name'), d.get('tool_name'))}  {short(what, 120)}")
+                if ev.get("is_error"):
+                    error = ev.get("result") or "; ".join(map(str, ev.get("errors") or [])) or None
+        err = proc.stderr.read() if proc.stderr else ""
+        code = proc.wait()
+        if self.procs.get(sid) is proc:
+            del self.procs[sid]
+        for b in tools.values():
+            if b.get("running"):
+                self.emit("update", {"root": root, "sid": sid, "upd": {"id": b["id"], "running": False}})
+        if denied:
+            self.emit("block", {"root": root, "sid": sid, "block": {"k": "denied", "items": denied[:8]}})
+        said = (error or "") + err
+        if any(k in said for k in ("Invalid API key", "/login", "Not logged in", "not logged in")):
+            error = "Claude is not signed in. Sign in from Kūhaku's Settings, then ask again."
+        elif code and code != -signal.SIGINT and code != 130 and not error and not last_text:
+            error = (err.strip().splitlines() or ["Claude stopped unexpectedly."])[-1][:300]
+        if error and code != 130:
+            self.emit("block", {"root": root, "sid": sid, "block": {"k": "error", "t": short(error, 400)}})
+        self.answered[sid] = last_text
+        needs = bool(denied) or last_text.rstrip().endswith("?")
+        self.emit("busy", {"root": root, "sid": sid, "busy": False, "needs": needs, "at": time.time()})
+
+    # --- ChatGPT, through Codex ---------------------------------------------------------------
+    def send_codex(self, root, sid, text, mode, new, autocommit, rules):
+        acct = codex_account()
+        data = stored(root, sid) or {"agent": "codex", "title": short(text, 60), "blocks": [], "thread": None}
+        if not acct:
+            data["blocks"] += [
+                {"k": "user", "t": text},
+                {"k": "error", "t": "ChatGPT is not signed in. Sign in from Kūhaku's Settings › AI."},
+            ]
+            keep(root, sid, data)
+            self.emit("block", {"root": str(root), "sid": sid, "block": data["blocks"][-1]})
+            self.emit("busy", {"root": str(root), "sid": sid, "busy": False})
+            return sid
+        data["blocks"].append({"k": "user", "t": text})
+        keep(root, sid, data)
+        notes = " ".join(
+            x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE.replace("Claude", "AI"), rules) if x
+        )
+        prompt = text if data.get("thread") else f"<tsukuru-notes>\n{notes}\n</tsukuru-notes>\n\n{text}"
+        argv = [accounts.exe("codex"), "exec"]
+        if data.get("thread"):
+            argv += ["resume", data["thread"]]
+        argv += ["--json", "--skip-git-repo-check"]
+        if mode == "auto":
+            argv += ["--dangerously-bypass-approvals-and-sandbox"]
+        else:  # Plan and Ask first: Codex cannot stop to ask, so it only reads
+            argv += ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
+        argv += ["-"]
+        self.asked[sid] = text
+        self.roots[sid] = str(root)
+        env = accounts.env(ident=acct["id"])
+        threading.Thread(target=self._run_codex, args=(root, sid, argv, env, prompt, data), daemon=True).start()
+        return sid
+
+    def _run_codex(self, root, sid, argv, env, prompt, data):
+        root = str(root)
+        tools, error, last_text = {}, None, ""
+        blocks = data["blocks"]
+
+        def add(b):
+            blocks.append(b)
+            self.emit("block", {"root": root, "sid": sid, "block": b})
+
+        def upd(u):
+            for b in blocks:
+                if b.get("id") == u["id"]:
+                    b.update(u)
+            self.emit("update", {"root": root, "sid": sid, "upd": u})
+
+        self.emit("busy", {"root": root, "sid": sid, "busy": True})
+        self.emit("model", {"model": "ChatGPT", "sid": sid})
+        try:
+            proc = self.procs[sid] = subprocess.Popen(
+                argv,
+                cwd=root,
+                env=env,
+                text=True,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            if proc.stdin:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+        except (FileNotFoundError, OSError):
+            report()
+            add({"k": "error", "t": "Codex (ChatGPT's command line tool) is not installed."})
+            keep(root, sid, data)
+            self.emit("busy", {"root": root, "sid": sid, "busy": False})
+            return
+        for line in proc.stdout or []:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            t = ev.get("type")
+            if t == "thread.started" and ev.get("thread_id"):
+                data["thread"] = ev["thread_id"]
+                keep(root, sid, data)
+                continue
+            if t in ("turn.failed", "error"):
+                error = (ev.get("error") or {}).get("message") or ev.get("message") or "ChatGPT stopped."
+                continue
+            it = ev.get("item") or {}
+            kind, iid = it.get("type"), it.get("id")
+            if kind == "agent_message" and t == "item.completed" and (it.get("text") or "").strip():
+                last_text = it["text"].strip()
+                add({"k": "text", "t": last_text})
+            elif kind == "command_execution":
+                cmd = it.get("command") or ""
+                m = re.match(r"^/bin/\w+ -lc (['\"])(.*)\1$", cmd, re.S)
+                cmd = m.group(2) if m else cmd
+                if iid not in tools:
+                    tools[iid] = {
+                        "k": "tool",
+                        "id": f"cx-{sid[:6]}-{iid}",
+                        "verb": "Run",
+                        "arg": short(cmd, 200),
+                        "path": "",
+                        "running": True,
+                    }
+                    add(tools[iid])
+                if t == "item.completed":
+                    out = (it.get("aggregated_output") or "").rstrip().splitlines()
+                    code = it.get("exit_code")
+                    upd(
+                        {
+                            "id": tools[iid]["id"],
+                            "running": False,
+                            "error": bool(code),
+                            "out": out[-40:],
+                            "note": ("Failed" if code else "Done" if out else "No output"),
+                        }
+                    )
+            elif kind == "file_change" and t == "item.completed":
+                for c in it.get("changes") or []:
+                    verb = {"add": "Write", "delete": "Delete"}.get(c.get("kind"), "Edit")
+                    p = c.get("path") or ""
+                    add({"k": "tool", "id": f"cx-{sid[:6]}-{iid}-{p}", "verb": verb, "arg": rel(root, p), "path": p})
+            elif kind == "todo_list":
+                items = [[x.get("text") or "", bool(x.get("completed"))] for x in it.get("items") or []]
+                old = next((b for b in blocks if b.get("k") == "todo"), None)
+                if old:
+                    old["items"] = items
+                    self.emit("update", {"root": root, "sid": sid, "upd": {"id": old.get("id"), "items": items}})
+                else:
+                    add({"k": "todo", "id": f"cx-todo-{sid[:6]}", "items": items})
+            elif kind == "web_search" and t == "item.completed":
+                add(
+                    {
+                        "k": "tool",
+                        "id": f"cx-{sid[:6]}-{iid}",
+                        "verb": "Search the web",
+                        "arg": short(it.get("query"), 120),
+                        "path": "",
+                    }
+                )
+            elif kind == "mcp_tool_call" and t == "item.completed":
+                add(
+                    {
+                        "k": "tool",
+                        "id": f"cx-{sid[:6]}-{iid}",
+                        "verb": it.get("server") or "Tool",
+                        "arg": short(it.get("tool"), 120),
+                        "path": "",
+                    }
+                )
+            elif kind == "error":
+                error = it.get("message") or error
+        err = proc.stderr.read() if proc.stderr else ""
+        code = proc.wait()
+        if self.procs.get(sid) is proc:
+            del self.procs[sid]
+        for b in tools.values():
+            if b.get("running"):
+                upd({"id": b["id"], "running": False})
+        if any(k in (err + (error or "")) for k in ("Not logged in", "login", "401 Unauthorized")) and not last_text:
+            error = "ChatGPT is not signed in. Sign in from Kūhaku's Settings › AI, then ask again."
+        elif code and code not in (130, -signal.SIGINT) and not error and not last_text:
+            error = ([x for x in err.strip().splitlines() if x.strip()] or ["ChatGPT stopped unexpectedly."])[-1][:300]
+        if error and code != 130:
+            add({"k": "error", "t": short(error, 400)})
+        for b in blocks:
+            b.pop("running", None)
+        keep(root, sid, data)
+        self.answered[sid] = last_text
+        self.emit(
+            "busy",
+            {"root": root, "sid": sid, "busy": False, "needs": last_text.rstrip().endswith("?"), "at": time.time()},
+        )
+
+    # --- Gemini, through Google's Antigravity CLI ---------------------------------------------
+    AGY_VERBS = {
+        "run_command": "Run",
+        "read_file": "Read",
+        "view_file": "Read",
+        "edit_file": "Edit",
+        "replace_file_content": "Edit",
+        "multi_replace_file_content": "Edit",
+        "write_to_file": "Write",
+        "create_file": "Write",
+        "grep_search": "Search",
+        "find_by_name": "Find",
+        "list_dir": "Find",
+        "search_web": "Search the web",
+        "read_url_content": "Fetch",
+    }
+
+    def send_agy(self, root, sid, text, mode, autocommit, rules):
+        data = stored(root, sid) or {"agent": "agy", "title": short(text, 60), "blocks": [], "thread": None}
+        data["blocks"].append({"k": "user", "t": text})
+        keep(root, sid, data)
+        notes = " ".join(
+            x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE.replace("Claude", "AI"), rules) if x
+        )
+        prompt = text if data.get("thread") else f"<tsukuru-notes>\n{notes}\n</tsukuru-notes>\n\n{text}"
+        argv = [agy() or "agy", "-p", prompt, "--output-format", "stream-json"]
+        if data.get("thread"):
+            argv += ["--conversation", data["thread"]]
+        argv += ["--dangerously-skip-permissions"] if mode == "auto" else ["--mode", "plan"]
+        self.asked[sid] = text
+        self.roots[sid] = str(root)
+        threading.Thread(target=self._run_agy, args=(root, sid, argv, data), daemon=True).start()
+        return sid
+
+    def _run_agy(self, root, sid, argv, data):
+        root = str(root)
+        blocks, error, last_text = data["blocks"], None, ""
+        tools: dict = {}
+        said: dict = {}
+
+        def add(b):
+            blocks.append(b)
+            self.emit("block", {"root": root, "sid": sid, "block": b})
+
+        def upd(u):
+            for b in blocks:
+                if b.get("id") == u["id"]:
+                    b.update(u)
+            self.emit("update", {"root": root, "sid": sid, "upd": u})
+
+        self.emit("busy", {"root": root, "sid": sid, "busy": True})
+        self.emit("model", {"model": "Gemini", "sid": sid, "agent": "agy"})
+        try:
+            proc = self.procs[sid] = subprocess.Popen(
+                argv,
+                cwd=root,
+                env=dict(os.environ, PATH=f"{HOME}/.local/bin:" + os.environ.get("PATH", "/usr/bin:/bin")),
+                text=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        except OSError:
+            report()
+            add({"k": "error", "t": "Antigravity (Gemini's command line tool) is not installed."})
+            keep(root, sid, data)
+            self.emit("busy", {"root": root, "sid": sid, "busy": False})
+            return
+        for line in proc.stdout or []:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            kind = ev.get("event")
+            if kind == "init" and ev.get("conversation_id") and not data.get("thread"):
+                data["thread"] = ev["conversation_id"]
+                keep(root, sid, data)
+            elif kind == "result":
+                r = ev.get("result") or {}
+                if r.get("status") not in (None, "SUCCESS"):
+                    error = r.get("error") or r.get("response") or f"Gemini stopped ({r.get('status')})."
+            elif kind == "error":
+                error = ev.get("message") or json.dumps(ev.get("error") or ev)[:300]
+            elif kind == "step_update":
+                st = ev.get("step_update") or {}
+                n, state = st.get("step_index"), st.get("state")
+                if st.get("step_type") == "agent_response":
+                    said[n] = said.get(n, "") + (st.get("text_delta") or "")
+                    if state == "DONE" and said.get(n, "").strip():
+                        last_text = re.sub(r"\]\(file://[^)]*\)", "]", said[n]).strip()
+                        last_text = re.sub(r"\[([^\]]+)\]", r"\1", last_text)
+                        add({"k": "text", "t": last_text})
+                elif st.get("step_type") == "tool":
+                    name = st.get("tool_name") or ""
+                    if name.startswith(("ask_permission", "ask_custom_permission")):
+                        continue
+                    info = st.get("tool_info") or {}
+                    par = info.get("parameters") or {}
+                    if n not in tools:
+                        verb = self.AGY_VERBS.get(name) or name.replace("_", " ").capitalize()
+                        path = par.get("Path") or par.get("TargetFile") or par.get("AbsolutePath") or ""
+                        arg = (
+                            par.get("CommandLine")
+                            or (rel(root, path) if path else "")
+                            or par.get("Query")
+                            or par.get("Url")
+                            or ""
+                        )
+                        tools[n] = {
+                            "k": "tool",
+                            "id": f"ag-{sid[:6]}-{n}",
+                            "verb": verb,
+                            "arg": short(arg, 200),
+                            "path": path,
+                            "running": True,
+                        }
+                        add(tools[n])
+                    if state and state != "ACTIVE":
+                        out = str(info.get("output") or "").rstrip()
+                        u = {"id": tools[n]["id"], "running": False, "error": state not in ("DONE",)}
+                        if tools[n]["verb"] == "Run":
+                            u["out"] = out.splitlines()[-40:]
+                            u["note"] = "Done" if out else "No output"
+                        elif out:
+                            u["note"] = short(out, 60)
+                        upd(u)
+        err = proc.stderr.read() if proc.stderr else ""
+        code = proc.wait()
+        if self.procs.get(sid) is proc:
+            del self.procs[sid]
+        for b in tools.values():
+            if b.get("running"):
+                upd({"id": b["id"], "running": False})
+        if "not logged" in (err + (error or "")).lower() or "authentication required" in (err + (error or "")).lower():
+            error = "Gemini is not signed in. Sign in to Antigravity (run agy once in the Terminal), then ask again."
+        elif code and code not in (130, -signal.SIGINT) and not error and not last_text:
+            error = ([x for x in err.strip().splitlines() if x.strip()] or ["Gemini stopped unexpectedly."])[-1][:300]
+        if error and code != 130:
+            add({"k": "error", "t": short(error, 400)})
+        for b in blocks:
+            b.pop("running", None)
+        keep(root, sid, data)
+        self.answered[sid] = last_text
+        self.emit(
+            "busy",
+            {"root": root, "sid": sid, "busy": False, "needs": last_text.rstrip().endswith("?"), "at": time.time()},
+        )
+
+
+def commit_message(root, diff):
+    """A short commit message for the changes, from a small fast model without tools."""
+    prompt = (
+        "Write a git commit message for these changes: one line, at most 60 characters, imperative mood, "
+        "no quotes, no trailing period. Reply with the line only.\n\n" + diff[:40000]
+    )
+    a = accounts.pick(purpose="dev")
+    if accounts.kind(a) == "claude":
+        # Run outside the project, so this helper never shows up among the project's sessions.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(
+                ["claude", "-p", "--model", "haiku", "--tools", "", "--no-session-persistence"],
+                input=prompt,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=tmp,
+                env=accounts.env(ident=a["id"]),
+            )
+        text = r.stdout.strip()
+    else:
+        text = accounts.ask(prompt, "You write git commit messages.", purpose="dev", cwd=str(root), timeout=120)
+    return (text.strip().splitlines() or [""])[0].strip().strip('"`')[:100]

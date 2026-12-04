@@ -1,0 +1,1549 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Tsukuru</title>
+<link rel="stylesheet" href="vendor/codemirror/codemirror.css">
+<script src="vendor/codemirror/codemirror.js"></script>
+<script src="vendor/codemirror/addon/overlay.js"></script>
+<script src="vendor/codemirror/addon/simple.js"></script>
+<script src="vendor/codemirror/addon/multiplex.js"></script>
+<script src="vendor/codemirror/addon/matchbrackets.js"></script>
+<script src="vendor/codemirror/addon/closebrackets.js"></script>
+<script src="vendor/codemirror/addon/active-line.js"></script>
+<script src="vendor/codemirror/addon/comment.js"></script>
+<script src="vendor/codemirror/addon/searchcursor.js"></script>
+<script src="vendor/codemirror/mode/xml.js"></script>
+<script src="vendor/codemirror/mode/javascript.js"></script>
+<script src="vendor/codemirror/mode/css.js"></script>
+<script src="vendor/codemirror/mode/htmlmixed.js"></script>
+<script src="vendor/codemirror/mode/python.js"></script>
+<script src="vendor/codemirror/mode/shell.js"></script>
+<script src="vendor/codemirror/mode/markdown.js"></script>
+<script src="vendor/codemirror/mode/clike.js"></script>
+<script src="vendor/codemirror/mode/rust.js"></script>
+<script src="vendor/codemirror/mode/go.js"></script>
+<script src="vendor/codemirror/mode/yaml.js"></script>
+<script src="vendor/codemirror/mode/toml.js"></script>
+<script src="vendor/codemirror/mode/sql.js"></script>
+<script src="vendor/codemirror/mode/dockerfile.js"></script>
+<script src="vendor/codemirror/mode/lua.js"></script>
+<script src="vendor/codemirror/mode/php.js"></script>
+<script src="vendor/codemirror/mode/ruby.js"></script>
+<script src="vendor/codemirror/mode/perl.js"></script>
+<script src="vendor/codemirror/mode/diff.js"></script>
+<script src="vendor/codemirror/mode/properties.js"></script>
+<style>
+/* Tsukuru v3 (Claude Design): Claude in the middle, projects and their sessions on the left,
+   Files and Preview as views, Changes as a panel on the right. */
+:root { --bg:#f7f4f1; --side:#f1ede8; --panel:#ece8e2; --card:#fcfbf9; --hover:rgba(17,17,17,.045); --line:rgba(17,17,17,.08); --line2:rgba(17,17,17,.14);
+  --fg:#151413; --fg2:#3b3936; --muted:#77736c; --dim:#a7a29a; --accent:#e0301e; --onaccent:#fff; --ok:#3b3936; --warn:#77736c;
+  --add:rgba(17,17,17,.05); --del:rgba(17,17,17,.02); --kw:#111111; --str:#6b665f; --num:#3b3936; --def:#111111; --com:#a7a29a;
+  --shadow:rgba(0,0,0,.10); --scrim:rgba(20,18,16,.28); --sel:rgba(224,48,30,.16); }
+body.night { --bg:#0e0e0d; --side:#121211; --panel:#161615; --card:#1b1a19; --hover:rgba(255,255,255,.045); --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.12);
+  --fg:#ecebe7; --fg2:#cfcdc7; --muted:#8d8a83; --dim:#5d5b56; --accent:#f0705a; --onaccent:#140b09; --ok:#cfcdc7; --warn:#8d8a83;
+  --add:rgba(255,255,255,.05); --del:rgba(255,255,255,.02); --kw:#ececec; --str:#a29e97; --num:#cfcdc7; --def:#ececec; --com:#5d5b56;
+  --shadow:rgba(0,0,0,.35); --scrim:rgba(0,0,0,.55); --sel:rgba(240,112,90,.28); }
+html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--fg); -webkit-font-smoothing:antialiased;
+  font-family:'Inter',system-ui,sans-serif; font-size:14px; font-weight:300; }
+body.night { color-scheme:dark; }
+button, input, textarea { font:inherit; }
+[hidden] { display:none !important; }
+::selection { background:var(--sel); }
+input::placeholder, textarea::placeholder { color:var(--dim); }
+.mono { font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; }
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.25; } }
+.pulse { display:inline-block; width:6px; height:6px; border-radius:99px; background:var(--muted); flex-shrink:0; animation:pulse 2.4s ease-in-out infinite; }
+.btn { height:34px; padding:0 10px; border:0; border-radius:0; background:none; color:var(--fg); font-size:13.5px; cursor:pointer; white-space:nowrap; }
+.btn.main { background:var(--fg); color:var(--bg); padding:0 16px; }
+.btn.main:active { opacity:.8; }
+.btn.ghost { color:var(--muted); }
+.btn:not(.main) { padding:0; } .btn + .btn { margin-left:16px; }
+.btn.ghost:hover { color:var(--fg); }
+.btn:focus-visible, .icon:focus-visible, .sendb:focus-visible { outline:1px solid var(--accent); outline-offset:0; }
+.icon { border:0; background:none; color:var(--muted); cursor:pointer; padding:6px; display:grid; place-items:center; border-radius:0; }
+.icon:hover { color:var(--fg); }
+/* A mark's hot stroke is grey at rest and red only while pointed at. */
+svg .hot { stroke:currentColor; } button:hover svg .hot { stroke:var(--accent); }
+.app { position:fixed; inset:0; display:flex; }
+
+/* sidebar */
+.side { width:clamp(208px,20vw,256px); flex-shrink:0; background:var(--side); box-shadow:inset -1px 0 0 var(--line); display:flex; flex-direction:column; min-height:0; }
+body.noside .side { display:none; }
+.head { height:52px; flex-shrink:0; display:flex; align-items:center; gap:14px; box-shadow:inset 0 -1px 0 var(--line); }
+.side .head { padding:0 12px 0 28px; }
+.rline { width:2px; height:20px; background:var(--accent); flex-shrink:0; }
+.prow.act, .srow.act { color:var(--muted); } .prow.act:hover, .srow.act:hover { color:var(--fg); }
+.prow.act { margin-top:10px; } .srow.act .kbd, .prow.act .kbd { opacity:0; } .srow.act:hover .kbd, .prow.act:hover .kbd { opacity:1; }
+.srow .x { display:none; border:0; background:none; color:var(--dim); cursor:pointer; padding:4px; margin:-4px -4px -4px 2px; }
+.srow:hover .x { display:grid; } .srow .x:hover { color:var(--fg); }
+.ren { flex:1; font-size:inherit; min-width:0; border:0; outline:none; background:none; color:var(--fg); font:inherit; caret-color:var(--accent); padding:0; box-shadow:0 1px 0 var(--line2); }
+.kbd { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--dim); }
+.plist { flex:1; min-height:0; overflow:auto; scrollbar-width:none; padding:12px 12px 20px; }
+.label { display:flex; align-items:center; padding:0 8px 8px; font-size:11.5px; color:var(--dim); letter-spacing:.04em; }
+.prow { display:flex; align-items:center; gap:10px; height:34px; padding:0 8px; border-radius:8px; cursor:pointer; color:var(--fg2); margin-bottom:2px; }
+.prow:hover, .prow.on { background:var(--hover); } .prow.on { color:var(--fg); }
+.letter { width:22px; height:22px; display:grid; place-items:center; font-size:13px; font-weight:400; flex-shrink:0; color:var(--muted); }
+.prow.on .letter { color:var(--fg); }
+.prow .nm { font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.prow .st { margin-left:auto; display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--muted); flex-shrink:0; }
+.srow { display:flex; align-items:center; gap:8px; height:30px; padding:0 8px 0 40px; border-radius:7px; cursor:pointer; font-size:13px; color:var(--muted); }
+.srow:hover { color:var(--fg); background:var(--hover); } .srow.on { color:var(--fg); background:var(--hover); }
+.srow span:first-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.srow .when { margin-left:auto; font-size:11.5px; color:var(--dim); flex-shrink:0; display:flex; align-items:center; gap:6px; }
+.sfoot { padding:10px 12px 14px; box-shadow:inset 0 1px 0 var(--line); display:flex; flex-direction:column; gap:2px; }
+.sfoot button { display:flex; align-items:center; gap:10px; height:34px; padding:0 8px; border:0; border-radius:8px; background:none; color:var(--fg2); font-size:13.5px; cursor:pointer; }
+.sfoot button:hover { background:var(--hover); }
+.dot { width:6px; height:6px; border-radius:9px; flex-shrink:0; display:inline-block; }
+.me { display:flex; align-items:center; gap:10px; height:34px; padding:0 8px; font-size:13px; color:var(--muted); }
+.me.can { cursor:pointer; } .me.can:hover #meAcct { color:var(--fg) !important; }
+.acctm { padding:4px 0 6px; } .acctm .o { display:flex; align-items:center; gap:10px; height:30px; padding:0 8px; font-size:13px; color:var(--fg2); cursor:pointer; }
+.acctm .o:hover { color:var(--fg); } .acctm .o .sq { width:12px; height:12px; box-sizing:border-box; box-shadow:inset 0 0 0 1px var(--fg2); flex-shrink:0; } .acctm .o.on .sq { background:var(--fg); box-shadow:none; }
+.acctm .h { padding:0 8px 4px; font-size:11.5px; color:var(--dim); }
+.me .av { width:22px; height:22px; border-radius:99px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line2); display:grid; place-items:center; font-size:11px; color:var(--fg2); }
+
+/* now, the meter, checks */
+.nowrow .nm { color:var(--fg2); } .nowrow .st { gap:10px; }
+.meter { display:flex; align-items:center; gap:10px; height:28px; padding:0 8px; font-size:12px; color:var(--muted); cursor:default; }
+.meter .lv { display:flex; align-items:center; gap:6px; flex:1; min-width:0; }
+.meter .bar { flex:1; height:6px; background:var(--line); position:relative; transition:height .25s cubic-bezier(.2,.7,.2,1); }
+.meter:hover .bar { height:8px; }
+.meter .bar i { position:absolute; left:0; top:0; bottom:0; background:var(--fg2); }
+.meter .bar i.hot { background:var(--accent); }
+.meter .num { font-family:'JetBrains Mono',monospace; font-size:11px; min-width:28px; text-align:right; }
+.nowv { flex:1; min-height:0; overflow:auto; scrollbar-width:none; }
+.nowin { max-width:980px; margin:0 auto; padding:40px 32px; box-sizing:border-box; }
+.nowin .big { font-size:30px; font-weight:200; letter-spacing:-.02em; margin-bottom:28px; color:var(--fg); }
+.nl { display:flex; align-items:center; gap:14px; height:48px; padding:0 12px; margin:0 -12px; cursor:pointer; box-shadow:inset 0 -1px 0 var(--line); }
+.nl:hover { background:var(--hover); }
+.nl .m { width:8px; display:grid; place-items:center; flex-shrink:0; }
+.nl .t { font-size:14.5px; color:var(--fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.nl .p { font-size:13px; color:var(--muted); white-space:nowrap; flex-shrink:0; }
+.nl .d { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1; text-align:right; }
+.nl .s { font-size:13px; color:var(--muted); white-space:nowrap; flex-shrink:0; min-width:72px; text-align:right; }
+.nl .s.hot { color:var(--accent); }
+.checks { display:flex; flex-direction:column; gap:10px; padding:2px 0; }
+.checks .row { display:flex; align-items:center; gap:12px; font-size:13.5px; color:var(--fg2); }
+.checks .row .c { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--dim); }
+.checks pre { margin:0; max-height:260px; overflow:auto; scrollbar-width:thin; background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); border-radius:10px; padding:12px 16px; font-family:'JetBrains Mono',monospace; font-size:12px; line-height:1.55; color:var(--fg2); white-space:pre-wrap; }
+.chip.say { color:var(--fg); }
+.rule { display:flex; gap:14px; padding:14px 0; box-shadow:inset 0 -1px 0 var(--line); cursor:pointer; }
+.rule:last-child { box-shadow:none; }
+.rule .sq { width:12px; height:12px; box-sizing:border-box; box-shadow:inset 0 0 0 1px var(--fg2); flex-shrink:0; margin-top:5px; }
+.rule.on .sq { background:var(--fg); box-shadow:none; }
+.rule .n { font-size:15px; color:var(--fg); } .rule.off .n { color:var(--muted); }
+.rule .w { font-size:13.5px; color:var(--fg2); line-height:1.55; margin-top:3px; }
+.rule .h { font-size:12.5px; color:var(--muted); line-height:1.5; margin-top:5px; }
+
+/* main */
+main { flex:1; min-width:0; display:flex; flex-direction:column; }
+main .head { padding:0 16px 0 28px; }
+body.noside main .head { padding-left:14px; }
+.title { font-size:14px; font-weight:400; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.crumb { font-size:13px; color:var(--muted); white-space:nowrap; }
+.vtabs { display:flex; align-self:stretch; }
+.vtabs button { position:relative; border:0; background:none; font-size:13px; font-weight:300; cursor:pointer; padding:0 12px; white-space:nowrap; color:var(--muted); }
+.vtabs button:hover, .vtabs button.on { color:var(--fg); }
+.vtabs button.on::after { content:''; position:absolute; left:12px; bottom:12px; width:14px; height:1.5px; background:var(--accent); }
+.hbtn { border:0; font-size:13px; font-weight:300; cursor:pointer; padding:6px 10px; white-space:nowrap; display:flex; align-items:center; gap:8px; background:none; color:var(--muted); }
+.hbtn:hover { color:var(--fg); } .hbtn.on { background:var(--hover); color:var(--fg); }
+.hbtn .n { color:var(--muted); font-family:'JetBrains Mono',monospace; font-size:12px; }
+.body { flex:1; min-height:0; display:flex; }
+.center { flex:1 1 0; min-width:min(360px,100%); display:flex; flex-direction:column; }
+
+/* chat */
+.log { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+.login { max-width:980px; margin:0 auto; padding:32px 32px 28px; box-sizing:border-box; display:flex; flex-direction:column; gap:18px; }
+.empty { padding-top:16vh; display:flex; flex-direction:column; align-items:center; gap:14px; text-align:center; }
+.empty .letter { width:auto; height:auto; font-size:40px; font-weight:200; color:var(--dim); }
+.empty .q { font-size:24px; font-weight:300; letter-spacing:-.02em; }
+.empty .p { font-size:13px; color:var(--muted); }
+.u { align-self:flex-end; max-width:84%; background:var(--card); box-shadow:inset 0 0 0 1px var(--line); border-radius:14px 14px 4px 14px; padding:11px 16px; line-height:1.55; white-space:pre-wrap; color:var(--fg); overflow-wrap:anywhere; }
+.md { line-height:1.7; color:var(--fg2); overflow-wrap:anywhere; }
+.md p { margin:0 0 10px; } .md > :last-child { margin-bottom:0; }
+.md b, .md strong { font-weight:500; color:var(--fg); }
+.md h1, .md h2, .md h3, .md h4 { font-weight:500; color:var(--fg); margin:16px 0 8px; font-size:15px; } .md h1 { font-size:17px; }
+.md ul, .md ol { margin:0 0 10px; padding-left:22px; } .md li { margin:2px 0; }
+.md a { color:var(--fg); text-decoration:underline; text-decoration-color:var(--accent); text-underline-offset:3px; cursor:pointer; }
+.md code { font-family:'JetBrains Mono',monospace; font-size:12.5px; background:var(--hover); box-shadow:inset 0 0 0 1px var(--line); padding:1px 6px; border-radius:5px; color:var(--fg); }
+.md pre { margin:0 0 10px; background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); border-radius:10px; padding:12px 16px; overflow:auto; scrollbar-width:none; }
+.md pre code { background:none; box-shadow:none; padding:0; font-size:12.5px; line-height:1.6; color:var(--fg2); white-space:pre; }
+.md blockquote { margin:0 0 10px; padding-left:14px; box-shadow:inset 2px 0 0 var(--line2); color:var(--muted); }
+.tbl { border-radius:10px; box-shadow:inset 0 0 0 1px var(--line); overflow:auto; margin:0 0 10px; overflow-wrap:normal; }
+/* Tables keep dates, hashes and other short values on one line; long text wraps at spaces, and a table wider than the chat scrolls. */
+.tbl td { word-break:normal; } .tbl td code { white-space:nowrap; } .tbl td:not(:last-child) { white-space:nowrap; }
+.tbl table { width:100%; border-collapse:collapse; font-size:13.5px; font-variant-numeric:tabular-nums; }
+.tbl th { text-align:left; font-weight:400; font-size:12px; color:var(--muted); padding:10px 16px; background:var(--panel); white-space:nowrap; }
+.tbl td { padding:10px 16px; border-top:1px solid var(--line); color:var(--fg2); }
+.card { border-radius:12px; box-shadow:inset 0 0 0 1px var(--line); background:var(--panel); }
+.todo { padding:12px 16px 10px; }
+.todo .top { display:flex; font-size:12px; color:var(--muted); margin-bottom:8px; }
+.todo .it { display:flex; align-items:center; gap:10px; padding:4px 0; font-size:13.5px; color:var(--fg); }
+.todo .it.done { color:var(--muted); }
+.box { width:12px; height:12px; border-radius:0; display:grid; place-items:center; flex-shrink:0; box-shadow:inset 0 0 0 1px var(--fg2); }
+.done .box { background:var(--fg); box-shadow:none; }
+.tool { border-radius:10px; overflow:hidden; }
+.tool .th { display:flex; align-items:center; gap:10px; height:38px; padding:0 12px 0 14px; }
+.tool.has .th { cursor:pointer; } .tool .th:hover { background:var(--hover); }
+.tool .verb { font-weight:500; font-size:13px; color:var(--fg); flex-shrink:0; }
+.tool .arg { font-family:'JetBrains Mono',monospace; font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.tool .arg.file { cursor:pointer; } .tool .arg.file:hover { color:var(--fg); }
+.tool .meta { margin-left:auto; display:flex; gap:8px; align-items:center; font-family:'JetBrains Mono',monospace; font-size:12px; flex-shrink:0; }
+.tool .note { font-family:'Inter',sans-serif; color:var(--muted); }
+.tool.running .note { color:var(--muted); animation:pulse 2.4s ease-in-out infinite; } .tool.err .note { color:var(--fg); }
+.chev { transition:transform .25s cubic-bezier(.2,.7,.2,1); } .open > .th .chev, .open > .ch .chev { transform:rotate(90deg); }
+.add { color:var(--fg); } .del { color:var(--muted); }
+.diff { box-shadow:inset 0 1px 0 var(--line); padding:8px 0; max-height:300px; overflow:auto; scrollbar-width:none; font-family:'JetBrains Mono',monospace; font-size:12.5px; line-height:21px; }
+.dl { display:flex; white-space:pre; color:var(--fg); }
+.dl .n { width:42px; flex-shrink:0; text-align:right; padding-right:12px; color:var(--dim); }
+.dl .s { width:16px; flex-shrink:0; }
+.dl .t { padding-right:16px; }
+.dl.p { background:var(--add); } .dl.p .s { color:var(--ok); }
+.dl.m { background:var(--del); color:var(--muted); text-decoration:line-through; text-decoration-color:var(--line2); } .dl.m .s { color:var(--fg); }
+.dl.c { color:var(--muted); } .dl.gap { color:var(--dim); }
+.dl.o { color:var(--fg2); }
+.denied { padding:12px 16px; display:flex; flex-direction:column; gap:8px; box-shadow:inset 0 0 0 1px var(--line2); }
+.denied .w { font-size:13.5px; color:var(--fg); }
+.denied .x { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.errb { color:var(--fg); font-size:13.5px; line-height:1.5; }
+.summary { display:flex; align-items:center; gap:14px; flex-wrap:wrap; border-radius:12px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line2); padding:12px 12px 12px 16px; }
+.busy { display:flex; align-items:center; gap:10px; font-size:13.5px; }
+.shim { color:var(--muted); }
+.prompt { padding:0 32px 16px; flex-shrink:0; }
+@keyframes flash { 0% { box-shadow:inset 0 0 0 1px var(--accent), 0 0 0 4px var(--sel); } 100% { box-shadow:inset 0 0 0 1px var(--line2), 0 16px 40px var(--shadow); } }
+.pbox.flash { animation:flash .9s ease-out; }
+@keyframes rowin { from { background:var(--sel); } to { background:var(--hover); } }
+.srow.fresh { animation:rowin 1s ease-out; }
+.prow.more { color:var(--muted); }
+.pbox { max-width:980px; margin:0 auto; background:var(--card); border-radius:14px; box-shadow:inset 0 0 0 1px var(--line2), 0 16px 40px var(--shadow); }
+.pbox textarea { display:block; width:100%; box-sizing:border-box; background:none; border:0; outline:none; resize:none; padding:14px 16px 4px; font-size:14.5px; color:var(--fg); line-height:1.5; caret-color:var(--accent); max-height:40vh; }
+.pbar { display:flex; align-items:center; gap:4px; padding:6px 10px 10px; }
+.chip { display:flex; align-items:center; gap:6px; height:28px; padding:0 10px; border:0; border-radius:7px; background:none; font-size:12.5px; cursor:pointer; color:var(--muted); }
+.chip:hover { color:var(--fg); background:var(--hover); } .chip.mode { background:var(--hover); }
+.model { font-size:12px; color:var(--dim); padding-right:8px; }
+.sendb { width:34px; height:34px; border:0; border-radius:0; display:grid; place-items:center; cursor:pointer; background:none; color:var(--dim); }
+.sendb.go { color:var(--fg); }
+
+/* files */
+.files { flex:1; min-height:0; display:flex; }
+.tree { width:232px; flex-shrink:0; overflow:auto; scrollbar-width:none; padding:12px 10px 40px; box-shadow:inset -1px 0 0 var(--line); box-sizing:border-box; user-select:none; }
+.node { display:flex; align-items:center; gap:8px; height:30px; padding-right:10px; border-radius:7px; cursor:pointer; font-size:13.5px; color:var(--muted); }
+.node:hover { background:var(--hover); color:var(--fg); } .node.on { background:var(--hover); color:var(--fg); }
+.node.dir { color:var(--fg2); }
+.node .cv { width:12px; display:grid; place-items:center; flex-shrink:0; transition:transform .25s cubic-bezier(.2,.7,.2,1); }
+.node.open .cv { transform:rotate(90deg); }
+.node .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.node .mk { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--warn); } .node .mk.a { color:var(--ok); }
+.tfoot { display:flex; gap:2px; padding:12px 4px 0; }
+.ed { flex:1; min-width:0; display:flex; flex-direction:column; }
+.fhead { height:44px; flex-shrink:0; display:flex; align-items:center; gap:8px; padding:0 12px 0 20px; box-shadow:inset 0 -1px 0 var(--line); font-size:13px; }
+.fhead .d { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; } .fhead .f { color:var(--fg); white-space:nowrap; }
+.askf { display:flex; align-items:center; gap:7px; height:28px; padding:0 10px; border:0; border-radius:7px; background:var(--hover); box-shadow:inset 0 0 0 1px var(--line); color:var(--fg2); font-size:12.5px; cursor:pointer; white-space:nowrap; }
+.askf:hover { color:var(--fg); box-shadow:inset 0 0 0 1px var(--line2); }
+.editor { flex:1; min-height:0; position:relative; }
+.nofile { flex:1; display:grid; place-items:center; color:var(--muted); font-size:13.5px; }
+.CodeMirror { height:100%; background:var(--bg); color:var(--fg); font-family:'JetBrains Mono','DejaVu Sans Mono',monospace; font-size:13px; line-height:22px; }
+.CodeMirror-gutters { background:var(--bg); border-right:0; }
+.CodeMirror-linenumber { color:var(--dim); padding:0 18px 0 8px; }
+.CodeMirror-cursor { border-left:2px solid var(--accent); }
+.CodeMirror-selected, .CodeMirror-focused .CodeMirror-selected, .CodeMirror-line::selection, .CodeMirror-line > span::selection { background:var(--sel) !important; }
+.CodeMirror-activeline-background { background:var(--hover); }
+.CodeMirror-activeline-gutter .CodeMirror-linenumber { color:var(--fg2); }
+.CodeMirror-matchingbracket { color:var(--accent) !important; text-decoration:underline; }
+.CodeMirror-lines { padding:14px 0 40vh; }
+.CodeMirror pre.CodeMirror-line { padding:0 32px 0 6px; }
+.cm-s-default .cm-keyword, .cm-s-default .cm-builtin { color:var(--kw); }
+.cm-s-default .cm-string, .cm-s-default .cm-string-2 { color:var(--str); }
+.cm-s-default .cm-number, .cm-s-default .cm-atom { color:var(--num); }
+.cm-s-default .cm-def, .cm-s-default .cm-variable-2, .cm-s-default .cm-variable-3, .cm-s-default .cm-type,
+.cm-s-default .cm-property, .cm-s-default .cm-tag { color:var(--def); }
+.cm-s-default .cm-comment, .cm-s-default .cm-meta { color:var(--com); font-style:italic; }
+.cm-s-default .cm-header { color:var(--fg); font-weight:600; } .cm-s-default .cm-link { color:var(--def); }
+.cm-s-default .cm-operator, .cm-s-default .cm-variable, .cm-s-default .cm-punctuation { color:var(--fg2); }
+.cm-s-default .cm-qualifier, .cm-s-default .cm-attribute { color:var(--num); }
+.cm-s-default .cm-error { color:var(--accent); }
+.cm-searching { background:var(--sel); }
+/* problems: a dot in the margin, a wavy line under the place; red only for errors */
+.tk-marks { width:14px; }
+.pm { width:6px; height:6px; border-radius:9px; margin:8px 0 0 4px; background:var(--dim); cursor:default; }
+.pm.error { background:var(--accent); }
+.cm-prob-error { text-decoration:underline wavy var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+.cm-prob-warning { text-decoration:underline wavy var(--dim); text-decoration-thickness:1px; text-underline-offset:3px; }
+.CodeMirror.defhunt .cm-variable, .CodeMirror.defhunt .cm-def, .CodeMirror.defhunt .cm-property, .CodeMirror.defhunt .cm-variable-2 { cursor:pointer; }
+.ptip { position:fixed; z-index:12; max-width:520px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line2), 0 12px 30px var(--shadow); border-radius:8px; padding:8px 12px; font-size:12.5px; line-height:1.5; color:var(--fg); pointer-events:none; }
+.ptip .src { color:var(--dim); font-family:'JetBrains Mono',monospace; font-size:11px; margin-left:8px; }
+/* the AI's changes: new lines on a quiet ground, what they replaced above them, Keep or Undo */
+.hk-new { background:var(--add); box-shadow:inset 2px 0 0 var(--fg2); }
+.hk { margin:2px 0; padding:4px 0 4px 6px; box-shadow:inset 2px 0 0 var(--line2); font-family:'JetBrains Mono',monospace; font-size:12.5px; line-height:20px; }
+.hk .o { color:var(--muted); text-decoration:line-through; text-decoration-color:var(--line2); white-space:pre; padding-left:4px; }
+.hk .bar { display:flex; align-items:center; gap:14px; font-family:'Inter',sans-serif; font-size:12px; color:var(--dim); padding:2px 4px; }
+.hk .bar button { border:0; background:none; font:inherit; font-size:12.5px; color:var(--muted); cursor:pointer; padding:0; }
+.hk .bar button:hover { color:var(--fg); }
+.fbtn { border:0; background:none; font-size:12.5px; color:var(--muted); cursor:pointer; padding:0 0 0 12px; white-space:nowrap; }
+.fbtn:hover { color:var(--fg); } .fbtn.hot { color:var(--accent); }
+/* select some code, then tell the AI what to change there */
+.selask { position:fixed; z-index:11; display:flex; align-items:center; gap:8px; height:28px; padding:0 10px; border:0; border-radius:7px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line2), 0 8px 24px var(--shadow); color:var(--fg2); font-size:12.5px; cursor:pointer; }
+.selask:hover { color:var(--fg); } .selask .kbd { margin-left:4px; }
+.inask { margin:6px 0 8px; display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--card); border-radius:9px; box-shadow:inset 0 0 0 1px var(--line2), 0 10px 28px var(--shadow); font-family:'Inter',sans-serif; max-width:760px; }
+.inask input { flex:1; border:0; outline:none; background:none; font-size:13.5px; color:var(--fg); caret-color:var(--accent); }
+.inask .w { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:10px; }
+.node .mk.ai { color:var(--fg); }
+.find { position:absolute; top:10px; right:28px; z-index:4; display:flex; align-items:center; gap:10px; background:var(--card); border-radius:9px;
+  box-shadow:inset 0 0 0 1px var(--line2), 0 12px 30px var(--shadow); padding:8px 12px; }
+.find input { border:0; outline:none; background:none; font-size:14px; color:var(--fg); width:240px; caret-color:var(--accent); }
+.find span { font-size:12px; color:var(--muted); min-width:56px; text-align:right; }
+
+/* preview */
+.preview { flex:1; min-height:0; display:flex; flex-direction:column; }
+.pvbar { height:48px; flex-shrink:0; display:flex; align-items:center; gap:6px; padding:0 14px 0 20px; box-shadow:inset 0 -1px 0 var(--line); overflow-x:auto; scrollbar-width:none; }
+.addr { flex:1; min-width:150px; height:30px; display:flex; align-items:center; gap:8px; padding:0 12px; border-radius:8px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line);
+  font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; }
+.addr input { flex:1; min-width:0; border:0; outline:none; background:none; font:inherit; color:var(--fg); }
+.seg { height:30px; padding:0 10px; border:0; border-radius:7px; font-size:12.5px; cursor:pointer; white-space:nowrap; background:none; color:var(--muted); }
+.seg:hover { color:var(--fg); } .seg.on { background:var(--hover); color:var(--fg); }
+.vsep { width:1px; height:18px; background:var(--line2); margin:0 4px; flex-shrink:0; }
+.stage { flex:1; min-height:0; padding:16px; display:flex; justify-content:center; }
+.stage iframe { width:100%; max-width:100%; height:100%; border:0; border-radius:10px; background:#fbf9f6; box-shadow:0 0 0 1px var(--line), 0 20px 50px var(--shadow); transition:width .25s; }
+.stage .none { align-self:center; color:var(--muted); font-size:13.5px; text-align:center; line-height:1.7; }
+
+/* changes */
+.insp { flex:0 1 min(46%,600px); min-width:320px; display:flex; flex-direction:column; background:var(--side); box-shadow:inset 1px 0 0 var(--line); }
+.chlist { flex:1; min-height:0; overflow:auto; scrollbar-width:none; padding:10px 10px 20px; }
+.chi { border-radius:9px; margin-bottom:4px; overflow:hidden; } .chi.open { background:var(--panel); }
+.chi .ch { display:flex; align-items:center; gap:10px; height:34px; padding:0 10px; cursor:pointer; }
+.chi .ch:hover { background:var(--hover); }
+.mark { width:18px; height:18px; border-radius:0; display:grid; place-items:center; font-family:'JetBrains Mono',monospace; font-size:10.5px; flex-shrink:0; background:var(--hover); color:var(--warn); }
+.mark.A { color:var(--ok); } .mark.D { color:var(--accent); }
+.chi .p { font-family:'JetBrains Mono',monospace; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; cursor:pointer; }
+.chi .p:hover { text-decoration:underline; text-decoration-color:var(--line2); }
+.chi .nums { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:12px; display:flex; gap:8px; flex-shrink:0; }
+.chi .diff { box-shadow:none; max-height:none; padding:6px 0 10px; font-size:12px; line-height:20px; overflow-x:auto; }
+.chi .diff .n { width:38px; padding-right:10px; }
+.cfoot { flex-shrink:0; padding:14px; box-shadow:inset 0 1px 0 var(--line); }
+.cfoot textarea { display:block; width:100%; box-sizing:border-box; background:var(--card); border:0; outline:none; resize:none; border-radius:9px; box-shadow:inset 0 0 0 1px var(--line);
+  padding:10px 12px; font-size:13.5px; color:var(--fg); line-height:1.5; caret-color:var(--accent); }
+.cfoot textarea:focus { box-shadow:inset 0 0 0 1px var(--line2); }
+.crow { display:flex; align-items:center; gap:6px; margin-top:10px; flex-wrap:wrap; }
+.nochg { padding:40px 16px; text-align:center; color:var(--muted); font-size:13.5px; line-height:1.7; }
+.share { display:flex; gap:4px; flex-wrap:wrap; padding:10px 14px 12px; box-shadow:inset 0 -1px 0 var(--line); align-items:center; font-size:12.5px; color:var(--muted); }
+.share .br { color:var(--fg); margin-right:auto; display:flex; gap:8px; align-items:center; white-space:nowrap; overflow:hidden; }
+
+/* modals */
+.scrim { position:fixed; inset:0; z-index:20; background:var(--scrim); backdrop-filter:blur(3px); }
+.modal { position:absolute; left:50%; transform:translateX(-50%); background:var(--card); border-radius:16px; box-shadow:inset 0 0 0 1px var(--line2), 0 30px 80px var(--shadow); overflow:hidden; }
+.picker { top:14vh; width:min(580px,92vw); }
+.pkin { display:flex; align-items:center; gap:12px; height:56px; padding:0 18px; box-shadow:inset 0 -1px 0 var(--line); }
+.pkin input { flex:1; min-width:0; border:0; outline:none; background:none; font-size:15.5px; color:var(--fg); caret-color:var(--accent); }
+.pkl { padding:10px 8px 12px; max-height:56vh; overflow:auto; scrollbar-width:none; }
+.pkh { padding:14px 10px 6px; font-size:11.5px; color:var(--dim); } .pkh:first-child { padding-top:6px; }
+.pkr { display:flex; align-items:center; gap:12px; height:40px; padding:0 10px; border-radius:9px; cursor:pointer; }
+.pkr:hover, .pkr.sel { background:var(--hover); }
+.pkr .a { font-size:14px; white-space:nowrap; }
+.pkr .b { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pkr .c { margin-left:auto; font-size:12px; color:var(--muted); flex-shrink:0; }
+.pkmsg { display:flex; align-items:center; gap:12px; padding:8px 10px; font-size:13.5px; color:var(--muted); }
+.conn { top:10vh; width:min(720px,94vw); max-height:80vh; overflow:auto; scrollbar-width:none; padding:26px 28px 28px; box-sizing:border-box; }
+.conn h2 { margin:0; font-size:19px; font-weight:500; letter-spacing:-.01em; }
+.conn .sub { font-size:13.5px; color:var(--muted); margin-top:4px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:10px; }
+.svc { border-radius:12px; background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); padding:16px; display:flex; flex-direction:column; gap:12px; }
+.svc.on { box-shadow:inset 0 0 0 1px var(--line2); }
+.svc .ic { width:36px; height:36px; border-radius:9px; background:var(--hover); box-shadow:inset 0 0 0 1px var(--line); display:grid; place-items:center; color:var(--fg); flex-shrink:0; }
+.svc .nm { font-size:14.5px; font-weight:500; }
+.svc .stt { font-size:12.5px; display:flex; align-items:center; gap:6px; margin-top:2px; color:var(--dim); }
+.svc.on .stt { color:var(--ok); }
+.svc .ds { font-size:13px; color:var(--muted); line-height:1.5; flex:1; }
+.ask { position:fixed; inset:0; z-index:30; display:grid; place-items:center; background:var(--scrim); }
+.ask .modal { position:static; transform:none; padding:26px 28px 22px; width:min(440px,90vw); }
+.ask p { margin:0 0 20px; font-size:15px; line-height:1.5; }
+.ask .row { display:flex; gap:8px; justify-content:flex-end; }
+.toast { position:fixed; left:50%; top:66px; transform:translateX(-50%); background:var(--fg); color:var(--bg); font-size:13px; padding:9px 16px; border-radius:9px; z-index:40;
+  opacity:0; transition:opacity .25s; pointer-events:none; white-space:nowrap; }
+.toast.show { opacity:1; }
+.quick { top:12vh; width:min(620px,90vw); }
+/* settings: a page, one section at a time */
+.setin .big { margin-bottom:18px; }
+.setnav { display:flex; gap:24px; margin-bottom:28px; }
+.setnav button { position:relative; border:0; background:none; padding:6px 0; font-size:14px; font-weight:300; color:var(--muted); cursor:pointer; }
+.setnav button:hover, .setnav button.on { color:var(--fg); }
+.setnav button.on::after { content:''; position:absolute; left:0; bottom:2px; width:14px; height:1.5px; background:var(--accent); }
+.setin .sub { font-size:13.5px; color:var(--muted); line-height:1.6; margin:-8px 0 18px; max-width:640px; }
+.svc.off { opacity:.62; }
+/* changes as a whole view */
+body.vchanges .center { display:none; }
+body.vchanges .insp { flex:1 1 auto; box-shadow:none; background:var(--bg); align-items:center; }
+body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
+/* sessions: the AI each is with, closed ones, a collapsed project */
+.srow .ai { font-size:11px; color:var(--dim); flex-shrink:0; }
+.srow.closed span:first-child { color:var(--dim); }
+.chip.ai { color:var(--fg2); }
+</style></head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="head"><span class="rline"></span><span style="font-size:14px;font-weight:400">Tsukuru</span>
+      <button class="icon" id="hideSide" title="Hide sidebar (Cmd+B)" style="margin-left:auto"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4v16M16 7l-5 5 5 5"/></svg></button></div>
+    <div class="plist">
+      <div class="prow nowrow" id="nowRow" title="Every session at work, in every project (Ctrl J)"><span class="letter">·</span><span class="nm">Now</span><span class="st" id="nowSt"></span></div>
+      <div class="label" style="margin-top:14px"><span>Projects</span></div>
+      <div id="projects"></div>
+      <div class="prow act" id="addProj" title="Open a folder, clone a repository or start a new project"><span class="letter">+</span><span class="nm">Open a project</span><span class="kbd">Ctrl O</span></div>
+    </div>
+    <div class="sfoot">
+      <div id="meter"></div>
+      <button id="bSet" title="AI, connections and rules (Cmd+,)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Settings<span id="connDots" style="margin-left:auto;display:flex;gap:4px"></span></button>
+      <div id="acctMenu" class="acctm" hidden></div>
+      <div class="me" id="me"><span class="av" id="meAv"></span><span id="meName"></span><span id="meAcct" style="margin-left:auto;font-size:11.5px;color:var(--dim)"></span></div>
+    </div>
+  </aside>
+  <main>
+    <div class="head">
+      <button class="icon" id="showSide" title="Show sidebar (Cmd+B)" style="margin-right:-4px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4v16M11 7l5 5-5 5"/></svg></button>
+      <span class="rline"></span><span class="title" id="title">Tsukuru</span><span class="crumb" id="crumb"></span>
+      <span style="flex:1"></span>
+      <div class="vtabs" id="vtabs"><button data-v="chat" id="tChat" title="The conversation">Claude</button><button data-v="files" title="Cmd+E">Files</button><button data-v="preview" title="See the pages">Preview</button><button data-v="changes" id="bChanges" title="Review and commit (Cmd+Shift+G)">Changes</button><button data-v="terminal" id="bTerm" title="Terminal (Cmd+`)">Terminal</button></div>
+    </div>
+    <div class="body">
+      <div class="center">
+        <div id="chat" style="flex:1;min-height:0;display:flex;flex-direction:column">
+          <div class="log" id="log"><div class="login" id="logIn"></div></div>
+          <div class="prompt"><div class="pbox">
+            <textarea id="input" rows="2" spellcheck="false"></textarea>
+            <div class="pbar">
+              <button class="chip mode" id="mode" title="Shift+Tab"></button>
+              <button class="chip ai" id="aiChip" hidden title="Which AI this session is with. A new session can be with any AI signed in on this computer."></button>
+              <button class="chip" id="atFile" title="Mention a file">@ File</button>
+              <button class="chip say" id="madoSay" hidden title="Hand the comments you left in Mado to Claude"></button>
+              <span style="flex:1"></span>
+              <span class="model" id="model"></span>
+              <button class="sendb" id="send" title="Send (Enter)"></button>
+            </div>
+          </div></div>
+        </div>
+        <div class="nowv" id="now" hidden><div class="nowin" id="nowIn"></div></div>
+        <div class="nowv" id="settings" hidden><div class="nowin setin">
+          <div class="big">Settings</div>
+          <div class="setnav" id="setNav"><button data-sec="ai">AI</button><button data-sec="conn">Connections</button><button data-sec="rules">Rules</button></div>
+          <div id="setBody"></div></div></div>
+        <div class="nowv" id="termv" hidden></div>
+        <div class="files" id="files" hidden>
+          <div class="tree"><div id="tree"></div>
+            <div class="tfoot"><button class="btn ghost" id="nFile">New file</button><button class="btn ghost" id="nFolder">New folder</button></div></div>
+          <div class="ed">
+            <div class="fhead" id="fhead" hidden><span class="d" id="fDir"></span><span class="f" id="fName"></span><span class="dot" id="fDirty" title="Unsaved (Cmd+S)" style="background:var(--accent)" hidden></span>
+              <span id="fMark" style="font-size:12px;margin-left:6px"></span><span style="flex:1"></span>
+              <span id="fReview" style="display:flex;align-items:center"></span><button class="fbtn" id="fProb" hidden title="Go to the next problem (F8)"></button>
+              <button class="askf" id="askAbout"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v16M4 12h16M6.34 17.66L17.66 6.34"/><path class="hot" d="M6.34 6.34l11.32 11.32"/></svg>Ask Claude about this file</button></div>
+            <div class="editor" id="editor"><div class="find" id="find" hidden><input id="findIn" placeholder="Find in this file" spellcheck="false"><span id="findN"></span></div></div>
+            <div class="nofile" id="nofile">Select a file.</div>
+          </div>
+        </div>
+        <div class="preview" id="preview" hidden>
+          <div class="pvbar">
+            <div class="addr"><span class="dot" id="pvDot" style="background:var(--ok)"></span><input id="pvAddr" spellcheck="false"></div>
+            <span id="pvPages" style="display:contents"></span>
+            <span class="vsep"></span>
+            <button class="seg on" data-dev="desktop">Desktop</button><button class="seg" data-dev="mobile">Mobile</button>
+            <button class="icon" id="pvReload" title="Reload"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M19 12a7 7 0 1 1-2.05-4.95M17 3v4h-4"/></svg></button>
+            <button class="btn" id="pvOpen" title="In Mado's Developer mode, Ctrl+Alt+C leaves a comment; it comes back here for Claude" style="display:flex;align-items:center;gap:8px;margin-left:4px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 6H5v13h13v-5M12 12l8-8M14 4h6v6"/></svg>Open in Mado</button>
+          </div>
+          <div class="stage" id="stage"></div>
+        </div>
+      </div>
+      <aside class="insp" id="insp" hidden>
+        <div class="share" id="share"></div>
+        <div class="chlist" id="chlist"></div>
+        <div class="cfoot" id="cfoot" hidden>
+          <textarea id="commitMsg" rows="2" placeholder="Commit message" spellcheck="false"></textarea>
+          <div class="crow"><button class="btn ghost" id="claudeCommit">Let Claude write it</button><span style="flex:1"></span>
+            <button class="btn main" id="commitPush" hidden>Commit and push</button><button class="btn" id="commit">Commit</button></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+<div class="scrim" id="picker" hidden><div class="modal picker" data-stop>
+  <div class="pkin"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.5"><path d="M4 6h6l2 2h8v11H4z"/></svg>
+    <input id="pickIn" placeholder="Open a folder, paste a repository address, or name a new project" spellcheck="false"><span class="kbd">esc</span></div>
+  <div class="pkl" id="pickList"></div></div></div>
+<div class="scrim" id="quick" hidden><div class="modal picker quick" data-stop>
+  <div class="pkin"><input id="quickIn" placeholder="Find a file" spellcheck="false"><span class="kbd">esc</span></div>
+  <div class="pkl" id="quickRes"></div></div></div>
+<div class="scrim" id="hist" hidden><div class="modal picker quick" data-stop>
+  <div class="pkin"><input id="histIn" spellcheck="false"><span class="kbd">esc</span></div>
+  <div class="pkl" id="histRes"></div></div></div>
+<div class="scrim" id="defs" hidden><div class="modal picker quick" data-stop>
+  <div class="pkin"><span id="defsQ" style="flex:1;font-size:15px"></span><span class="kbd">esc</span></div>
+  <div class="pkl" id="defsRes"></div></div></div>
+<button class="selask" id="selAsk" hidden>Ask the AI about this<span class="kbd">Ctrl K</span></button>
+<div class="ptip" id="ptip" hidden></div>
+<div class="ask" id="ask" hidden></div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const send = (m) => window.webkit.messageHandlers.ide.postMessage(JSON.stringify(m));
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const night = new URLSearchParams(location.search).get('theme') === 'night';
+if (night) document.body.classList.add('night');
+const CHEV = (s = 12, c = 'var(--dim)') => `<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2"><path d="M9 5l7 7-7 7"/></svg>`;
+const TICK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2"><path d="M5 12l5 5 9-9"/></svg>';
+const UP = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20V5M6 11l6-6 6 6"/></svg>';
+const XS = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const STOP = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 7h10v10H7z"/></svg>';
+const letterHtml = (name, cls = '') => `<span class="letter ${cls}">${esc((name[0] || '?').toUpperCase())}</span>`;
+const ago = (t) => { const s = Date.now() / 1000 - t; if (s < 90) return 'now'; if (s < 3600) return Math.round(s / 60) + 'm'; if (s < 86400) return Math.round(s / 3600) + 'h'; if (s < 172800) return 'Yesterday'; return Math.round(s / 86400) + 'd'; };
+try { localStorage.removeItem('mode'); } catch (e) {}
+const MODES = [['auto', 'Auto', 'var(--fg)'], ['plan', 'Plan', 'var(--fg)'], ['ask', 'Ask first', 'var(--fg)']];
+
+let S = {
+  home: '', user: '', account: '', model: '',
+  projects: [], root: null, name: '', sessions: [], sid: null, titles: {}, names: {}, all: null, board: {}, away: [], checks: {}, checkCmd: {}, audit: {}, rules: [], comments: { list: [], prompt: '' }, limits: null, logs: {}, busy: {}, needs: {}, waiting: {}, want: null, open: {},
+  view: 'chat', side: true, panel: false, term: false, mode: 0, agents: [{ id: 'claude', label: 'Claude' }], agent: 'claude', agentOf: {}, folded: {}, reviewFiles: [], inask: null, showAll: false, renaming: null, setSec: 'ai', back: 'chat',
+  git: { repo: false, changes: [] }, conn: {}, repos: null, chOpen: {}, diffs: {},
+  pages: [], urls: {}, page: null, device: 'desktop',
+};
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._h); el._h = setTimeout(() => el.classList.remove('show'), 2400); }
+window.toast = toast;
+
+// --- markdown, small and safe --------------------------------------------------------------
+function inl(t) {
+  const parts = [];
+  t = t.replace(/`([^`\n]+)`/g, (_, c) => { parts.push(`<code>${esc(c)}</code>`); return `\u0000${parts.length - 1}\u0000`; });
+  t = esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a data-href="$2">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,;:!?'"&])/g, '$1<a data-href="$2">$2</a>');
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => parts[+i]);
+}
+function md(src) {
+  const L = src.replace(/\r/g, '').split('\n'), out = [];
+  let i = 0;
+  while (i < L.length) {
+    const l = L[i];
+    if (/^```/.test(l)) { const buf = []; i++; while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]); i++; out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`); continue; }
+    if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < L.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(L[i + 1])) {
+      const row = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const head = row(l); i += 2; const rows = [];
+      while (i < L.length && /^\s*\|.*\|\s*$/.test(L[i])) rows.push(row(L[i++]));
+      out.push(`<div class="tbl"><table><thead><tr>${head.map((h) => `<th>${inl(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${inl(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    let m;
+    if ((m = l.match(/^(#{1,4})\s+(.*)/))) { out.push(`<h${m[1].length}>${inl(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(l)) {
+      const ordered = /^\s*\d/.test(l), items = [];
+      while (i < L.length && /^\s*([-*+]|\d+[.)])\s+/.test(L[i])) { let t = L[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, ''); while (i < L.length && /^\s{2,}\S/.test(L[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(L[i])) t += ' ' + L[i++].trim(); items.push(`<li>${inl(t)}</li>`); }
+      out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`); continue;
+    }
+    if (/^>\s?/.test(l)) { const buf = []; while (i < L.length && /^>\s?/.test(L[i])) buf.push(L[i++].replace(/^>\s?/, '')); out.push(`<blockquote>${inl(buf.join(' '))}</blockquote>`); continue; }
+    if (!l.trim()) { i++; continue; }
+    const buf = []; while (i < L.length && L[i].trim() && !/^(```|#{1,4}\s|\s*([-*+]|\d+[.)])\s+|>)/.test(L[i]) && !/^\s*\|.*\|\s*$/.test(L[i])) buf.push(L[i++]);
+    if (!buf.length) buf.push(L[i++]);
+    out.push(`<p>${buf.map(inl).join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+
+// --- sidebar -----------------------------------------------------------------------------------
+const projBusy = (root) => Object.values(S.busy).some((b) => b === root);
+function drawSide() {
+  if (S.renaming && document.activeElement && document.activeElement.matches('[data-ren]')) return;
+  document.body.classList.toggle('noside', !S.side);
+  $('showSide').hidden = S.side;
+  const known = new Set(S.projects.map((p) => p.root));
+  const list = S.projects.concat((S.more || []).filter((p) => !known.has(p.root)).slice(0, Math.max(0, 10 - S.projects.length)).map((p) => ({ ...p, more: true })));
+  $('projects').innerHTML = list.map((p) => {
+    const on = p.root === S.root, n = on && S.git.repo ? S.git.changes.length : 0;
+    let st = '';
+    if (projBusy(p.root)) st = '<span class="pulse"></span>';
+    else if (S.needs[p.root]) st = '<span style="color:var(--accent)">Needs you</span>';
+    else if ((S.checks[p.root] || {}).state === 'fail') st = '<span style="color:var(--accent)">Checks failed</span>';
+    else if ((S.audit[p.root] || {}).state === 'fail') st = '<span style="color:var(--accent)">Not passed</span>';
+    else if (n) st = `<span class="mono" style="color:var(--warn)">${n}</span>`;
+    let h = `<div class="prow${on ? ' on' : ''}${p.more && !on ? ' more' : ''}" data-root="${esc(p.root)}" title="${esc(p.root.replace(S.home, '~'))}">${letterHtml(p.name)}<span class="nm">${esc(p.name)}</span><span class="st">${st}</span></div>`;
+    if (on && !S.folded[p.root]) {
+      const list = (S.showAll && S.all ? S.all : S.sessions).slice();
+      // Threads still starting (not yet in Claude's own list) show too, so several can run side by side.
+      const live = [S.sid, ...Object.keys(S.busy).filter((k) => S.busy[k] === S.root)];
+      for (const id of [...new Set(live)].reverse()) if (id && !list.some((x) => x.id === id)) list.unshift({ id, title: S.titles[id] || 'New session', at: Date.now() / 1000 });
+      // New session sits at the head of the project it starts in; History at the foot, for everything older or closed.
+      h += '<div style="padding:2px 0 8px"><div class="srow act" data-new>New session<span class="kbd" style="margin-left:auto">Ctrl N</span></div>' +
+        list.map((x) => { const t = S.names[x.id] || x.title, ag = x.agent || S.agentOf[x.id];
+          if (S.renaming === x.id) return `<div class="srow on" data-sid="${esc(x.id)}"><input class="ren" data-ren value="${esc(t)}" spellcheck="false"></div>`;
+          return `<div class="srow${x.id === S.sid ? ' on' : ''}${x.closed ? ' closed' : ''}" data-sid="${esc(x.id)}" title="Double-click or F2 to rename"><span>${esc(t)}</span>${ag && ag !== 'claude' ? `<span class="ai">${esc(agentName(ag))}</span>` : ''}<span class="when">${S.busy[x.id] ? '<span class="pulse"></span>' : x.closed ? 'Closed' : esc(ago(x.at))}</span>${x.id.startsWith('new:') || x.closed ? '' : `<button class="x" data-close-sid="${esc(x.id)}" title="Close (stays in the full list)">${XS}</button>`}</div>`; }).join('') +
+        `<div class="srow act${S.showAll ? ' on' : ''}" data-all title="Every session in this project, closed ones too">History${S.showAll && !S.all ? ' <span class="pulse" style="margin-left:8px"></span>' : ''}<span class="kbd" style="margin-left:auto">Ctrl H</span></div></div>`;
+    } else {
+      // Threads at work (or waiting for you) in other projects stay in sight, one click away.
+      const away = [...new Set([...Object.keys(S.busy).filter((k) => S.busy[k] === p.root), ...Object.keys(S.waiting).filter((k) => S.waiting[k] === p.root)])];
+      if (away.length) h += '<div style="padding:2px 0 8px">' + away.map((id) => `<div class="srow" data-sid="${esc(id)}" data-in="${esc(p.root)}"><span>${esc(S.titles[id] || 'Session')}</span><span class="when">${S.busy[id] ? '<span class="pulse"></span>' : '<span style="color:var(--accent)">Done</span>'}</span></div>`).join('') + '</div>';
+    }
+    return h;
+  }).join('') || '<div style="padding:4px 8px;font-size:13px;color:var(--muted)">No projects yet.</div>';
+  const rows = nowRows(), work = rows.filter((r) => r.state === 'working').length, need = rows.filter((r) => r.hot).length;
+  $('nowSt').innerHTML = (work ? `<span class="mono" style="color:var(--muted)">${work}</span><span class="pulse"></span>` : '') + (need ? `<span style="color:var(--accent)">${need === 1 ? 'Needs you' : need + ' need you'}</span>` : '');
+  $('nowRow').classList.toggle('on', S.view === 'now');
+  drawMeter();
+  const dots = [['github', 'GitHub'], ['gitlab', 'GitLab'], ['railway', 'Railway']];
+  $('connDots').innerHTML = dots.map(([k, n]) => `<span class="dot" title="${n}" style="background:${S.conn[k] ? 'var(--ok)' : 'var(--line2)'}"></span>`).join('');
+}
+const lastRow = { sid: null, t: 0 };
+const agentName = (id) => (S.agents.find((a) => a.id === id) || { label: { codex: 'ChatGPT', agy: 'Gemini' }[id] || 'Claude' }).label;
+$('projects').addEventListener('click', (e) => {
+  if (e.target.closest('[data-new]')) return newSession();
+  if (e.target.closest('[data-hist]')) return openHist();
+  if (e.target.closest('[data-all]')) { S.showAll = !S.showAll; if (S.showAll) { S.all = null; send({ type: 'allSessions' }); } return drawSide(); }
+  const x = e.target.closest('[data-close-sid]'); if (x) { e.stopPropagation(); return closeSession(x.dataset.closeSid); }
+  if (e.target.closest('.ren')) return;
+  const s = e.target.closest('[data-sid]');
+  if (s && s.dataset.in && s.dataset.in !== S.root) { S.want = s.dataset.sid; return send({ type: 'openProject', path: s.dataset.in }); }
+  if (s && !s.dataset.in) { const now = Date.now(), again = lastRow.sid === s.dataset.sid && now - lastRow.t < 450; lastRow.sid = s.dataset.sid; lastRow.t = now; if (again) { lastRow.sid = null; return renameInSide(s.dataset.sid); } }
+  if (s) { const x = (S.all || []).find((y) => y.id === s.dataset.sid); if (x && x.closed) return histPick(x); return openSession(s.dataset.sid); }
+  const p = e.target.closest('[data-root]'); if (!p) return;
+  // A click on the open project folds its sessions away, and the next one brings them back.
+  if (p.dataset.root === S.root) { S.folded[S.root] = !S.folded[S.root]; return drawSide(); }
+  S.folded[p.dataset.root] = false; send({ type: 'openProject', path: p.dataset.root });
+});
+$('hideSide').onclick = $('showSide').onclick = () => { S.side = !S.side; drawSide(); cm.refresh(); };
+$('addProj').onclick = () => openPicker();
+// --- rules: words for Claude, and the check behind each one ---------------------------------------------
+window.rules = (list) => { S.rules = list; drawSettings(); };
+function rulesHtml() {
+  return '<div class="sub">How the AI works in every project. Each rule is words for it and, where it can be, a check it cannot talk its way around. A click turns a rule on or off.</div>' + S.rules.map((r) => `<div class="rule ${r.on ? 'on' : 'off'}" data-rule="${esc(r.key)}"><span class="sq"></span><div><div class="n">${esc(r.name)}</div>${r.words ? `<div class="w">${esc(r.words)}</div>` : ''}<div class="h">${esc(r.how)}</div></div></div>`).join('');
+}
+// --- settings: AI, connections and rules, a page in the middle (one section at a time) -------------------
+function openSettings(sec) { if (sec) S.setSec = sec; closeModals(); setView('settings'); send({ type: 'gitRefresh' }); }
+function drawSettings() {
+  if (S.view !== 'settings') return;
+  [...$('setNav').children].forEach((b) => b.classList.toggle('on', b.dataset.sec === S.setSec));
+  $('setBody').innerHTML = S.setSec === 'rules' ? rulesHtml() : S.setSec === 'conn' ? connHtml() : aiHtml();
+}
+$('setNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) { S.setSec = b.dataset.sec; drawSettings(); } };
+$('setBody').addEventListener('click', (e) => {
+  const r = e.target.closest('[data-rule]');
+  if (r) { const x = S.rules.find((y) => y.key === r.dataset.rule); x.on = !x.on; drawSettings(); return send({ type: 'setRule', key: x.key, on: x.on }); }
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  send({ type: b.dataset.a, service: b.dataset.s });
+  toast(b.dataset.a === 'connect' ? 'Finish signing in in the terminal' : 'Signing out…');
+});
+$('bSet').onclick = () => S.view === 'settings' ? setView(S.back || 'chat') : openSettings();
+function aiHtml() {
+  const ai = (S.conn.ai || []).filter((a) => a.works);
+  return '<div class="sub">The AIs signed in on this computer (Kūhaku’s Settings › AI). A new session can be with any of them: pick it beside Auto under the message box.</div><div class="grid">' +
+    ai.map((a) => `<div class="svc${a.signedIn ? ' on' : ''}${a.works ? '' : ' off'}"><div style="display:flex;align-items:center;gap:12px"><span class="ic" style="font-size:14px">${esc(a.label.split(' ').pop()[0])}</span><div style="min-width:0"><div class="nm">${esc(a.label)}</div>
+      <div class="stt"><span class="dot" style="background:currentColor"></span>${a.signedIn ? (a.works ? 'Signed in · works in projects' : 'Signed in') : 'Not signed in'}</div></div></div>
+      <div class="ds">${esc(a.note || (a.kind === 'codex' ? 'ChatGPT, through OpenAI’s Codex: reads, edits and runs commands in the project, like Claude.' : 'Claude Code: the main worker in every project.'))}</div>
+      ${!a.signedIn && a.works ? `<div><button class="btn" data-s="ai:${esc(a.id)}" data-a="connect">Sign in</button></div>` : ''}</div>`).join('') + '</div>';
+}
+// --- the auditor: a fresh Claude reads each change before it is committed -----------------------------
+window.audit = (d) => {
+  S.audit[d.root] = d; board(d.sid, d.root, {});
+  if (d.state === 'fail' && d.sid !== S.sid) S.waiting[d.sid] = d.root;
+  drawSide(); drawNow(); if (d.root === S.root) { drawLog(); scrollLog(); }
+};
+function auditHtml() {
+  const a = S.audit[S.root];
+  if (!a || a.sid !== S.sid) return '';
+  if (a.state === 'running') return `<div class="checks"><div class="row"><span class="pulse"></span><span class="shim">The auditor is reading the change</span></div></div>`;
+  if (a.state === 'pass') return `<div class="checks"><div class="row"><span>Auditor: pass</span>${a.text ? `<span style="flex:1"></span><button class="btn ghost" data-audit-show>${S.auditOpen ? 'Hide' : 'Show'}</button>` : ''}</div>${S.auditOpen && a.text ? `<div class="md" style="font-size:13.5px">${md(a.text)}</div>` : ''}</div>`;
+  return `<div class="checks"><div class="row"><span style="color:var(--accent)">Auditor: fail</span><span class="c" style="font-family:inherit;font-size:13px;color:var(--muted)">${esc(a.reason || '')}</span><span style="flex:1"></span>
+    <button class="btn main" data-audit-fix>Ask Claude to fix</button>${S.autoCommit ? '<button class="btn ghost" data-audit-keep>Commit anyway</button>' : ''}</div>
+    <div class="md" style="font-size:13.5px">${md(a.text || '')}</div></div>`;
+}
+$('logIn').addEventListener('click', (e) => {
+  const a = S.audit[S.root];
+  if (e.target.closest('[data-audit-show]')) { S.auditOpen = !S.auditOpen; return drawLog(); }
+  if (e.target.closest('[data-audit-keep]')) { delete S.audit[S.root]; send({ type: 'commitAnyway' }); drawSide(); return drawLog(); }
+  if (e.target.closest('[data-audit-fix]') && a) { delete S.audit[S.root]; return ask(`An independent auditor reviewed your change and failed it. Check each point against the code; fix what is right, and say plainly where you think it is wrong.\n\n${a.text}\n\nVerdict: fail - ${a.reason}`); }
+}, true);
+// Accounts: a word and its square per account. New sessions start with the chosen one; older sessions
+// carry on with the account they were made with.
+$('me').onclick = () => {
+  if ((S.accounts || []).length < 2) return;
+  const m = $('acctMenu');
+  if (!m.hidden) { m.hidden = true; return; }
+  m.innerHTML = '<div class="h">New sessions use</div>' + S.accounts.map((a) => `<div class="o${a.id === S.acctId ? ' on' : ''}" data-acct="${esc(a.id)}"><span class="sq"></span>${esc(a.label)}</div>`).join('');
+  m.hidden = false;
+};
+$('acctMenu').onclick = (e) => { const o = e.target.closest('[data-acct]'); if (!o) return; $('acctMenu').hidden = true; if (o.dataset.acct !== S.acctId) send({ type: 'useAccount', id: o.dataset.acct }); };
+window.account = (a) => { S.acctId = a.id; $('meAcct').textContent = a.label; toast(`New sessions use ${a.label}`); };
+$('nowRow').onclick = () => setView(S.view === 'now' ? 'chat' : 'now');
+
+// --- now: every session at work, in every project -------------------------------------------------
+const VERBING = { Run: 'Running', Read: 'Reading', Edit: 'Editing', Write: 'Writing', Search: 'Searching', Find: 'Looking', Agent: 'Working with a helper' };
+function board(sid, root, patch) {
+  const p = S.projects.find((x) => x.root === root) || (S.more || []).find((x) => x.root === root);
+  const b = S.board[sid] = Object.assign(S.board[sid] || { sid, root, at: Date.now() / 1000 }, { name: p ? p.name : root.split('/').pop() }, patch);
+  if (!b.title) b.title = S.names[sid] || S.titles[sid] || 'Session';
+  return b;
+}
+function nowRows() {
+  const rows = Object.values(S.board).map((b) => {
+    const title = S.names[b.sid] || S.titles[b.sid] || b.title, ch = S.checks[b.root] || {};
+    let state = S.busy[b.sid] ? 'working' : 'done', word = '', hot = false;
+    if (state === 'working') word = 'Working';
+    else if (ch.sid === b.sid && ch.state === 'running') { state = 'working'; word = 'Checking'; }
+    else if (ch.sid === b.sid && ch.state === 'fail') { word = 'Checks failed'; hot = true; }
+    else if ((S.audit[b.root] || {}).sid === b.sid && S.audit[b.root].state === 'running') { state = 'working'; word = 'Auditing'; }
+    else if ((S.audit[b.root] || {}).sid === b.sid && S.audit[b.root].state === 'fail') { word = 'Auditor: fail'; hot = true; }
+    else if (b.needs && S.waiting[b.sid]) { word = 'Needs you'; hot = true; }
+    else if (S.waiting[b.sid]) { word = 'Done'; hot = true; }
+    else word = ago(b.at);
+    return { ...b, title, state, word, hot };
+  });
+  for (const a of S.away) if (!S.board[a.sid]) rows.push({ ...a, state: 'working', word: 'Elsewhere', doing: 'In a terminal or the home screen', away: true });
+  const rank = (r) => r.hot ? 0 : r.state === 'working' ? 1 : 2;
+  return rows.filter((r) => r.state === 'working' || r.hot || Date.now() / 1000 - r.at < 12 * 3600).sort((a, b) => rank(a) - rank(b) || b.at - a.at);
+}
+function drawNow() {
+  if (S.view !== 'now') return;
+  const rows = nowRows(), work = rows.filter((r) => r.state === 'working').length;
+  const said = work ? `${work === 1 ? 'One session' : work + ' sessions'} at work.` : rows.some((r) => r.hot) ? 'Waiting for you.' : 'All quiet.';
+  $('nowIn').innerHTML = `<div class="big">${said}</div>` + rows.map((r) => `<div class="nl" data-now="${esc(r.sid)}" data-root="${esc(r.root)}"${r.away ? ' data-away="1"' : ''}>
+    <span class="m">${r.state === 'working' ? '<span class="pulse"></span>' : ''}</span><span class="t">${esc(r.title)}</span><span class="p">${esc(r.name)}</span>
+    <span class="d">${esc(r.state === 'working' ? (r.doing || '') : '')}</span><span class="s${r.hot ? ' hot' : ''}">${esc(r.word)}</span></div>`).join('') +
+    (rows.length ? '' : '<div style="color:var(--muted);font-size:14px">Sessions show here while Claude works in them, in any project.</div>');
+}
+$('nowIn').addEventListener('click', (e) => {
+  const r = e.target.closest('[data-now]'); if (!r) return;
+  if (r.dataset.away) return toast('This one runs outside Tsukuru. It shows in History when it is done.');
+  if (r.dataset.root !== S.root) { S.want = r.dataset.now; return send({ type: 'openProject', path: r.dataset.root }); }
+  openSession(r.dataset.now);
+});
+window.nowElsewhere = (list) => { S.away = list || []; drawSide(); drawNow(); };
+setInterval(() => { if (S.view === 'now') send({ type: 'now' }); }, 5000);
+setInterval(() => { if (S.view === 'now') drawNow(); }, 30000);
+
+// --- the plan's limits: a level per window, the number beside it, red only near the end --------------
+function drawMeter() {
+  const L = S.limits, el = $('meter'); if (!el) return;
+  if (!L || (!L.session && !L.week)) { el.innerHTML = ''; return; }
+  const when = (iso) => { if (!iso) return ''; const d = new Date(iso), h = (d - Date.now()) / 3600000; return h < 20 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'long' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  const lv = (name, w) => { if (!w) return ''; const v = Math.max(0, Math.min(100, Math.round(w.percent)));
+    return `<span class="lv" title="${name}: ${v}% of the plan used${w.resets ? ', starts again ' + when(w.resets) : ''}">${name}<span class="bar"><i class="${v >= 90 ? 'hot' : ''}" style="width:${v}%"></i></span><span class="num">${v}%</span></span>`; };
+  el.innerHTML = `<div class="meter">${lv('Session', L.session)}${lv('Week', L.week)}</div>`;
+}
+window.limits = (l) => { S.limits = l; drawMeter(); };
+
+// --- checks after each turn ---------------------------------------------------------------------------
+window.checks = (d) => {
+  S.checks[d.root] = d; board(d.sid, d.root, {});
+  if (S.board[d.sid] && d.state === 'fail' && d.sid !== S.sid) S.waiting[d.sid] = d.root;
+  drawSide(); drawNow(); if (d.root === S.root) { drawLog(); scrollLog(); }
+};
+window.checksCmd = (d) => { S.checkCmd[d.root] = d.cmd; drawLog(); drawChanges(); };
+function checksHtml() {
+  const c = S.checks[S.root], cmd = S.checkCmd[S.root];
+  if (!c || c.sid !== S.sid) return '';
+  if (c.state === 'running') return `<div class="checks"><div class="row"><span class="pulse"></span><span class="shim">Checking</span><span class="c">${esc(c.cmd)}</span></div></div>`;
+  if (c.state === 'pass') return `<div class="checks"><div class="row"><span>Checks pass</span><span class="c">${esc(c.cmd)} · ${c.secs}s</span></div></div>`;
+  return `<div class="checks"><div class="row"><span style="color:var(--accent)">Checks failed</span><span class="c">${esc(c.cmd)} · ${c.secs}s</span><span style="flex:1"></span>
+    <button class="btn main" data-fix>Ask Claude to fix</button><button class="btn ghost" data-show-out>${S.outOpen ? 'Hide' : 'Show'}</button><button class="btn ghost" data-recheck>Check again</button></div>
+    ${S.outOpen ? `<pre>${esc(c.out)}</pre>` : ''}</div>`;
+}
+$('logIn').addEventListener('click', (e) => {
+  const c = S.checks[S.root];
+  if (e.target.closest('[data-show-out]')) { S.outOpen = !S.outOpen; return drawLog(); }
+  if (e.target.closest('[data-recheck]')) return send({ type: 'runChecks', sid: S.sid });
+  if (e.target.closest('[data-fix]') && c) { S.outOpen = false; return ask(`The checks failed after your changes (${c.cmd}). Fix the cause, not the checks, then run them again. The end of the output:\n\n${c.out.split('\n').slice(-40).join('\n')}`); }
+}, true);
+function setChecks() {
+  promptBox('The command that checks this project after each answer. Leave it empty for none.', S.checkCmd[S.root] || '', (v) => send({ type: 'setChecks', cmd: v }), 'Keep', true);
+}
+
+// --- comments left in Mado on this project's pages --------------------------------------------------
+function askComments() { send({ type: 'comments', urls: [S.urls[S.root]].filter(Boolean) }); }
+window.commentsChanged = () => { if (S.root) askComments(); };
+window.comments = (d) => {
+  if (d.root !== S.root) return; S.comments = d; const n = d.list.length;
+  $('madoSay').hidden = !n; $('madoSay').textContent = n === 1 ? '1 comment from Mado' : `${n} comments from Mado`;
+};
+$('madoSay').onclick = () => {
+  if (!S.comments.prompt) return;
+  if (S.busy[S.sid]) newSession(true);
+  ask(S.comments.prompt);
+  $('madoSay').hidden = true;
+};
+function renameInSide(sid) {
+  if (!sid || sid.startsWith('new:')) return;
+  S.renaming = sid; drawSide();
+  const i = document.querySelector('[data-ren]'); if (!i) return;
+  i.focus(); i.select();
+  const was = i.value; let done = false;
+  const finish = (keep) => { if (done) return; done = true; const t = i.value.trim(); S.renaming = null;
+    if (keep && t && t !== was) { S.names[sid] = t; S.titles[sid] = t; send({ type: 'renameSession', sid, title: t }); }
+    drawSide(); drawHead(); };
+  i.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  i.addEventListener('blur', () => finish(true));
+}
+$('title').addEventListener('dblclick', () => { if (S.sid) renameSession(S.sid, $('title')); });
+$('title').title = 'Double-click to rename';
+// Rename in place: the title becomes a field where it stands; Enter keeps it, Escape leaves it.
+function renameSession(sid, el) {
+  if (!el || sid.startsWith('new:')) return;
+  const was = S.names[sid] || S.titles[sid] || (S.sessions.find((x) => x.id === sid) || {}).title || '';
+  const i = document.createElement('input'); i.value = was; i.spellcheck = false; i.className = 'ren';
+  el.hidden = true; el.after(i); i.focus(); i.select();
+  let done = false;
+  const finish = (keep) => { if (done) return; done = true; const t = i.value.trim(); i.remove(); el.hidden = false;
+    if (keep && t && t !== was) { S.names[sid] = t; S.titles[sid] = t; send({ type: 'renameSession', sid, title: t }); }
+    drawSide(); drawHead(); };
+  i.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  i.addEventListener('blur', () => finish(true));
+}
+// Closing puts a session away from the sidebar; it stays in History, and claude --resume still has it.
+function closeSession(sid) {
+  const go = () => {
+    if (S.busy[sid]) send({ type: 'stop', sid });
+    S.sessions = S.sessions.filter((x) => x.id !== sid); delete S.waiting[sid];
+    send({ type: 'closeSession', sid });
+    if (S.sid === sid) { const next = S.sessions[0]; next ? openSession(next.id) : newSession(true); } else drawSide();
+  };
+  if (S.busy[sid]) return confirmBox('Claude is still working in this session.', [['Stop and close', go, true]]);
+  go();
+}
+// History: every session in this project, newest first, closed ones too.
+let hres = [], hsel = 0;
+function openHist() { if (!S.root) return; closeModals(); $('hist').hidden = false; $('histIn').value = ''; S.all = null; drawHist(); send({ type: 'allSessions' }); setTimeout(() => $('histIn').focus(), 20); }
+window.allSessions = (d) => { if (d.root !== S.root) return; S.all = d.list; drawHist(); if (S.showAll) drawSide(); };
+function drawHist() {
+  const q = $('histIn').value.trim().toLowerCase();
+  $('histIn').placeholder = `Find a session in ${S.name}`;
+  if (!S.all) { $('histRes').innerHTML = '<div class="pkh" style="animation:pulse 2.4s ease-in-out infinite">Reading the sessions</div>'; return; }
+  hres = S.all.filter((x) => !q || (S.names[x.id] || x.title).toLowerCase().includes(q)); hsel = 0;
+  $('histRes').innerHTML = hres.map((x, i) => `<div class="pkr${i === hsel ? ' sel' : ''}" data-i="${i}"><span class="a" style="overflow:hidden;text-overflow:ellipsis;min-width:0">${esc(S.names[x.id] || x.title)}</span><span class="c">${x.acct ? esc(x.acct) + ' · ' : ''}${x.closed ? 'Closed · ' : ''}${esc(ago(x.at))}</span></div>`).join('') || '<div class="pkh">Nothing here.</div>';
+}
+function histPick(x) {
+  if (!x) return; closeModals();
+  if (x.closed) { x.closed = false; send({ type: 'reopenSession', sid: x.id }); S.sessions = [x].concat(S.sessions.filter((y) => y.id !== x.id)); toast('Back among the open sessions'); }
+  else if (!S.sessions.some((y) => y.id === x.id)) S.sessions = S.sessions.concat([x]);
+  openSession(x.id);
+}
+$('histIn').addEventListener('input', drawHist);
+$('histIn').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hsel = Math.max(0, Math.min(hres.length - 1, hsel + (e.key === 'ArrowDown' ? 1 : -1))); [...$('histRes').children].forEach((r, i) => r.classList.toggle('sel', i === hsel)); $('histRes').children[hsel]?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'Enter') histPick(hres[hsel]);
+});
+$('histRes').addEventListener('click', (e) => { const r = e.target.closest('.pkr'); if (r) histPick(hres[+r.dataset.i]); });
+
+// --- head -------------------------------------------------------------------------------------
+function drawHead() {
+  const ss = S.sessions.find((x) => x.id === S.sid);
+  if (S.view === 'now' || S.view === 'settings') { $('title').textContent = S.view === 'now' ? 'Now' : 'Settings'; $('crumb').textContent = ''; [...$('vtabs').children].forEach((b) => b.classList.remove('on')); return; }
+  $('title').textContent = S.root ? (S.names[S.sid] || (ss ? ss.title : (S.sid && S.titles[S.sid]) || 'New session')) : 'Tsukuru';
+  $('crumb').textContent = S.root ? S.name + (S.git.repo ? ' · ' + S.git.branch : '') : '';
+  [...$('vtabs').children].forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
+  const n = S.git.repo ? S.git.changes.length : 0;
+  $('bChanges').innerHTML = 'Changes' + (n ? ` <span class="n">${n}</span>` : '');
+  $('tChat').textContent = agentName(S.agentOf[S.sid] || ((S.sessions.find((x) => x.id === S.sid) || {}).agent) || (S.sid && S.sid.startsWith('new:') ? S.agent : 'claude'));
+}
+$('vtabs').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v); });
+// The terminal is a view like the others; the window lays it over everything under this header.
+window.terminalShown = (on) => { S.term = on; if (on && S.view !== 'terminal') setView('terminal'); else if (!on && S.view === 'terminal') setView(S.back || 'chat'); };
+const termRect = () => { const r = $('termv').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+new ResizeObserver(() => { if (S.view === 'terminal') send({ type: 'terminal', rect: termRect() }); }).observe($('termv'));
+window.toggleTerminal = () => setView(S.view === 'terminal' ? (S.back || 'chat') : 'terminal');
+function setView(v) {
+  const was = S.view;
+  if (v !== 'terminal' && v !== 'settings' && v !== 'now') S.back = v;
+  S.view = v;
+  $('chat').hidden = v !== 'chat'; $('files').hidden = v !== 'files'; $('preview').hidden = v !== 'preview'; $('now').hidden = v !== 'now';
+  $('settings').hidden = v !== 'settings'; $('termv').hidden = v !== 'terminal';
+  S.panel = v === 'changes'; $('insp').hidden = !S.panel; document.body.classList.toggle('vchanges', S.panel);
+  if (S.panel) { send({ type: 'gitRefresh' }); drawChanges(); }
+  if (v === 'terminal') requestAnimationFrame(() => send({ type: 'terminal', show: true, rect: termRect() }));
+  else if (was === 'terminal') send({ type: 'terminal', show: false });
+  if (v === 'settings') drawSettings();
+  if (v === 'now') { send({ type: 'now' }); drawNow(); }
+  drawSide();
+  if (v === 'files') { if (!S.treeLoaded && S.root) send({ type: 'list', path: S.root }); showEditor(); setTimeout(() => cur ? cm.focus() : 0, 30); }
+  if (v === 'preview') { send({ type: 'pages' }); drawPreview(); }
+  if (v === 'chat') { setTimeout(() => { if (!S.renaming) $('input').focus(); }, 30); scrollLog(true); }
+  drawHead();
+}
+function togglePanel(on = !S.panel) { setView(on ? 'changes' : (S.back === 'changes' ? 'chat' : S.back || 'chat')); }
+
+// --- project and sessions ----------------------------------------------------------------------
+window.init = (d) => {
+  Object.assign(S, { home: d.home, user: d.user, account: d.account, model: d.model || '', autoCommit: d.autoCommit !== false });
+  $('meAv').textContent = (d.user[0] || '?').toUpperCase(); $('meName').textContent = d.user; $('meAcct').textContent = d.account;
+  S.accounts = d.accounts || []; S.acctId = d.acctId; S.agents = d.agents || S.agents; $('me').classList.toggle('can', S.accounts.length > 1);
+  $('me').title = S.accounts.length > 1 ? 'Switch the Claude account new sessions use' : '';
+  drawModel();
+};
+window.projects = (list) => { S.projects = list; drawSide(); if (!$('picker').hidden) drawPicker(); };
+window.project = (d) => {
+  Object.assign(S, { root: d.root, name: d.name, sessions: d.sessions, sid: null, git: { repo: false, changes: [] }, chOpen: {}, diffs: {}, pages: [], page: null, treeLoaded: false });
+  delete S.needs[d.root]; S.checkCmd[d.root] = d.checks || ''; S.comments = { list: [], prompt: '' }; $('madoSay').hidden = true; askComments();
+  children = {}; expanded = new Set([d.root]); docs = {}; cur = null; S.reviewFiles = []; endInlineAsk(); showEditor();
+  closeModals();
+  const want = S.want; S.want = null;
+  if (want && (S.logs[want] || d.sessions.some((x) => x.id === want))) openSession(want);
+  else if (d.sessions.length && d.resume !== false) openSession(d.sessions[0].id); else newSession(true);
+  if (S.view === 'files') send({ type: 'list', path: d.root });
+  if (S.view === 'preview') send({ type: 'pages' });
+  drawSide(); drawHead();
+};
+window.sessions = (d) => { if (d.root !== S.root) return; S.sessions = d.list; drawSide(); drawHead(); };
+function openSession(sid) {
+  S.sid = sid; delete S.waiting[sid];
+  const known = S.sessions.find((x) => x.id === sid); if (known && !S.titles[sid]) S.titles[sid] = known.title;
+  if (!S.logs[sid]) { S.logs[sid] = null; send({ type: 'history', sid }); }
+  drawSide(); drawHead(); drawLog(); setView('chat'); drawAgent();
+}
+function newSession(quiet) {
+  if (!S.root) return openPicker();
+  if (S.busy[S.sid] === undefined && S.sid && S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length) delete S.logs[S.sid];
+  S.sid = 'new:' + Date.now(); S.logs[S.sid] = []; $('input').value = '';
+  drawSide(); drawHead(); drawLog(); setView('chat'); drawAgent();
+  if (quiet) return;
+  const r = document.querySelector('.srow.on'); if (r) r.classList.add('fresh');
+  const b = document.querySelector('.pbox'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
+  toast(`New session in ${S.name}`);
+}
+const LOCAL = /https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?[^\s)`'"<]*/;
+window.history_ = (d) => { if (d.root !== S.root) return; S.logs[d.sid] = d.blocks;
+  for (const b of d.blocks.slice().reverse()) { const m = (b.t || (b.out || []).join('\n')).match(LOCAL); if (m) { S.urls[d.root] = S.urls[d.root] || m[0].replace('0.0.0.0', 'localhost'); break; } } if (d.sid === S.sid) { drawLog(); scrollLog(true); } };
+
+// --- chat ---------------------------------------------------------------------------------------
+const isFile = (p) => p && S.root && p.startsWith('/') ;
+function blockHtml(b, i) {
+  if (b.k === 'user') return `<div class="u">${esc(b.t)}</div>`;
+  if (b.k === 'text') return `<div class="md">${md(b.t)}</div>`;
+  if (b.k === 'error') return `<div class="errb">${esc(b.t)}</div>`;
+  if (b.k === 'todo') {
+    const done = b.items.filter((x) => x[1]).length;
+    return `<div class="card todo"><div class="top"><span>Plan</span><span style="margin-left:auto">${done} of ${b.items.length} done</span></div>` +
+      b.items.map(([t, d]) => `<div class="it${d ? ' done' : ''}"><span class="box">${d ? TICK : ''}</span>${esc(t)}</div>`).join('') + '</div>';
+  }
+  if (b.k === 'denied') {
+    return `<div class="card denied"><div class="w">Claude needs your go-ahead for:</div>${b.items.map((x) => `<div class="x">${esc(x)}</div>`).join('')}
+      <div style="display:flex;gap:6px;margin-top:4px"><button class="btn main" data-allow>Allow and go on</button><button class="btn ghost" data-auto>Switch to Auto</button></div></div>`;
+  }
+  if (b.k === 'tool') {
+    const lines = b.diff && b.diff.length ? b.diff : null, out = b.out && b.out.length ? b.out : null;
+    const has = !!(lines || out), key = S.sid + ':' + (b.id || i), open = has && (S.open[key] ?? false);
+    const add = lines ? lines.filter((l) => l.s === '+').length : 0, del = lines ? lines.filter((l) => l.s === '-').length : 0;
+    const file = b.path && S.root && b.path.startsWith(S.root + '/');
+    let body = '';
+    if (open) body = '<div class="diff">' + (lines ? lines.map(dl).join('') : out.map((t) => `<div class="dl o"><span class="n"></span><span class="s"></span><span class="t">${esc(t)}</span></div>`).join('')) + '</div>';
+    return `<div class="card tool${has ? ' has' : ''}${open ? ' open' : ''}${b.running ? ' running' : ''}${b.error ? ' err' : ''}" data-key="${esc(key)}">
+      <div class="th"><span class="dot" style="background:${b.running ? 'var(--muted)' : b.error ? 'var(--fg)' : 'var(--line2)'}${b.running ? ';animation:pulse 2.4s ease-in-out infinite' : ''}"></span>
+      <span class="verb">${esc(b.verb)}</span><span class="arg${file ? ' file' : ''}" ${file ? `data-file="${esc(b.path)}"` : ''} title="${esc(b.arg)}">${esc(b.arg)}</span>
+      <span class="meta">${add ? `<span class="add">+${add}</span>` : ''}${del ? `<span class="del">−${del}</span>` : ''}${b.note || b.running ? `<span class="note">${esc(b.running ? (b.note || 'Working') : b.note)}</span>` : ''}${has ? CHEV() : ''}</span></div>${body}</div>`;
+  }
+  return '';
+}
+const dl = (l) => `<div class="dl ${l.t === '⋯' && l.s === ' ' ? 'gap' : l.s === '+' ? 'p' : l.s === '-' ? 'm' : 'c'}"><span class="n">${esc(l.n)}</span><span class="s">${l.s === ' ' ? '' : l.s === '-' ? '−' : '+'}</span><span class="t">${esc(l.t)}</span></div>`;
+function drawLog() {
+  const log = S.logs[S.sid], busy = !!S.busy[S.sid];
+  let h = '';
+  if (!S.root) h = `<div class="empty"><div class="q">Open a project to begin.</div><div><button class="btn main" onclick="openPicker()">Open or start a project</button></div></div>`;
+  else if (log === null || log === undefined) h = '<div class="busy" style="color:var(--muted)">Loading…</div>';
+  else if (!log.length && !busy) h = `<div class="empty">${letterHtml(S.name)}<div class="q">What are we making in ${esc(S.name)}?</div><div class="p mono">${esc(S.root.replace(S.home, '~'))}</div></div>`;
+  else {
+    h = log.map(blockHtml).join('');
+    if (busy) h += `<div class="busy"><span class="pulse"></span><span class="shim">${esc(busyText(log))}</span></div>`;
+    else if (log.length && log[log.length - 1].k !== 'user') h += summaryHtml();
+    if (!busy) h += checksHtml() + auditHtml();
+  }
+  $('logIn').innerHTML = h;
+  drawSend();
+}
+function busyText(log) {
+  const last = [...log].reverse().find((b) => b.k === 'tool' && b.running);
+  if (!last) return 'Thinking';
+  return { Run: 'Running', Read: 'Reading', Edit: 'Editing', Write: 'Writing', Search: 'Searching', Find: 'Looking', Agent: 'Working with a helper' }[last.verb] || 'Working';
+}
+function summaryHtml() {
+  if (!S.git.repo) return '';
+  const ch = S.git.changes, a = ch.reduce((x, c) => x + (c.add || 0), 0), d = ch.reduce((x, c) => x + (c.del || 0), 0);
+  return `<div class="summary"><span style="font-size:13.5px">${ch.length ? `${ch.length} file${ch.length > 1 ? 's' : ''} changed` : 'All changes committed'}</span>` +
+    (ch.length ? `<span class="mono" style="font-size:12px"><span class="add">+${a}</span> <span class="del">−${d}</span></span><span style="flex:1"></span>
+    <div style="display:flex;gap:6px"><button class="btn main" data-go="commit">Commit</button><button class="btn ghost" data-go="review">Review</button><button class="btn ghost" data-go="preview">Preview</button></div>` : '') + '</div>';
+}
+let pinned = true;
+$('log').addEventListener('scroll', () => { const el = $('log'); pinned = el.scrollHeight - el.clientHeight - el.scrollTop < 40; });
+function scrollLog(force) { const el = $('log'); if (force || pinned) { el.scrollTop = el.scrollHeight; requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); } }
+new ResizeObserver(() => scrollLog()).observe($('logIn'));
+$('logIn').addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-href]'); if (a) return send({ type: 'openUrl', url: a.dataset.href });
+  const f = e.target.closest('[data-file]'); if (f) { e.stopPropagation(); return openFile(f.dataset.file); }
+  const g = e.target.closest('[data-go]'); if (g) { const w = g.dataset.go; if (w === 'preview') return setView('preview'); togglePanel(true); if (w === 'commit') $('commitMsg').focus(); return; }
+  if (e.target.closest('[data-allow]')) return ask('Go ahead with that.', 'auto');
+  if (e.target.closest('[data-auto]')) { S.mode = 0; drawMode(); return ask('Go ahead with that.'); }
+  const t = e.target.closest('.tool.has'); if (t && e.target.closest('.th')) { S.open[t.dataset.key] = !t.classList.contains('open'); drawLog(); }
+});
+function drawMode() { const m = MODES[S.mode]; $('mode').textContent = m[1]; $('mode').style.color = m[2]; }
+function modelName() { const m = S.model.match(/(opus|sonnet|haiku|fable)-(\d+)-(\d+)/i); return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : (S.model || ''); }
+function drawModel() { drawAgent(); }
+window.model = (m) => { S.model = m; drawModel(); };
+function drawSend() {
+  const busy = !!S.busy[S.sid], has = $('input').value.trim();
+  $('send').innerHTML = busy ? STOP : UP; $('send').className = 'sendb' + (busy || has ? ' go' : ''); $('send').title = busy ? 'Stop' : 'Send (Enter)';
+  const who = agentName(sessionAgent());
+  $('input').placeholder = S.root ? (busy ? `${who} is working on this. Ctrl+N starts another session beside it.` : `Ask ${who} to build something in ${S.name}`) : 'Open a project first';
+}
+$('mode').onclick = () => { S.mode = (S.mode + 1) % MODES.length; drawMode(); };
+// The AI a session is with: chosen for a new session, fixed once it has begun.
+function sessionAgent() { if (!S.sid || S.sid.startsWith('new:')) return S.agent; return S.agentOf[S.sid] || (S.sessions.find((x) => x.id === S.sid) || (S.all || []).find((x) => x.id === S.sid) || {}).agent || 'claude'; }
+function drawAgent() {
+  const c = $('aiChip'), fresh = !S.sid || S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length;
+  c.hidden = S.agents.length < 2 && sessionAgent() === 'claude';
+  c.textContent = agentName(sessionAgent()); c.style.cursor = fresh ? '' : 'default';
+  c.title = fresh ? 'Which AI this new session is with (click to change)' : 'This session is with ' + agentName(sessionAgent()) + '. A new session (Ctrl N) can be with another.';
+  $('model').textContent = sessionAgent() === 'claude' ? modelName() : '';
+  if ($('tChat')) $('tChat').textContent = agentName(sessionAgent());
+}
+$('aiChip').onclick = () => {
+  const fresh = !S.sid || S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length;
+  if (!fresh) return toast('A new session (Ctrl N) can be with another AI');
+  const i = S.agents.findIndex((a) => a.id === S.agent); S.agent = S.agents[(i + 1) % S.agents.length].id; drawAgent(); drawSend();
+};
+window.sessionModel = (d) => { S.agentOf[d.sid] = d.agent || 'codex'; drawAgent(); drawSide(); };
+$('atFile').onclick = () => { if (S.root) openQuick(true); };
+$('input').addEventListener('input', () => { const i = $('input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, innerHeight * 0.4) + 'px'; drawSend(); });
+$('input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); }
+  if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); $('mode').onclick(); }
+});
+$('send').onclick = () => S.busy[S.sid] ? send({ type: 'stop', sid: S.sid }) : ask();
+function ask(text, mode) {
+  text = text ?? $('input').value.trim();
+  if (!text || !S.root || S.busy[S.sid]) return;
+  for (const k of ['checks', 'audit']) if ((S[k][S.root] || {}).sid === S.sid) delete S[k][S.root];
+  const isNew = !S.sid || S.sid.startsWith('new:');
+  const log = S.logs[S.sid] || [];
+  log.push({ k: 'user', t: text });
+  if (isNew) S.titles[S.sid] = text.length > 60 ? text.slice(0, 59) + '…' : text;
+  S.logs[S.sid] = log;
+  if (text === $('input').value.trim()) { $('input').value = ''; $('input').style.height = ''; }
+  pinned = true;
+  const agent = sessionAgent(); if (isNew) S.agentOf[S.sid] = agent;
+  send({ type: 'ask', sid: S.sid, text, mode: mode || MODES[S.mode][0], isNew, agent });
+  S.busy[S.sid] = S.root; delete S.waiting[S.sid];
+  board(S.sid, S.root, { at: Date.now() / 1000, doing: 'Thinking', needs: false });
+  if (!S.titles[S.sid]) { const k = S.sessions.find((x) => x.id === S.sid); S.titles[S.sid] = k ? k.title : (text.length > 60 ? text.slice(0, 59) + '…' : text); }
+  drawLog(); drawSide();
+}
+// The backend gives a new session its real id as soon as it starts.
+window.started = (d) => {
+  if (d.old && d.old !== d.sid) { S.logs[d.sid] = S.logs[d.old]; delete S.logs[d.old]; S.titles[d.sid] = S.titles[d.old]; if (S.busy[d.old]) { S.busy[d.sid] = S.busy[d.old]; delete S.busy[d.old]; } if (S.agentOf[d.old]) S.agentOf[d.sid] = S.agentOf[d.old]; if (S.inask && S.inask.sid === d.old) S.inask.sid = d.sid; if (S.board[d.old]) { S.board[d.sid] = { ...S.board[d.old], sid: d.sid }; delete S.board[d.old]; } if (S.waiting[d.old]) { S.waiting[d.sid] = S.waiting[d.old]; delete S.waiting[d.old]; } if (S.sid === d.old) S.sid = d.sid; }
+  drawSide();
+};
+window.chat = (d) => {
+  if (d.kind === 'busy') {
+    board(d.sid, d.root, d.busy ? { at: Date.now() / 1000 } : { at: d.at || Date.now() / 1000, needs: !!d.needs, doing: '' });
+    if (!d.busy) inlineDone(d.sid);
+    if (d.busy) S.busy[d.sid] = d.root; else { delete S.busy[d.sid]; if (d.root !== S.root || d.sid !== S.sid) S.waiting[d.sid] = d.root; if (d.root !== S.root && d.needs) S.needs[d.root] = true; if (d.root === S.root) send({ type: 'sessions' }); }
+    drawSide(); drawNow(); if (d.sid === S.sid) drawLog(); return;
+  }
+  if (d.kind === 'block' && d.block.k === 'tool' && S.board[d.sid]) { S.board[d.sid].doing = `${VERBING[d.block.verb] || d.block.verb} ${d.block.arg || ''}`.trim(); drawNow(); }
+  const log = S.logs[d.sid]; if (!log) return;
+  if (d.kind === 'block') {
+    if (d.block.k === 'todo') { const old = log.find((b) => b.k === 'todo'); if (old) { old.items = d.block.items; if (d.sid === S.sid) drawLog(); return; } }
+    log.push(d.block);
+    const txt = d.block.t || (d.block.out || []).join('\n');
+    const m = txt && txt.match(/https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?[^\s)`'"<]*/);
+    if (m) { const had = S.urls[d.root]; S.urls[d.root] = m[0].replace('0.0.0.0', 'localhost'); if (!had && d.root === S.root) askComments(); }
+  } else if (d.kind === 'update') {
+    const b = log.find((x) => x.id === d.upd.id); if (b) Object.assign(b, d.upd);
+    const m = (d.upd.out || []).join('\n').match(/https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?[^\s)`'"<]*/);
+    if (m) S.urls[d.root] = m[0].replace('0.0.0.0', 'localhost');
+  }
+  if (d.sid === S.sid) drawLog();
+};
+
+// --- files ---------------------------------------------------------------------------------------
+let children = {}, expanded = new Set(), docs = {}, cur = null, allFiles = [];
+const cm = CodeMirror($('editor'), {
+  lineNumbers: true, matchBrackets: true, autoCloseBrackets: true, styleActiveLine: true, indentUnit: 4,
+  tabSize: 4, indentWithTabs: false, lineWrapping: false, scrollbarStyle: 'native', value: '',
+  gutters: ['CodeMirror-linenumbers', 'tk-marks'],
+  extraKeys: {
+    'Ctrl-K': () => inlineAsk(), 'Cmd-K': () => inlineAsk(),
+    F12: (c) => goDef(wordAt(c, c.getCursor())), F8: () => nextProblem(),
+    'Alt-Left': () => goBack(),
+    'Ctrl-/': 'toggleComment', 'Cmd-/': 'toggleComment',
+    Tab: (c) => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection(c.getOption('indentWithTabs') ? '\t' : ' '.repeat(c.getOption('indentUnit')), 'end'),
+    'Shift-Tab': (c) => c.indentSelection('subtract'),
+  },
+});
+function modeFor(name) {
+  const ext = (name.split('.').pop() || '').toLowerCase(), base = name.toLowerCase();
+  if (base === 'dockerfile') return 'dockerfile';
+  return ({ js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: { name: 'javascript', jsx: true },
+    ts: 'text/typescript', tsx: 'text/typescript-jsx', json: 'application/json', py: 'python', pyw: 'python',
+    html: 'htmlmixed', htm: 'htmlmixed', xml: 'xml', svg: 'xml', css: 'css', scss: 'text/x-scss', less: 'text/x-less',
+    sh: 'shell', bash: 'shell', zsh: 'shell', md: 'markdown', markdown: 'markdown', c: 'text/x-csrc', h: 'text/x-csrc',
+    cpp: 'text/x-c++src', cc: 'text/x-c++src', hpp: 'text/x-c++src', java: 'text/x-java', kt: 'text/x-kotlin',
+    cs: 'text/x-csharp', rs: 'rust', go: 'go', yml: 'yaml', yaml: 'yaml', toml: 'toml', sql: 'sql', lua: 'lua',
+    php: 'php', rb: 'ruby', pl: 'perl', diff: 'diff', patch: 'diff', ini: 'properties', conf: 'properties',
+    cfg: 'properties', desktop: 'properties', env: 'properties', swift: 'text/x-swift', dart: 'text/x-dart' })[ext] || 'text/plain';
+}
+const relOf = (p) => S.root && p.startsWith(S.root + '/') ? p.slice(S.root.length + 1) : p;
+const chOf = (p) => S.git.changes.find((c) => c.path === relOf(p));
+window.listed = (d) => { children[d.path] = d.items; if (d.path === S.root) S.treeLoaded = true; drawTree(); };
+function drawTree() {
+  const out = [];
+  const walk = (dir, depth) => (children[dir] || []).forEach((n) => {
+    const open = expanded.has(n.path), c = !n.dir && chOf(n.path);
+    out.push(`<div class="node${n.dir ? ' dir' : ''}${open ? ' open' : ''}${cur && cur.path === n.path ? ' on' : ''}" data-p="${esc(n.path)}" data-dir="${n.dir ? 1 : ''}" style="padding-left:${10 + depth * 16}px">` +
+      `<span class="cv">${n.dir ? CHEV(8, 'currentColor') : ''}</span><span class="nm">${esc(n.name)}</span>${!n.dir && S.reviewFiles.includes(relOf(n.path)) ? '<span class="mk ai" title="Changed by the AI: keep or undo">●</span>' : c ? `<span class="mk${c.mark === 'A' ? ' a' : ''}">${c.mark}</span>` : ''}</div>`);
+    if (n.dir && open) walk(n.path, depth + 1);
+  });
+  if (S.root) walk(S.root, 0);
+  $('tree').innerHTML = out.join('');
+}
+$('tree').addEventListener('click', (e) => {
+  const n = e.target.closest('.node'); if (!n) return;
+  const p = n.dataset.p;
+  if (n.dataset.dir) { if (expanded.has(p)) expanded.delete(p); else { expanded.add(p); if (!children[p]) send({ type: 'list', path: p }); } drawTree(); }
+  else openFile(p);
+});
+function openFile(p) {
+  if (S.view !== 'files') setView('files');
+  if (docs[p]) return activate(docs[p]);
+  send({ type: 'read', path: p });
+}
+window.opened = (d) => {
+  let t = docs[d.path];
+  if (!t) {
+    const doc = CodeMirror.Doc(d.text, modeFor(d.name)), lines = d.text.split('\n').slice(0, 200);
+    const tabsUsed = lines.filter((l) => l.startsWith('\t')).length, s2 = lines.filter((l) => /^  \S/.test(l)).length, s4 = lines.filter((l) => /^    \S/.test(l)).length;
+    t = docs[d.path] = { path: d.path, name: d.name, doc, clean: doc.changeGeneration(), tabs: tabsUsed > s4 + s2, unit: s2 > s4 ? 2 : 4 };
+    doc.on('change', () => { if (t === cur) drawFileHead(); });
+  }
+  if (S.view !== 'files') setView('files');
+  // Open the folders down to the file, so the tree shows where it is.
+  let dir = d.path.slice(0, d.path.lastIndexOf('/'));
+  while (S.root && dir.length > S.root.length) { if (!expanded.has(dir)) { expanded.add(dir); if (!children[dir]) send({ type: 'list', path: dir }); } dir = dir.slice(0, dir.lastIndexOf('/')); }
+  activate(t);
+};
+const dirty = (t) => !t.doc.isClean(t.clean);
+function activate(t) {
+  cur = t; cm.swapDoc(t.doc); cm.setOption('indentWithTabs', t.tabs); cm.setOption('indentUnit', t.unit); showEditor(); drawTree(); cm.focus();
+  if (!t.probs) send({ type: 'problems', path: t.path }); else drawProblems(t);
+  send({ type: 'hunks', path: t.path });
+  if (S.jump && S.jump.path === t.path) { const ln = S.jump.line; S.jump = null; setTimeout(() => { cm.setCursor({ line: ln, ch: 0 }); cm.scrollIntoView({ line: ln, ch: 0 }, cm.getScrollInfo().clientHeight / 3); cm.focus(); }, 20); }
+}
+function showEditor() { const any = !!cur; cm.getWrapperElement().style.display = any ? '' : 'none'; $('nofile').hidden = any; $('fhead').hidden = !any; if (any) { cm.refresh(); drawFileHead(); } }
+function drawFileHead() {
+  if (!cur) return;
+  const r = relOf(cur.path), c = chOf(cur.path);
+  $('fDir').textContent = r.includes('/') ? r.slice(0, r.lastIndexOf('/') + 1) : ''; $('fName').textContent = cur.name;
+  $('fDirty').hidden = !dirty(cur);
+  $('fMark').textContent = c ? (c.mark === 'A' ? 'New file' : `Modified · +${c.add || 0} −${c.del || 0}`) : '';
+  $('fMark').style.color = c && c.mark === 'A' ? 'var(--ok)' : 'var(--warn)';
+  const pr = cur.probs || [], ne = pr.filter((x) => x.sev === 'error').length, nw = pr.length - ne;
+  $('fProb').hidden = !pr.length; $('fProb').classList.toggle('hot', !!ne);
+  $('fProb').textContent = [ne ? `${ne} error${ne > 1 ? 's' : ''}` : '', nw ? `${nw} warning${nw > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  const h = cur.hunks || [];
+  $('fReview').innerHTML = h.length ? `<span style="font-size:12.5px;color:var(--muted)">${h.length === 1 ? 'One change' : h.length + ' changes'} by the AI</span><button class="fbtn" data-keepall>Keep all</button><button class="fbtn" data-undoall>Undo all</button>` : '';
+}
+$('askAbout').onclick = () => { if (!cur) return; const i = $('input'); i.value = (i.value ? i.value.trimEnd() + ' ' : '') + '@' + relOf(cur.path) + ' '; setView('chat'); i.focus(); };
+function save(t = cur) { if (t) send({ type: 'write', path: t.path, text: t.doc.getValue() }); }
+window.saved = (d) => { const t = docs[d.path]; if (t) { t.clean = t.doc.changeGeneration(); t.savedAt = Date.now(); drawFileHead(); if (!t.quietSave && !d.quiet) toast(`Saved ${t.name}`); t.quietSave = false; send({ type: 'problems', path: t.path }); } };
+window.changedOnDisk = (d) => {
+  const t = docs[d.path]; if (!t || t.doc.getValue() === d.text) return;
+  if (t.savedAt && Date.now() - t.savedAt < 1500) return;
+  if (dirty(t)) return toast(`${t.name} changed on disk; your unsaved edits are kept`);
+  const c = t.doc.getCursor(), top = t === cur ? cm.getScrollInfo().top : 0;
+  t.doc.setValue(d.text); t.doc.setCursor(c); t.clean = t.doc.changeGeneration();
+  if (t === cur) cm.scrollTo(null, top);
+  t.probs = null; t.hunks = null; send({ type: 'problems', path: t.path }); send({ type: 'hunks', path: t.path });
+};
+window.deletedOnDisk = (d) => { const t = docs[d.path]; if (t) toast(`${t.name} was deleted on disk`); };
+const curDir = () => (cur ? cur.path.slice(0, cur.path.lastIndexOf('/')) : S.root);
+$('nFile').onclick = () => S.root && promptBox('New file', '', (name) => send({ type: 'newFile', dir: curDir(), name }));
+$('nFolder').onclick = () => S.root && promptBox('New folder', '', (name) => send({ type: 'newFolder', dir: curDir(), name }));
+
+// --- problems: what the project's own checkers say, in the margin and under the place ------------------
+window.problems = (d) => { const t = docs[d.path]; if (!t) return; t.probs = d.list; if (t === cur) { drawProblems(t); drawFileHead(); } };
+function drawProblems(t) {
+  (t.pmarks || []).forEach((m) => m.clear()); t.pmarks = [];
+  if (t !== cur) return;
+  cm.clearGutter('tk-marks');
+  const byLine = {};
+  for (const p of t.probs || []) {
+    const last = t.doc.lineCount() - 1, ln = Math.min(p.line, last);
+    let from = { line: ln, ch: p.col }, to = { line: Math.min(p.endLine, last), ch: p.endCol };
+    if (to.line < from.line || (to.line === from.line && to.ch <= from.ch)) { const w = cm.findWordAt(from); from = w.anchor; to = w.head; }
+    if (to.line === from.line && to.ch <= from.ch) to = { line: ln, ch: t.doc.getLine(ln).length };
+    t.pmarks.push(t.doc.markText(from, to, { className: 'cm-prob-' + p.sev, attributes: { 'data-prob': p.msg + '\u0000' + p.src } }));
+    (byLine[ln] = byLine[ln] || []).push(p);
+  }
+  for (const [ln, ps] of Object.entries(byLine)) {
+    const el = document.createElement('div'); el.className = 'pm' + (ps.some((x) => x.sev === 'error') ? ' error' : '');
+    el.dataset.prob = ps.map((x) => x.msg).join('\n') + '\u0000' + ps.map((x) => x.src).filter(Boolean)[0];
+    cm.setGutterMarker(+ln, 'tk-marks', el);
+  }
+}
+function nextProblem() {
+  if (!cur || !(cur.probs || []).length) return;
+  const at = cm.getCursor().line, list = cur.probs.slice().sort((a, b) => a.line - b.line);
+  const p = list.find((x) => x.line > at) || list[0];
+  cm.setCursor({ line: p.line, ch: p.col }); cm.scrollIntoView({ line: p.line, ch: 0 }, cm.getScrollInfo().clientHeight / 3); cm.focus();
+  showTip(p.msg + '\u0000' + p.src, cm.cursorCoords(true, 'window'));
+}
+$('fProb').onclick = nextProblem;
+function showTip(text, at) {
+  const [msg, src] = text.split('\u0000'), el = $('ptip');
+  el.innerHTML = `${esc(msg).replace(/\n/g, '<br>')}${src && src !== 'undefined' ? `<span class="src">${esc(src)}</span>` : ''}`;
+  el.style.left = Math.min(at.left, innerWidth - 540) + 'px'; el.style.top = (at.bottom + 6) + 'px'; el.hidden = false;
+  clearTimeout(el._h); el._h = setTimeout(() => { el.hidden = true; }, 6000);
+}
+cm.getWrapperElement().addEventListener('mouseover', (e) => {
+  const m = e.target.closest('[data-prob]'); if (!m) return;
+  const r = m.getBoundingClientRect(); showTip(m.dataset.prob, { left: r.left, bottom: r.bottom });
+});
+cm.getWrapperElement().addEventListener('mouseout', (e) => { if (e.target.closest('[data-prob]')) $('ptip').hidden = true; });
+
+// --- where a name is defined: Ctrl+click or F12; Alt+Left goes back ----------------------------------
+const back = [];
+function wordAt(c, pos) { const w = c.findWordAt(pos), t = c.getRange(w.anchor, w.head); return /^[A-Za-z_$][\w$]*$/.test(t) ? t : ''; }
+function goDef(name) { if (!name || !cur) return; S.defFrom = { path: cur.path, line: cm.getCursor().line }; send({ type: 'definition', name, path: cur.path }); }
+function jumpTo(path, line) {
+  if (S.defFrom) { back.push(S.defFrom); S.defFrom = null; }
+  if (cur && cur.path === path) { cm.setCursor({ line, ch: 0 }); cm.scrollIntoView({ line, ch: 0 }, cm.getScrollInfo().clientHeight / 3); return cm.focus(); }
+  S.jump = { path, line }; openFile(path);
+}
+function goBack() { const b = back.pop(); if (!b) return; if (cur && cur.path === b.path) { cm.setCursor({ line: b.line, ch: 0 }); cm.scrollIntoView({ line: b.line, ch: 0 }, cm.getScrollInfo().clientHeight / 3); return; } S.jump = b; openFile(b.path); }
+let defList = [], defSel = 0;
+window.definitions = (d) => {
+  const here = S.defFrom, list = d.list.filter((x) => !(here && x.path === here.path && x.line === here.line));
+  if (!list.length) { S.defFrom = null; return toast(d.list.length ? `This is where ${d.name} is defined` : `No definition of ${d.name} found`); }
+  if (list.length === 1) return jumpTo(list[0].path, list[0].line);
+  defList = list; defSel = 0; closeModals(); $('defs').hidden = false; $('defsQ').textContent = `${d.name} is defined in ${list.length} places`; drawDefs();
+};
+function drawDefs() { $('defsRes').innerHTML = defList.map((x, i) => `<div class="pkr${i === defSel ? ' sel' : ''}" data-i="${i}"><span class="a mono" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;min-width:0">${esc(x.text)}</span><span class="c mono">${esc(relOf(x.path))}:${x.line + 1}</span></div>`).join(''); }
+$('defsRes').addEventListener('click', (e) => { const r = e.target.closest('.pkr'); if (!r) return; const x = defList[+r.dataset.i]; closeModals(); jumpTo(x.path, x.line); });
+document.addEventListener('keydown', (e) => {
+  if ($('defs').hidden) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); defSel = Math.max(0, Math.min(defList.length - 1, defSel + (e.key === 'ArrowDown' ? 1 : -1))); drawDefs(); }
+  if (e.key === 'Enter') { e.preventDefault(); const x = defList[defSel]; closeModals(); jumpTo(x.path, x.line); }
+}, true);
+cm.on('mousedown', (c, e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
+  const name = wordAt(c, c.coordsChar({ left: e.clientX, top: e.clientY }, 'window'));
+  if (!name) return;
+  e.preventDefault(); c.setCursor(c.coordsChar({ left: e.clientX, top: e.clientY }, 'window')); goDef(name);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Control' || e.key === 'Meta') cm.getWrapperElement().classList.add('defhunt'); });
+document.addEventListener('keyup', (e) => { if (e.key === 'Control' || e.key === 'Meta') cm.getWrapperElement().classList.remove('defhunt'); });
+
+// --- select some code and tell the AI what to change there (Ctrl K) -------------------------------------
+cm.on('cursorActivity', () => {
+  const b = $('selAsk');
+  if (!cur || !cm.somethingSelected() || S.view !== 'files' || S.inask) { b.hidden = true; return; }
+  const to = cm.getCursor('to'), at = cm.charCoords(to, 'window'), box = cm.getWrapperElement().getBoundingClientRect();
+  b.style.left = Math.min(Math.max(at.left, box.left + 60), box.right - 220) + 'px'; b.style.top = Math.min(at.bottom + 8, box.bottom - 40) + 'px'; b.hidden = false;
+});
+cm.on('blur', () => setTimeout(() => { if (document.activeElement !== $('selAsk')) $('selAsk').hidden = true; }, 150));
+$('selAsk').onmousedown = (e) => { e.preventDefault(); inlineAsk(); };
+function inlineAsk() {
+  if (!cur || !S.root) return;
+  if (S.inask) { const i = S.inask.node.querySelector('input'); if (i) i.focus(); return; }
+  const from = cm.getCursor('from'), to = cm.getCursor('to'), has = cm.somethingSelected();
+  const a = has ? from.line : cm.getCursor().line, z = has ? (to.ch === 0 && to.line > from.line ? to.line - 1 : to.line) : a;
+  const node = document.createElement('div'); node.className = 'inask';
+  node.innerHTML = `<input placeholder="${has ? 'What should change in these lines?' : 'What should change here?'}" spellcheck="false"><span class="kbd">esc</span>`;
+  const w = cm.addLineWidget(z, node, { coverGutter: false, noHScroll: true });
+  const mark = cur.doc.markText({ line: a, ch: 0 }, { line: z, ch: cur.doc.getLine(z).length }, { className: 'cm-searching' });
+  S.inask = { node, w, mark, path: cur.path, a, z }; $('selAsk').hidden = true;
+  const i = node.querySelector('input'); setTimeout(() => i.focus(), 10);
+  i.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); endInlineAsk(); cm.focus(); }
+    if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); sendInlineAsk(i.value.trim()); }
+  });
+}
+function endInlineAsk() { const q = S.inask; if (!q) return; q.w.clear(); q.mark.clear(); S.inask = null; }
+function sendInlineAsk(what) {
+  const q = S.inask, t = docs[q.path]; if (!t) return endInlineAsk();
+  if (dirty(t)) save(t);
+  const code = t.doc.getRange({ line: q.a, ch: 0 }, { line: q.z, ch: t.doc.getLine(q.z).length });
+  const rel = relOf(q.path), fence = '```';
+  const prompt = `In ${rel}, lines ${q.a + 1}–${q.z + 1}:\n\n${fence}\n${code}\n${fence}\n\n${what}\n\nChange only what this needs; touch other places only if the change requires it.`;
+  // A session already at work keeps working; this goes to a new one beside it, without leaving the file.
+  if (S.busy[S.sid]) { S.sid = 'new:' + Date.now(); S.logs[S.sid] = []; }
+  ask(prompt); q.sid = S.sid;
+  q.node.innerHTML = `<span class="w"><span class="pulse"></span>${esc(agentName(sessionAgent()))} is changing this</span><span style="flex:1"></span><button class="fbtn" data-see>See the conversation</button>`;
+  q.node.querySelector('[data-see]').onclick = () => { const sid = q.sid; endInlineAsk(); openSession(sid); };
+}
+function inlineDone(sid) { if (S.inask && S.inask.sid === sid) { endInlineAsk(); toast('Done. Keep or undo each change.'); } }
+
+// --- the AI's changes, each to keep or undo -------------------------------------------------------------
+window.reviewFiles = (d) => { if (d.root !== S.root) return; S.reviewFiles = d.files; drawTree(); };
+window.hunks = (d) => { const t = docs[d.path]; if (!t) return; t.hunks = d.hunks; if (t === cur) { drawHunks(t); drawFileHead(); } };
+function drawHunks(t) {
+  (t.hw || []).forEach((w) => w.clear()); (t.hl || []).forEach((h) => t.doc.removeLineClass(h, 'background', 'hk-new')); t.hw = []; t.hl = [];
+  if (t !== cur) return;
+  const n = t.doc.lineCount();
+  (t.hunks || []).forEach((h, i) => {
+    for (let l = h.newStart; l < h.newStart + h.newCount && l < n; l++) t.hl.push(t.doc.addLineClass(l, 'background', 'hk-new'));
+    const node = document.createElement('div'); node.className = 'hk';
+    node.innerHTML = h.old.map((x) => `<div class="o">${esc(x) || ' '}</div>`).join('') +
+      `<div class="bar"><span>${h.old.length && h.newCount ? 'Changed' : h.newCount ? 'Added' : 'Removed'} by the AI</span><button data-keep="${i}">Keep</button><button data-undo="${i}">Undo</button></div>`;
+    const above = h.newStart < n;
+    t.hw.push(cm.addLineWidget(above ? h.newStart : n - 1, node, { above, coverGutter: false, noHScroll: true }));
+  });
+}
+function undoHunk(t, h) {
+  const doc = t.doc, n = doc.lineCount(), old = h.old.join('\n');
+  if (h.newCount) {
+    const endLine = h.newStart + h.newCount;
+    if (endLine < n) doc.replaceRange(h.old.length ? old + '\n' : '', { line: h.newStart, ch: 0 }, { line: endLine, ch: 0 });
+    else if (h.old.length) doc.replaceRange(old, { line: h.newStart, ch: 0 }, { line: n - 1, ch: doc.getLine(n - 1).length });
+    else doc.replaceRange('', h.newStart > 0 ? { line: h.newStart - 1, ch: doc.getLine(h.newStart - 1).length } : { line: 0, ch: 0 }, { line: n - 1, ch: doc.getLine(n - 1).length });
+  } else if (h.newStart < n) doc.replaceRange(old + '\n', { line: h.newStart, ch: 0 });
+  else doc.replaceRange('\n' + old, { line: n - 1, ch: doc.getLine(n - 1).length });
+  t.hunks = []; drawHunks(t); drawFileHead();  // the rest move; the fresh list comes back after the save
+  t.quietSave = true; save(t); toast('Undone');
+}
+$('editor').addEventListener('click', (e) => {
+  const k = e.target.closest('[data-keep]'), u = e.target.closest('[data-undo]'); if (!(k || u) || !cur) return;
+  const h = (cur.hunks || [])[+(k || u).dataset[k ? 'keep' : 'undo']]; if (!h) return;
+  if (k) { if (dirty(cur)) save(cur); send({ type: 'keep', path: cur.path, hunk: h }); } else undoHunk(cur, h);
+});
+$('fReview').addEventListener('click', (e) => {
+  if (!cur) return;
+  if (e.target.closest('[data-keepall]')) { if (dirty(cur)) save(cur); send({ type: 'keep', path: cur.path }); }
+  if (e.target.closest('[data-undoall]')) confirmBox(`Undo every change the AI made to ${cur.name}?`, [['Undo all', () => send({ type: 'undoFile', path: cur.path }), true]]);
+});
+
+let marks = [];
+function openFind() { if (!cur) return; $('find').hidden = false; const sel = cm.getSelection(); if (sel && !sel.includes('\n')) $('findIn').value = sel; $('findIn').focus(); $('findIn').select(); runFind(); }
+function runFind(step = 0) {
+  marks.forEach((m) => m.clear()); marks = [];
+  const q = $('findIn').value; if (!q) { $('findN').textContent = ''; return; }
+  let n = 0; const c = cm.getSearchCursor(q, CodeMirror.Pos(0, 0), { caseFold: true });
+  while (c.findNext() && n < 5000) { marks.push(cm.markText(c.from(), c.to(), { className: 'cm-searching' })); n++; }
+  $('findN').textContent = n ? `${n} found` : 'none';
+  if (step && n) {
+    let s = cm.getSearchCursor(q, step > 0 ? cm.getCursor('to') : cm.getCursor('from'), { caseFold: true });
+    if (!(step > 0 ? s.findNext() : s.findPrevious())) { s = cm.getSearchCursor(q, step > 0 ? CodeMirror.Pos(0, 0) : CodeMirror.Pos(cm.lastLine()), { caseFold: true }); step > 0 ? s.findNext() : s.findPrevious(); }
+    cm.setSelection(s.from(), s.to()); cm.scrollIntoView({ from: s.from(), to: s.to() }, 120);
+  }
+}
+$('findIn').addEventListener('input', () => runFind());
+$('findIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runFind(e.shiftKey ? -1 : 1); } if (e.key === 'Escape') { $('find').hidden = true; marks.forEach((m) => m.clear()); marks = []; cm.focus(); } });
+
+// Cmd+P: find a file.
+let qsel = 0, qres = [];
+window.allFiles_ = (f) => { allFiles = f; if (!$('quick').hidden) drawQuick(); };
+let quickMention = false;
+function openQuick(mention = false) { if (!S.root) return; quickMention = mention; send({ type: 'files' }); $('quickIn').placeholder = mention ? 'Which file should Claude look at?' : 'Find a file'; $('quick').hidden = false; $('quickIn').value = ''; drawQuick(); $('quickIn').focus(); }
+function quickPick(rel) {
+  $('quick').hidden = true;
+  if (!quickMention) return openFile(S.root + '/' + rel);
+  const i = $('input'); i.value = (i.value && !i.value.endsWith(' ') ? i.value + ' ' : i.value) + '@' + rel + ' ';
+  setView('chat'); i.focus(); drawSend();
+}
+function score(f, q) { let i = 0, s = 0, last = -1; const lf = f.toLowerCase(); for (const ch of q) { const j = lf.indexOf(ch, i); if (j < 0) return -1; s += j === last + 1 ? 3 : 1; if (j === lf.lastIndexOf('/') + 1) s += 4; last = j; i = j + 1; } return s - f.length / 100; }
+function drawQuick() {
+  const q = $('quickIn').value.trim().toLowerCase().replace(/\s+/g, '');
+  qres = (q ? allFiles.map((f) => [f, score(f, q)]).filter((x) => x[1] >= 0).sort((a, b) => b[1] - a[1]).map((x) => x[0]) : allFiles).slice(0, 60); qsel = 0;
+  $('quickRes').innerHTML = qres.map((f, i) => `<div class="pkr${i === qsel ? ' sel' : ''}" data-i="${i}"><span class="a">${esc(f.split('/').pop())}</span><span class="b">${esc(f)}</span></div>`).join('');
+}
+$('quickIn').addEventListener('input', drawQuick);
+$('quickIn').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); qsel = Math.max(0, Math.min(qres.length - 1, qsel + (e.key === 'ArrowDown' ? 1 : -1))); [...$('quickRes').children].forEach((r, i) => r.classList.toggle('sel', i === qsel)); $('quickRes').children[qsel]?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'Enter' && qres[qsel]) quickPick(qres[qsel]);
+});
+$('quickRes').addEventListener('click', (e) => { const r = e.target.closest('.pkr'); if (r) quickPick(qres[+r.dataset.i]); });
+
+// --- preview ------------------------------------------------------------------------------------
+window.pages = (d) => { if (d.root !== S.root) return; S.pages = d.list; drawPreview(); };
+function pvTarget() {
+  const url = S.urls[S.root];
+  if (S.page === '@url' && url) return { label: url, src: url, url };
+  const p = S.pages.includes(S.page) ? S.page : (url ? null : S.pages[0]);
+  if (!p) return url ? { label: url, src: url, url } : null;
+  S.page = p; return { label: p, src: 'file://' + encodeURI(S.root + '/' + p), url: 'file://' + S.root + '/' + p };
+}
+function drawPreview() {
+  const t = pvTarget(), url = S.urls[S.root];
+  if (document.activeElement !== $('pvAddr')) $('pvAddr').value = t ? t.label : '';
+  const segs = (url ? [['@url', url.replace(/^https?:\/\//, '')]] : []).concat(S.pages.slice(0, 6).map((p) => [p, p.split('/').pop().replace(/\.html?$/, '')]));
+  const curKey = t && t.src === url ? '@url' : S.page;
+  $('pvPages').innerHTML = segs.length > 1 ? segs.map(([k, n]) => `<button class="seg${k === curKey ? ' on' : ''}" data-pg="${esc(k)}">${esc(n)}</button>`).join('') : '';
+  [...document.querySelectorAll('[data-dev]')].forEach((b) => b.classList.toggle('on', b.dataset.dev === S.device));
+  const st = $('stage');
+  if (!t) { st.innerHTML = '<div class="none">No pages to preview in this project yet.<br>When Claude starts a server, it shows here.</div>'; return; }
+  let f = st.querySelector('iframe');
+  if (!f) { st.innerHTML = '<iframe name="tsukuru-preview" title="Preview"></iframe>'; f = st.querySelector('iframe'); }
+  if (f.dataset.src !== t.src) { f.dataset.src = t.src; f.src = t.src; }
+  f.style.width = S.device === 'mobile' ? '390px' : '100%';
+}
+$('pvPages').addEventListener('click', (e) => { const b = e.target.closest('[data-pg]'); if (b) { S.page = b.dataset.pg; drawPreview(); } });
+document.querySelectorAll('[data-dev]').forEach((b) => b.onclick = () => { S.device = b.dataset.dev; drawPreview(); });
+$('pvReload').onclick = () => { send({ type: 'pages' }); const f = $('stage').querySelector('iframe'); if (f) f.src = f.dataset.src; };
+$('pvOpen').onclick = () => { const t = pvTarget(); if (t) send({ type: 'openUrl', url: t.url }); };
+$('pvAddr').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  let v = e.target.value.trim(); if (!v) return;
+  if (/^\d+$/.test(v)) v = 'http://localhost:' + v; else if (/^(localhost|127\.)/.test(v)) v = 'http://' + v;
+  if (/^https?:/.test(v)) { S.urls[S.root] = v; S.page = '@url'; } else S.page = v.replace(/^\/+/, '');
+  e.target.blur(); drawPreview();
+});
+
+// --- changes -------------------------------------------------------------------------------------
+window.gitInfo = (g) => {
+  if (g.root && g.root !== S.root) return;
+  const before = JSON.stringify(S.git.changes || []);
+  S.git = g; if (before !== JSON.stringify(g.changes || [])) S.diffs = {};
+  drawHead(); drawSide(); drawChanges(); if (S.view === 'files') { drawTree(); drawFileHead(); }
+  if (!S.busy[S.sid] && S.view === 'chat') drawLog();
+  Object.keys(S.chOpen).forEach((p) => S.chOpen[p] && !S.diffs[p] && send({ type: 'diff', path: p }));
+};
+window.diff = (d) => { S.diffs[d.path] = d.rows; drawChanges(); };
+function drawChanges() {
+  if (!S.panel) return;
+  const g = S.git;
+  let share = '';
+  if (g.repo) {
+    const sync = [g.ahead ? `${g.ahead} to push` : '', g.behind ? `${g.behind} to pull` : ''].filter(Boolean).join(' · ');
+    share = `<span class="br"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 4v16M16 4v5l-8 8"/></svg>${esc(g.branch)}${sync ? `<span style="color:var(--muted)">${esc(sync)}</span>` : ''}</span>` +
+      (g.remote ? `<button class="btn ghost" data-g="pull">Pull</button><button class="btn ghost" data-g="push">Push</button>` +
+        (g.host === 'github' || g.host === 'gitlab' ? `<button class="btn ghost" data-g="request">${g.host === 'github' ? 'Pull request' : 'Merge request'}</button><button class="btn ghost" data-g="webRepo">Open</button>` : '') : '') +
+      `<button class="btn ghost" data-auto-commit title="Commit${g.remote ? ' and push' : ''} Claude's changes when each answer ends">Auto-commit ${S.autoCommit ? 'on' : 'off'}</button>` +
+      `<button class="btn ghost" data-set-checks title="Run after each answer; auto-commit waits for them to pass">Checks ${S.checkCmd[S.root] ? 'on' : 'off'}</button>`;
+  }
+  $('share').innerHTML = share; $('share').hidden = !share;
+  if (!g.repo) {
+    $('chlist').innerHTML = `<div class="nochg">This folder is not tracking changes yet.<br><button class="btn" data-g="gitInit" style="margin-top:12px">Start tracking changes</button></div>`;
+    $('cfoot').hidden = true; return;
+  }
+  if (!g.changes.length) { $('chlist').innerHTML = `<div class="nochg">Nothing to commit.${g.last ? '<br>Last: ' + esc(g.last) : ''}</div>`; $('cfoot').hidden = true; return; }
+  $('chlist').innerHTML = g.changes.map((c) => {
+    const open = !!S.chOpen[c.path], rows = S.diffs[c.path];
+    return `<div class="chi${open ? ' open' : ''}" data-path="${esc(c.path)}"><div class="ch"><span class="mark ${c.mark}">${c.mark}</span><span class="p" data-openf title="Open in Files">${esc(c.path)}</span>
+      <span class="nums"><span class="add">+${c.add || 0}</span><span class="del">−${c.del || 0}</span></span>${CHEV()}</div>` +
+      (open ? `<div class="diff">${rows ? (rows.length ? rows.map(dl).join('') : '<div class="dl c"><span class="n"></span><span class="s"></span><span class="t">No text changes to show.</span></div>') : '<div class="dl c"><span class="n"></span><span class="s"></span><span class="t">…</span></div>'}</div>` : '') + '</div>';
+  }).join('');
+  $('cfoot').hidden = false;
+  $('commitPush').hidden = !g.remote;
+}
+$('insp').addEventListener('click', (e) => {
+  if (e.target.closest('[data-set-checks]')) return setChecks();
+  if (e.target.closest('[data-auto-commit]')) return send({ type: 'autoCommit', on: !S.autoCommit });
+  const b = e.target.closest('[data-g]');
+  if (b) { const say = { pull: 'Pulling…', push: 'Pushing…', request: 'Opening a request in the terminal below', webRepo: 'Opening it in your browser', gitInit: 'Starting to track changes' }[b.dataset.g]; if (say) toast(say); return send({ type: b.dataset.g }); }
+  const row = e.target.closest('.chi'); if (!row) return;
+  const p = row.dataset.path;
+  if (e.target.closest('[data-openf]')) return openFile(S.root + '/' + p);
+  if (e.target.closest('.ch')) { S.chOpen[p] = !S.chOpen[p]; if (S.chOpen[p] && !S.diffs[p]) send({ type: 'diff', path: p }); drawChanges(); }
+});
+$('commit').onclick = () => send({ type: 'commit', message: $('commitMsg').value });
+$('commitPush').onclick = () => send({ type: 'commit', message: $('commitMsg').value, push: true });
+$('claudeCommit').onclick = () => { $('claudeCommit').textContent = 'Writing…'; send({ type: 'commitMsg' }); };
+$('commitMsg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('commit').onclick(); } });
+window.commitMsg = (t) => { $('claudeCommit').textContent = 'Let Claude write it'; if (t) { $('commitMsg').value = t; $('commitMsg').focus(); } };
+window.autoCommit = (on) => { S.autoCommit = on; drawChanges(); };
+window.committed = () => { $('commitMsg').value = ''; S.chOpen = {}; };
+
+// --- open a project ----------------------------------------------------------------------------
+let psel = 0, prows = [];
+function openPicker() { closeModals(); $('picker').hidden = false; $('pickIn').value = ''; drawPicker(); $('pickIn').focus(); if ((S.conn.github || S.conn.gitlab) && !S.repos) send({ type: 'repos' }); }
+window.openPicker = openPicker;
+function drawPicker() {
+  const q = $('pickIn').value.trim(), ql = q.toLowerCase(); prows = [];
+  let h = '';
+  const projs = S.projects.concat(S.more || []).filter((p) => !ql || p.name.toLowerCase().includes(ql) || p.root.toLowerCase().includes(ql));
+  const isUrl = /^(https?:|git@)|\.git$|^(github|gitlab)\./.test(q), isPath = /^[~\/.]/.test(q);
+  if (q && isUrl) { prows.push({ act: 'clone', v: q }); h += `<div class="pkh">Clone</div>${row(prows.length - 1, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.5"><path d="M12 4v12M6 10l6 6 6-6M5 20h14"/></svg>', esc(q.replace(/^https?:\/\//, '')), '', 'Clone')}`; }
+  else if (q && isPath) { prows.push({ act: 'open', v: q.replace(/^~/, S.home) }); h += `<div class="pkh">Folder</div>${row(prows.length - 1, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.5"><path d="M4 6h6l2 2h8v11H4z"/></svg>', esc(q), '', 'Open')}`; }
+  if (projs.length) h += '<div class="pkh">Projects</div>' + projs.slice(0, 30).map((p) => { prows.push({ act: 'open', v: p.root }); return row(prows.length - 1, letterHtml(p.name), esc(p.name), esc(p.root.replace(S.home, '~')), p.root === S.root ? 'Open' : ''); }).join('');
+  if (q && !isUrl && !isPath) { prows.push({ act: 'new', v: q }); h += `<div class="pkh">New</div>${row(prows.length - 1, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg>', 'Start an empty project called ' + esc(q), '~/Projects', 'Create')}`; }
+  const signed = S.conn.github || S.conn.gitlab;
+  h += `<div class="pkh">Clone from ${S.conn.gitlab && !S.conn.github ? 'GitLab' : S.conn.github && !S.conn.gitlab ? 'GitHub' : 'GitHub or GitLab'}</div>`;
+  if (!signed) h += `<div class="pkmsg">Connect GitHub or GitLab to see your repositories.<button class="btn" data-conn style="margin-left:auto">Connections</button></div>`;
+  else if (!S.repos) h += '<div class="pkmsg">Loading your repositories…</div>';
+  else {
+    const rs = S.repos.filter((r) => !ql || r.name.toLowerCase().includes(ql)).slice(0, 40);
+    h += rs.map((r) => { prows.push({ act: 'clone', v: r.url }); return row(prows.length - 1, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="1.5"><path d="M6 4h8l4 4v12H6zM9 12h6M9 16h6"/></svg>', esc(r.name), esc(r.about || (r.host === 'github' ? 'GitHub' : 'GitLab')), 'Clone'); }).join('') || '<div class="pkmsg">No repositories match.</div>';
+  }
+  psel = Math.min(psel, Math.max(0, prows.length - 1));
+  $('pickList').innerHTML = h;
+  [...$('pickList').querySelectorAll('.pkr')].forEach((r) => r.classList.toggle('sel', +r.dataset.i === psel));
+}
+const row = (i, icon, a, b, c) => `<div class="pkr" data-i="${i}">${icon}<span class="a">${a}</span><span class="b">${b}</span>${c ? `<span class="c">${c}</span>` : ''}</div>`;
+function pick(r) {
+  if (!r) return;
+  if (r.act === 'open') send({ type: 'openProject', path: r.v });
+  else if (r.act === 'clone') { send({ type: 'clone', url: r.v }); toast('Copying it to this computer…'); }
+  else if (r.act === 'new') send({ type: 'newProject', name: r.v });
+  closeModals();
+}
+$('pickIn').addEventListener('input', () => { psel = 0; drawPicker(); });
+$('pickIn').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); psel = Math.max(0, Math.min(prows.length - 1, psel + (e.key === 'ArrowDown' ? 1 : -1))); [...$('pickList').querySelectorAll('.pkr')].forEach((r) => r.classList.toggle('sel', +r.dataset.i === psel)); $('pickList').querySelector('.pkr.sel')?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'Enter') pick(prows[psel]);
+});
+$('pickList').addEventListener('click', (e) => { if (e.target.closest('[data-conn]')) return openConn(); const r = e.target.closest('.pkr'); if (r) pick(prows[+r.dataset.i]); });
+window.morePlaces = (list) => { S.more = list; drawSide(); if (!$('picker').hidden) drawPicker(); };
+window.repos = (r) => { S.repos = r; if (!$('picker').hidden) drawPicker(); };
+
+// --- connections -------------------------------------------------------------------------------
+const ICONS = {
+  github: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>',
+  gitlab: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z"/></svg>',
+  railway: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M.113 10.27A13.026 13.026 0 000 11.48h18.23c-.064-.125-.15-.237-.235-.347-3.117-4.027-4.793-3.677-7.19-3.78-.8-.034-1.34-.048-4.524-.048-1.704 0-3.555.005-5.358.01-.234.63-.459 1.24-.567 1.737h9.342v1.216H.113v.002zm18.26 2.426H.009c.02.326.05.645.094.961h16.955c.754 0 1.179-.429 1.315-.96zm-17.318 4.28s2.81 6.902 10.93 7.024c4.855 0 9.027-2.883 10.92-7.024H1.056zM11.988 0C7.5 0 3.593 2.466 1.531 6.108l4.75-.005v-.002c3.71 0 3.849.016 4.573.047l.448.016c1.563.052 3.485.22 4.996 1.364.82.621 2.007 1.99 2.712 2.965.654.902.842 1.94.396 2.934-.408.914-1.289 1.458-2.353 1.458H.391s.099.42.249.886h22.748A12.026 12.026 0 0024 12.005C24 5.377 18.621 0 11.988 0z"/></svg>',
+};
+const SVC = [['Code', [['github', 'GitHub', 'Push branches, open pull requests and read issues.'], ['gitlab', 'GitLab', 'Push branches and open merge requests, on gitlab.com or your company’s GitLab.']]],
+  ['Deploy', [['railway', 'Railway', 'Deploy services and read their logs.']]]];
+function openConn() { openSettings('conn'); }
+function drawConn() { drawSettings(); }
+function connHtml() {
+  return '<div class="sub">The AI can use these in every project: push code, open pull requests, deploy and read logs.</div>' + SVC.map(([label, items]) => `<div style="margin-top:24px"><div style="font-size:11.5px;color:var(--dim);margin-bottom:10px">${label}</div><div class="grid">` +
+    items.map(([id, name, desc]) => { const who = S.conn[id];
+      return `<div class="svc${who ? ' on' : ''}"><div style="display:flex;align-items:center;gap:12px"><span class="ic">${ICONS[id]}</span><div style="min-width:0"><div class="nm">${name}</div>
+        <div class="stt"><span class="dot" style="background:currentColor"></span>${who ? 'Connected as ' + esc(who) : 'Not connected'}</div></div></div><div class="ds">${desc}</div>
+        <div>${who ? `<button class="btn ghost" data-s="${id}" data-a="disconnect">Disconnect</button>` : `<button class="btn" data-s="${id}" data-a="connect">Connect</button>`}</div></div>`; }).join('') + '</div></div>').join('').replace('<div style="margin-top:24px">', '<div>');
+}
+window.connections = (c) => {
+  const was = (S.conn.github || '') + (S.conn.gitlab_hosts || []).join();
+  S.conn = c || {}; if (was !== (S.conn.github || '') + (S.conn.gitlab_hosts || []).join()) S.repos = null;
+  drawSide(); drawConn(); if (!$('picker').hidden) { drawPicker(); if ((S.conn.github || S.conn.gitlab) && !S.repos) send({ type: 'repos' }); }
+};
+
+// --- dialogs and keys ------------------------------------------------------------------------------
+function closeModals() { ['picker', 'quick', 'hist', 'defs'].forEach((id) => $(id).hidden = true); }
+document.querySelectorAll('.scrim').forEach((s) => s.addEventListener('click', (e) => { if (!e.target.closest('[data-stop]') || e.target.closest('[data-close]')) closeModals(); }));
+function confirmBox(text, actions) {
+  $('ask').innerHTML = `<div class="modal"><p>${esc(text)}</p><div class="row"><button class="btn ghost" data-cancel>Cancel</button>${actions.map((a, i) => `<button class="btn${a[2] ? ' main' : ''}" data-i="${i}">${esc(a[0])}</button>`).join('')}</div></div>`;
+  $('ask').hidden = false;
+  $('ask').onclick = (e) => { const b = e.target.closest('button'); if (!b && e.target !== $('ask')) return; $('ask').hidden = true; if (b && !b.hasAttribute('data-cancel')) actions[+b.dataset.i][1](); };
+}
+function promptBox(text, value, done, label = 'Create', empty = false) {
+  $('ask').innerHTML = `<div class="modal"><p>${esc(text)}</p><input id="askIn" value="${esc(value)}" spellcheck="false" style="width:100%;box-sizing:border-box;border:0;outline:none;background:var(--hover);box-shadow:inset 0 0 0 1px var(--line);border-radius:8px;padding:9px 12px;color:var(--fg);font-size:14px;margin-bottom:18px;caret-color:var(--accent)"><div class="row"><button class="btn ghost" data-cancel>Cancel</button><button class="btn main" data-ok>${esc(label)}</button></div></div>`;
+  $('ask').hidden = false; const i = $('askIn'); i.focus(); i.select();
+  const finish = (ok) => { $('ask').hidden = true; if (ok && (empty || i.value.trim())) done(i.value.trim()); };
+  i.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
+  $('ask').onclick = (e) => { if (e.target.closest('[data-ok]')) finish(true); else if (e.target.closest('[data-cancel]') || e.target === $('ask')) finish(false); };
+}
+window.wantsToQuit = () => {
+  const unsaved = Object.values(docs).filter(dirty), working = Object.keys(S.busy).length;
+  if (!unsaved.length && !working) return send({ type: 'quitNow' });
+  const what = [unsaved.length ? `${unsaved.map((t) => t.name).join(', ')} ${unsaved.length === 1 ? 'has' : 'have'} unsaved changes.` : '', working ? `Claude is still working in ${working === 1 ? 'a session' : working + ' sessions'}.` : ''].filter(Boolean).join(' ');
+  confirmBox(what, [['Quit anyway', () => send({ type: 'quitNow' })]].concat(unsaved.length ? [['Save all and quit', () => { unsaved.forEach((t) => save(t)); setTimeout(() => send({ type: 'quitNow' }), 300); }, true]] : []));
+};
+window.focusPrompt = () => { setView('chat'); $('input').focus(); };
+document.addEventListener('keydown', (e) => {
+  const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === 'F2' && S.sid && S.view === 'chat') { e.preventDefault(); return S.side && document.querySelector('.srow.on[data-sid]') ? renameInSide(S.sid) : renameSession(S.sid, $('title')); }
+  if (e.key === 'Escape') { if (!$('ask').hidden) return; if (![...document.querySelectorAll('.scrim')].every((s) => s.hidden)) return closeModals(); if (S.busy[S.sid] && document.activeElement === $('input')) return; }
+  if (!cmd) return;
+  if (k === 'o') { e.preventDefault(); return openPicker(); }
+  if (k === 'b') { e.preventDefault(); S.side = !S.side; drawSide(); return cm.refresh(); }
+  if (k === 'n') { e.preventDefault(); return newSession(); }
+  if (k === 'h') { e.preventDefault(); if (!S.side) { S.side = true; } S.folded[S.root] = false; S.showAll = !S.showAll; if (S.showAll) { S.all = null; send({ type: 'allSessions' }); } return drawSide(); }
+  if (k === 'j') { e.preventDefault(); return setView(S.view === 'now' ? (S.back || 'chat') : 'now'); }
+  if (k === 'e') { e.preventDefault(); return setView(S.view === 'files' ? 'chat' : 'files'); }
+  if (k === 'p') { e.preventDefault(); return openQuick(); }
+  if (k === 's' && S.view === 'files') { e.preventDefault(); return e.shiftKey ? Object.values(docs).filter(dirty).forEach((t) => save(t)) : save(); }
+  if (k === 'f' && S.view === 'files' && !e.shiftKey) { e.preventDefault(); return openFind(); }
+  if (k === 'g' && e.shiftKey) { e.preventDefault(); return togglePanel(); }
+  if (k === 'k' && e.shiftKey) { e.preventDefault(); return openConn(); }
+  if (k === ',') { e.preventDefault(); return S.view === 'settings' ? setView(S.back || 'chat') : openSettings(); }
+});
+drawMode(); drawSide(); drawHead(); drawLog(); setView('chat');
+send({ type: 'ready' });
+</script>
+</body></html>

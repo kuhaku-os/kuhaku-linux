@@ -1,0 +1,45 @@
+#!/bin/sh
+# Everything Kūhaku checks before a change is saved: the Python compiles, is formatted and
+# linted (ruff), every Python file type-checks (mypy), the shell scripts pass ShellCheck, the
+# tests pass, and every page loads without a script error and looks as it did (screenshots).
+#     dev/check          all of it
+#     dev/check quick    no pages or screenshots (what runs before each commit)
+set -e
+cd "$(dirname "$0")/.."
+tool() {  # a tool from PATH, or from Kūhaku's own venv
+  command -v "$1" 2>/dev/null || { [ -x "$HOME/.local/share/kuhaku/venv/bin/$1" ] && echo "$HOME/.local/share/kuhaku/venv/bin/$1"; } || true
+}
+echo "· compiling"
+for f in *.py; do python3 -m py_compile "$f"; done
+RUFF=$(tool ruff); MYPY=$(tool mypy); SHELLCHECK=$(tool shellcheck)
+if [ -n "$RUFF" ]; then
+  echo "· format and lint"
+  "$RUFF" format --check --quiet .
+  "$RUFF" check --quiet .
+else
+  echo "· format and lint: skipped (pip install ruff)"
+fi
+if [ -n "$MYPY" ]; then
+  echo "· types"
+  "$MYPY" --no-error-summary
+else
+  echo "· types: skipped (pip install mypy)"
+fi
+if [ -n "$SHELLCHECK" ]; then
+  echo "· shell scripts"
+  # Every tracked file that starts with a sh or bash line; lib/ is others' code.
+  git ls-files -- . ':!lib' | while IFS= read -r f; do
+    [ -f "$f" ] && head -n1 "$f" | grep -qE '^#!.*[/ ](ba|da)?sh( |$)' && printf '%s\n' "$f"
+  done | xargs -d '\n' "$SHELLCHECK"
+else
+  echo "· shell scripts: skipped (pip install shellcheck-py)"
+fi
+echo "· tests"
+python3 -m unittest discover -s tests -t . -q
+if [ "$1" != quick ]; then
+  echo "· pages"
+  python3 dev/pagecheck.py
+  echo "· using the pages (clicks, keys, screenshots)"
+  python3 -m unittest discover -s uitests -t . -q
+fi
+echo "All good."

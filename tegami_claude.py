@@ -12,6 +12,7 @@ from pathlib import Path
 
 import claude_accounts as accounts
 import keepawake
+import kuhaku_cap
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from tegami_parts import MailParts
 from tegami_store import (
@@ -107,7 +108,7 @@ class ClaudeHelp(MailParts):
                     return
                 with keepawake.Awake("Claude is reading your mail"):
                     p = self.claude_proc = subprocess.Popen(
-                        argv,
+                        kuhaku_cap.capped(argv),
                         cwd=str(DATA),
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,

@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+import kuhaku_cap
+
 HOME = Path.home()
 COMMENTS = HOME / ".local" / "state" / "kuhaku" / "mado-comments.json"
 LIMITS = HOME / ".local" / "state" / "kuhaku" / "plan-limits.json"
@@ -60,7 +62,7 @@ def run_checks(root, cmd, timeout=CHECK_TIMEOUT):
     t0 = time.time()
     try:
         p = subprocess.Popen(
-            ["bash", "-lc", cmd],
+            kuhaku_cap.capped(["bash", "-lc", cmd]),
             cwd=str(root),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

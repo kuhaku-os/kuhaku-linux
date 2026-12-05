@@ -24,6 +24,7 @@ import claude_accounts as accounts
 import home_ai
 import jobs
 import keepawake
+import kuhaku_cap
 from kuhaku_base import Home
 from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, SYSTEM_PROMPT, VOICE_PROMPT
 from kuhaku_log import report
@@ -400,7 +401,7 @@ class ClaudeJobs(Home):
             log.flush()
             try:
                 proc = self.procs[tab_id] = subprocess.Popen(
-                    argv,
+                    kuhaku_cap.capped(argv),  # a heavy job slows itself, not the computer
                     cwd=HOME,
                     env=env,
                     text=True,

@@ -22,6 +22,7 @@ import uuid
 from pathlib import Path
 
 import claude_accounts as accounts
+import kuhaku_cap
 import tsukuru_work as work
 from kuhaku_log import report  # faults go to the log instead of vanishing
 
@@ -494,7 +495,7 @@ class Runner:
         self.emit("busy", {"root": root, "sid": sid, "busy": True})
         try:
             proc = self.procs[sid] = subprocess.Popen(
-                argv,
+                kuhaku_cap.capped(argv),
                 cwd=root,
                 env=env,
                 text=True,
@@ -619,7 +620,7 @@ class Runner:
         self.emit("model", {"model": "ChatGPT", "sid": sid})
         try:
             proc = self.procs[sid] = subprocess.Popen(
-                argv,
+                kuhaku_cap.capped(argv),
                 cwd=root,
                 env=env,
                 text=True,
@@ -792,7 +793,7 @@ class Runner:
         self.emit("model", {"model": "Gemini", "sid": sid, "agent": "agy"})
         try:
             proc = self.procs[sid] = subprocess.Popen(
-                argv,
+                kuhaku_cap.capped(argv),
                 cwd=root,
                 env=dict(os.environ, PATH=f"{HOME}/.local/bin:" + os.environ.get("PATH", "/usr/bin:/bin")),
                 text=True,

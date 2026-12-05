@@ -88,6 +88,10 @@ python3 "$DIR/kuhaku-guard.py" install 2>/dev/null
 # The watchdog: a frozen home screen is restarted by itself (or by Ctrl+Alt+Backspace).
 ( while :; do "$DIR/kuhaku-watchdog"; sleep 2; done ) >/dev/null 2>&1 &
 
+# The memory guard: closes the biggest process before a full memory freezes the screen
+# (kuhaku-tasks.py; Ctrl+Shift+Esc shows what is running).
+( while :; do python3 "$DIR/kuhaku-tasks.py" guard; sleep 2; done ) >/dev/null 2>&1 &
+
 # Kūhaku's eye: the phone's camera page, for Claude (reached through Tailscale; see kuhaku-eye.py).
 ( while :; do python3 "$DIR/kuhaku-eye.py" serve; sleep 5; done ) >/dev/null 2>&1 &
 

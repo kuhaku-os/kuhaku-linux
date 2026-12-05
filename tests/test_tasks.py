@@ -8,7 +8,7 @@ kt = load_file("kuhaku-tasks.py")
 
 
 def proc(ppid, name, rss, adj=0, comm=None):
-    return {"ppid": ppid, "comm": comm or name[:15], "name": name, "rss": rss << 20, "cpu": 0, "adj": adj}
+    return {"ppid": ppid, "comm": comm or name[:15], "name": name, "rss": rss << 20, "cpu": 0, "adj": adj, "state": "S"}
 
 
 class Tasks(unittest.TestCase):
@@ -46,12 +46,22 @@ class Tasks(unittest.TestCase):
         del procs[4]
         self.assertEqual(kt.victim(procs), 3)
 
-    def test_when_to_act(self):
+    def test_steps(self):
         gb = 1 << 30
-        self.assertFalse(kt.should_act(16 * gb, 4 * gb, 50.0))
-        self.assertTrue(kt.should_act(16 * gb, gb // 2, 0.0))
-        self.assertTrue(kt.should_act(16 * gb, gb, 40.0))
-        self.assertFalse(kt.should_act(16 * gb, gb, 5.0))
+
+        def mem(avail, swap_free=0):
+            return {"total": 16 * gb, "avail": int(avail * gb), "swap": 8 * gb, "swap_free": int(swap_free * gb)}
+
+        self.assertIsNone(kt.step(mem(4, 8), 50.0))
+        self.assertIsNone(kt.step(mem(1, 8), 0.0))  # swap still has room: nothing yet
+        self.assertEqual(kt.step(mem(1, 1), 0.0), "slow")
+        self.assertEqual(kt.step(mem(0.5, 0.3), 0.0), "pause")
+        self.assertEqual(kt.step(mem(1, 4), 40.0), "pause")  # everything waits for memory
+        self.assertEqual(kt.step(mem(0.2, 0.1), 0.0), "end")
+
+    def test_pause_skips_what_is_paused(self):
+        procs = {3: proc(1, "a", 500), 4: proc(1, "ffmpeg", 3600)}
+        self.assertEqual(kt.victim(procs, {4}), 3)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,24 @@ if [ "$1" = configure ]; then
   systemctl enable systemd-timesyncd.service >/dev/null 2>&1 || true
   # Idle parts of the computer may sleep: longer on battery.
   deb-systemd-helper enable kuhaku-powersave.service >/dev/null 2>&1 || true
+  # Swap, so a full memory slows down instead of freezing the computer (kuhaku-tasks.py guards
+  # the rest): compressed memory first (zram, half the memory), then a file on the disk.
+  if [ ! -f /etc/default/zramswap ] || ! grep -q 'Kūhaku' /etc/default/zramswap; then
+    printf '# Kūhaku: compressed swap in memory, so a full memory slows down instead of freezing.\nALGO=zstd\nPERCENT=50\nPRIORITY=100\n' > /etc/default/zramswap
+  fi
+  systemctl enable zramswap.service >/dev/null 2>&1 || true
+  systemctl restart zramswap.service >/dev/null 2>&1 || true
+  # The file: 8 GB on an ordinary disk with room to spare (never on the live system).
+  if [ ! -e /swapfile ] && [ ! -d /run/live ] && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = ext4 ] \
+     && [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -gt 40 ]; then
+    if fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null; then
+      grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw,pri=10 0 0' >> /etc/fstab
+    else
+      rm -f /swapfile
+    fi
+  fi
+  grep -q '^/swapfile ' /etc/fstab && ! grep -q '^/swapfile ' /proc/swaps && swapon /swapfile 2>/dev/null || true
+  sysctl -q -p /etc/sysctl.d/90-kuhaku-memory.conf >/dev/null 2>&1 || true
   if [ -f /etc/locale.gen ] && ! locale -a 2>/dev/null | grep -qi '^en_US.utf-\?8$'; then
     sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
     locale-gen >/dev/null 2>&1 || true

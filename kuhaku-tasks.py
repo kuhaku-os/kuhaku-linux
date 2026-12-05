@@ -7,14 +7,20 @@
                              word becomes Force, which ends it outright.
     kuhaku-tasks.py guard    the memory guard (kuhaku-session runs it).
 
-Why the guard: with no swap, a computer whose memory fills does not slow down gently. Linux
-throws away the programs' own code to make room, reads it back from disk a moment later,
-throws it away again, and the whole screen stops, mouse and keys included, for minutes or
-for good; the kernel's own last resort comes far too late. The guard looks at the memory
-every second and, before that point, closes the one process that uses the most (the
-kernel's own choice of whom it would sacrifice, which already prefers a browser tab to the
-browser), and says so in a notice. Kūhaku's own pieces, the X server and the window
-manager are never chosen. It warns first, once, when memory is getting low.
+Why the guard: a computer whose memory fills does not slow down gently. Linux throws away
+the programs' own code to make room, reads it back from disk a moment later, throws it away
+again, and the whole screen stops, mouse and keys included; its own last resort comes far too
+late. Swap (compressed in memory, then a file on disk: the system package sets both up) gives
+room to slow down instead, and the guard keeps it that way, in steps, every second:
+
+  getting full   the biggest process is slowed: lowest priority for processor and disk, so the
+                 screen, the mouse and the apps you use stay quick;
+  full           it is paused (it moves to swap and stops growing), with a notice; the window
+                 lets it go on, or stop;
+  nothing left   only then, and only when nothing is left to pause, is a process ended.
+
+The biggest process is chosen (a browser's tab, which asks to be sacrificed first, counts
+double); Kūhaku's own pieces, the X server and the window manager never are.
 
 The window is plain GTK, without WebKit, so it opens in a moment even on a busy computer.
 """
@@ -100,16 +106,6 @@ NAMES = {
 # --- reading /proc ---------------------------------------------------------------------------
 
 
-def meminfo():
-    """(total, available) in bytes."""
-    vals = {}
-    with open("/proc/meminfo") as f:
-        for line in f:
-            k, v = line.split(":", 1)
-            vals[k] = int(v.split()[0]) * 1024
-    return vals["MemTotal"], vals.get("MemAvailable", vals["MemFree"])
-
-
 def pressure():
     """How much of the last ten seconds every process waited for memory (0-100)."""
     try:
@@ -162,6 +158,7 @@ def processes():
                 continue  # kernel threads and zombies
             cmd = _read(pid, "cmdline")
             out[pid] = {
+                "state": rest[0],
                 "ppid": int(rest[1]),
                 "comm": comm,
                 "name": label(comm, cmd),
@@ -255,10 +252,45 @@ def notify(title, body, urgency="normal"):
 
 # --- the guard -------------------------------------------------------------------------------
 
-ACT_FREE = 0.04  # stop something when less than 4% of the memory is left,
-ACT_PRESSED = (0.08, 25.0)  # or less than 8% while everything already waits a quarter of the time
-WARN_FREE = 0.10  # tell, once, below 10%
-CALM_FREE = 0.20  # and again only after it was back above 20%
+# "Room" is what is left before the computer stops: free memory plus free swap, as a share of
+# the memory. Swap lets a full memory slow down instead of freezing; these steps keep it there.
+SLOW_ROOM = 0.15  # below this, the biggest process is slowed: lowest priority for processor and disk
+PAUSE_ROOM = 0.06  # below this (or when everything already waits for memory), it is paused
+PAUSE_PRESSED = (0.10, 25.0)  # less than 10% free memory while processes wait a quarter of the time
+END_ROOM = 0.02  # only below this, with nothing left to pause, is a process ended
+WARN_FREE = 0.10  # the window says "memory nearly full" below this
+CALM_ROOM = 0.25  # the notices may come again once it was back above this
+
+
+def memory():
+    """{total, avail, swap, swap_free} in bytes."""
+    vals = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            vals[k] = int(v.split()[0]) * 1024
+    return {
+        "total": vals["MemTotal"],
+        "avail": vals.get("MemAvailable", vals["MemFree"]),
+        "swap": vals.get("SwapTotal", 0),
+        "swap_free": vals.get("SwapFree", 0),
+    }
+
+
+def room(m):
+    return (m["avail"] + m["swap_free"]) / m["total"]
+
+
+def step(m, psi):
+    """What the memory asks for now: None, "slow", "pause" or "end"."""
+    r = room(m)
+    if r < END_ROOM:
+        return "end"
+    if r < PAUSE_ROOM or (m["avail"] < m["total"] * PAUSE_PRESSED[0] and psi >= PAUSE_PRESSED[1]):
+        return "pause"
+    if r < SLOW_ROOM:
+        return "slow"
+    return None
 
 
 def weight(p):
@@ -267,14 +299,10 @@ def weight(p):
     return p["rss"] * (1 + max(-999, min(1000, p["adj"])) / 1000)
 
 
-def victim(procs):
-    """The process to end, among those we may end."""
-    may = [pid for pid, p in procs.items() if pid != os.getpid() and not protected(p)]
+def victim(procs, skip=()):
+    """The biggest process we may touch, leaving out those in skip."""
+    may = [pid for pid, p in procs.items() if pid != os.getpid() and not protected(p) and pid not in skip]
     return max(may, key=lambda pid: weight(procs[pid]), default=None)
-
-
-def should_act(total, avail, psi):
-    return avail < total * ACT_FREE or (avail < total * ACT_PRESSED[0] and psi >= ACT_PRESSED[1])
 
 
 def app_name_of(pid, procs):
@@ -282,6 +310,26 @@ def app_name_of(pid, procs):
         if pid in pids:
             return pretty(procs[root]["name"])
     return pretty(procs[pid]["name"])
+
+
+def described(pid, procs):
+    name, who = pretty(procs[pid]["name"]), app_name_of(pid, procs)
+    return who if who == name else f"{name} ({who})"
+
+
+def slow_down(pid):
+    """Lowest priority for the processor and the disk: it goes on, but gives way to the rest."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, pid, 19)
+        subprocess.run(["ionice", "-c", "3", "-p", str(pid)], capture_output=True, timeout=2)
+    except OSError:
+        return  # gone meanwhile
+    except Exception:
+        report()
+
+
+def log(text):
+    subprocess.run(["logger", "-t", "kuhaku", text], capture_output=True)
 
 
 def lock_in_memory():
@@ -294,42 +342,58 @@ def lock_in_memory():
 
 
 def guard():
-    try:
-        os.nice(-5)
-    except OSError:
-        pass  # only root may raise priority; the guard is light anyway
     lock_in_memory()
-    warned = False
+    slowed: set[int] = set()
+    told: set[str] = set()
     while True:
         time.sleep(1)
         try:
-            total, avail = meminfo()
-            if avail > total * CALM_FREE:
-                warned = False
-            if should_act(total, avail, pressure()):
-                procs = processes()
-                pid = victim(procs)
-                if pid is None:
-                    continue
-                name, who = procs[pid]["name"], app_name_of(pid, procs)
-                signal_all([pid], signal.SIGKILL)  # no time to ask: the screen is about to stop
-                subprocess.run(
-                    ["logger", "-t", "kuhaku", f"memory full: stopped {name} ({pid}, {size(procs[pid]['rss'])})"]
-                )
-                what = who if who == pretty(name) else f"part of {who} ({pretty(name)})"
-                notify("Memory was full", f"Kūhaku closed {what} so the computer would not freeze.", "critical")
-                time.sleep(2)  # let the memory come back before looking again
-            elif avail < total * WARN_FREE and not warned:
-                warned = True
-                procs = processes()
-                groups = apps(procs)
-                if groups:
-                    root = max(groups, key=lambda r: sum(procs[p]["rss"] for p in groups[r]))
-                    used = sum(procs[p]["rss"] for p in groups[root])
+            m = memory()
+            if room(m) > CALM_ROOM:
+                told.clear()
+            todo = step(m, pressure())
+            if todo is None:
+                continue
+            procs = processes()
+            paused = {pid for pid, p in procs.items() if p["state"] == "T"}
+            if todo == "slow" or todo == "pause":
+                pid = victim(procs, slowed)
+                if pid is not None:
+                    slow_down(pid)
+                    slowed.add(pid)
+                    log(f"memory low: slowed {procs[pid]['name']} ({pid}, {size(procs[pid]['rss'])})")
+                    if "slow" not in told:
+                        told.add("slow")
+                        notify(
+                            "Memory is getting full",
+                            f"Kūhaku slowed {described(pid, procs)} down so the rest stays quick. "
+                            "Ctrl+Shift+Esc shows what is running.",
+                        )
+            if todo == "pause" or (todo == "end" and not paused):
+                pid = victim(procs, paused)
+                if pid is not None:
+                    signal_all([pid], signal.SIGSTOP)
+                    log(f"memory full: paused {procs[pid]['name']} ({pid}, {size(procs[pid]['rss'])})")
                     notify(
-                        "Memory is nearly full",
-                        f"{pretty(procs[root]['name'])} uses {size(used)}. Ctrl+Shift+Esc shows what is running.",
+                        "Memory is full",
+                        f"Kūhaku paused {described(pid, procs)} so the computer would not freeze. "
+                        "Ctrl+Shift+Esc to let it go on or stop it.",
+                        "critical",
                     )
+                    time.sleep(3)  # a paused process moves to swap; give it a moment
+                    continue
+            if todo == "end":
+                pid = victim(procs)
+                if pid is not None:
+                    signal_all([pid], signal.SIGKILL)
+                    signal_all([pid], signal.SIGCONT)
+                    log(f"memory full: ended {procs[pid]['name']} ({pid}, {size(procs[pid]['rss'])})")
+                    notify(
+                        "Memory was full",
+                        f"Kūhaku had to close {described(pid, procs)} so the computer would not freeze.",
+                        "critical",
+                    )
+                    time.sleep(2)
         except Exception:
             report()
             time.sleep(5)
@@ -422,7 +486,13 @@ def window():
 
     head = Gtk.Box(spacing=12)
     head.set_margin_top(20)
-    for text, expand, width in (("APP", True, -1), ("MEMORY", False, 80), ("PROCESSOR", False, 80), ("", False, 64)):
+    for text, expand, width in (
+        ("APP", True, -1),
+        ("MEMORY", False, 80),
+        ("PROCESSOR", False, 80),
+        ("", False, 56),
+        ("", False, 64),
+    ):
         lab = Gtk.Label(label=text, xalign=0 if expand else 1)
         lab.get_style_context().add_class("heading")
         lab.set_size_request(width, -1)
@@ -437,7 +507,8 @@ def window():
     outer.pack_start(scroll, True, True, 0)
 
     hint = Gtk.Label(
-        label="Stop asks an app to close. Force ends it at once. Esc closes this. Ctrl+Alt+Backspace restarts the home screen.",
+        label="Stop asks an app to close; Force ends it at once. Go on lets a paused app continue. "
+        "Esc closes this. Ctrl+Alt+Backspace restarts the home screen.",
         xalign=0,
     )
     hint.set_line_wrap(True)
@@ -451,12 +522,18 @@ def window():
         pids = state["rows"].get(root, {}).get("pids", [root])
         if state["stopping"].get(root):  # second press: Force
             signal_all(pids, signal.SIGKILL)
+            signal_all(pids, signal.SIGCONT)
             subprocess.run(["logger", "-t", "kuhaku", f"tasks: forced {pids}"])
         else:
             signal_all(pids, signal.SIGTERM)
+            signal_all(pids, signal.SIGCONT)  # a paused app hears it only once it runs again
             state["stopping"][root] = time.monotonic()
             button.get_child().set_text("Closing…")
         GLib.timeout_add(400, refresh)
+
+    def resume(_button, root):
+        signal_all(state["rows"].get(root, {}).get("pids", [root]), signal.SIGCONT)
+        GLib.timeout_add(300, refresh)
 
     def refresh():
         try:
@@ -470,10 +547,14 @@ def window():
             first = not state["cpu"]
             state["cpu"] = {pid: p["cpu"] for pid, p in procs.items()}
             state["at"] = now
-            total, avail = meminfo()
+            mem_now = memory()
+            total, avail = mem_now["total"], mem_now["avail"]
             load = sum(cpu.values()) / (os.cpu_count() or 1)
+            swapped = mem_now["swap"] - mem_now["swap_free"]
             summary.set_text(
-                f"Memory {size(total - avail)} of {size(total)} in use  ·  processor {load:.0f}%"
+                f"Memory {size(total - avail)} of {size(total)} in use"
+                + (f"  ·  {size(swapped)} moved to swap" if swapped > 64 << 20 else "")
+                + f"  ·  processor {load:.0f}%"
                 + ("  ·  memory nearly full" if avail < total * WARN_FREE else "")
             )
             with_windows = window_pids()
@@ -501,12 +582,15 @@ def window():
                 name.set_ellipsize(3)
                 name.get_style_context().add_class("name")
                 names.pack_start(name, False, False, 0)
-                parts = ("in the background" if not has_window else "") + (
-                    f"{', ' if not has_window else ''}{len(pids)} parts" if len(pids) > 1 else ""
-                )
+                is_paused = any(procs[x]["state"] == "T" for x in pids)
+                bits = (["paused"] if is_paused else []) + (["in the background"] if not has_window else [])
+                bits += [f"{len(pids)} parts"] if len(pids) > 1 else []
+                parts = ", ".join(bits)
                 if parts:
                     sub = Gtk.Label(label=parts, xalign=0)
                     sub.get_style_context().add_class("parts")
+                    if is_paused:
+                        sub.get_style_context().add_class("heavy")
                     names.pack_start(sub, False, False, 0)
                 box.pack_start(names, True, True, 0)
                 m = Gtk.Label(label=size(mem), xalign=1)
@@ -530,7 +614,12 @@ def window():
                 btn.set_size_request(64, -1)
                 btn.connect("clicked", stop, root)
                 btn.set_valign(Gtk.Align.CENTER)
-                for w in (m, c, btn):
+                go = Gtk.Button(label="Go on" if is_paused else "")
+                go.set_size_request(56, -1)
+                go.set_valign(Gtk.Align.CENTER)
+                go.set_sensitive(is_paused)
+                go.connect("clicked", resume, root)
+                for w in (m, c, go, btn):
                     box.pack_start(w, False, False, 0)
                 row.add(box)
                 listbox.add(row)

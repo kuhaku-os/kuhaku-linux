@@ -144,6 +144,17 @@ class Keys(unittest.TestCase):
             self.assertNotIn(chromiums_own, browser.GRABS)
 
     @unittest.skipIf(browser_engine is None, "PyQt6 missing")
+    def test_a_save_that_drops_many_tabs_keeps_the_old_list(self):
+        import browser
+
+        p = Path(tempfile.mkdtemp()) / "browser.json"
+        p.write_text(json.dumps({"tabs": list("abcdefgh")}))
+        browser.keep_previous(p, ["a", "b", "c", "d", "e"])  # one closed: nothing kept
+        self.assertFalse(p.with_name("browser.json.previous").exists())
+        browser.keep_previous(p, ["a"])
+        self.assertEqual(json.loads(p.with_name("browser.json.previous").read_text())["tabs"], list("abcdefgh"))
+
+    @unittest.skipIf(browser_engine is None, "PyQt6 missing")
     def test_pages_never_get_runtime_enable(self):
         # Human checks (Cloudflare's) can tell when Runtime is enabled on a page.
         src = (Path(__file__).resolve().parent.parent / "browser.py").read_text(encoding="utf-8")

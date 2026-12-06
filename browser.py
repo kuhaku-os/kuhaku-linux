@@ -521,6 +521,8 @@ class Browser:
             )
         else:
             call("Network.enable")  # to name the trackers stopped in private tabs
+        # Uploads choose their files in Kūhaku's own picker, not the system's file dialog.
+        call("Page.setInterceptFileChooserDialog", {"enabled": True})
         self.color_scheme(tab)
         call("Runtime.runIfWaitingForDebugger")
         QTimer.singleShot(200, lambda: self.reach_world(tab))
@@ -654,6 +656,8 @@ class Browser:
             self.changed(tab)
             if tab is self.current and self.ui_top == UI_TOP and self.mode != "developer":
                 self.measure()
+        elif method == "Page.fileChooserOpened":
+            self.choose_files(tab, p)
         elif method == "Runtime.bindingCalled" and p.get("name") == "madoPost":
             self.on_page_message(tab, p.get("payload", ""))
         elif method == "Network.requestWillBeSent":
@@ -664,6 +668,47 @@ class Browser:
                 self.stopped[tab.key].setdefault(host(tab.url), {})[site(h)] = "tracker blocked"
                 if tab is self.current:
                     self.push()
+
+    def choose_files(self, tab, p):
+        """An upload on a web page: Kūhaku's picker (kuhaku-pick.py) chooses, the page gets the files."""
+        from PyQt6.QtCore import QProcess
+        from PyQt6.QtWidgets import QFileDialog
+
+        from kuhaku_pick import pick_command
+
+        node, single = p.get("backendNodeId"), p.get("mode") == "selectSingle"
+        if node is None:
+            return
+
+        def give(files):
+            self.cdp.call("DOM.setFileInputFiles", {"files": files, "backendNodeId": node}, session=tab.session)
+
+        def described(result, _error):
+            attrs = (result.get("node") or {}).get("attributes") or []
+            pairs = dict(zip(attrs[::2], attrs[1::2], strict=False))
+            accept = [a.strip() for a in pairs.get("accept", "").split(",") if a.strip()]
+            args = pick_command(("Upload", "Upload"), single=single, accept=accept)
+            if not args:
+                pick = QFileDialog.getOpenFileName if single else QFileDialog.getOpenFileNames
+                got = pick(None, "Upload", str(HOME))[0]
+                give([got] if isinstance(got, str) and got else list(got or []))
+                return
+            proc = QProcess()
+            self.picker = proc  # kept alive until it answers
+
+            def done(*_):
+                try:
+                    files = json.loads(bytes(proc.readAllStandardOutput().data()).decode() or "[]")
+                except ValueError:
+                    report()
+                    files = []
+                give([str(f) for f in files if isinstance(f, str)])
+                self.picker = None
+
+            proc.finished.connect(done)
+            proc.start(args[0], args[1:])
+
+        self.cdp.call("DOM.describeNode", {"backendNodeId": node}, session=tab.session, done=described)
 
     def on_page_message(self, tab, payload):
         try:
@@ -1496,6 +1541,7 @@ class Browser:
         if not urls and not self.sets["normal"]:
             return  # Chromium went before Mado knew its tabs: keep what was saved
         STATE.parent.mkdir(parents=True, exist_ok=True)
+        keep_previous(STATE, urls)
         STATE.write_text(json.dumps({"tabs": urls}))
 
     def quit(self):
@@ -1514,6 +1560,20 @@ class Browser:
             self.app.quit()
 
         QTimer.singleShot(4000, end)
+
+
+def keep_previous(path, urls):
+    """When a save would drop many tabs at once, the list before it is kept beside it
+    (browser.json.previous), so a wrong moment never loses a whole set of tabs."""
+    try:
+        old = json.loads(path.read_text()).get("tabs", [])
+    except FileNotFoundError:
+        return
+    except Exception:
+        report()
+        return
+    if len(old) >= 4 and len(urls) <= len(old) // 2:
+        path.with_name(path.name + ".previous").write_text(json.dumps({"tabs": old}))
 
 
 def fall_back():

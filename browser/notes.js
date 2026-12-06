@@ -7,11 +7,24 @@
   let bridge = null;
   const queue = [];
   const post = (m) => { const s = JSON.stringify(m); bridge ? bridge.post(s) : queue.push(s); };
+  // Mado on Chromium hands this world a function (madoPost) once the page is there; Mado on
+  // Qt WebEngine a web channel. Messages wait in the queue until one of them arrives.
+  const viaChromium = () => {
+    if (typeof madoPost !== 'function') return false;
+    bridge = { post: (s) => madoPost(JSON.stringify({ kind: 'note', text: s })) };
+    queue.splice(0).forEach((s) => bridge.post(s));
+    return true;
+  };
   const connect = () => new QWebChannel(qt.webChannelTransport, (ch) => {
     bridge = ch.objects.notes;
     queue.splice(0).forEach((s) => bridge.post(s));
   });
-  try { connect(); } catch (e) { /* no channel: Mado outside developer use */ }
+  if (typeof QWebChannel === 'function') {
+    try { connect(); } catch (e) { /* no channel: Mado outside developer use */ }
+  } else if (!viaChromium()) {
+    const wait = setInterval(() => { if (viaChromium()) clearInterval(wait); }, 100);
+    setTimeout(() => clearInterval(wait), 30000);
+  }
 
   let state = { on: false, picking: false, night: false, notes: [] };
   let host = null, root = null, layer = null, hilite = null, box = null, hover = null, frame = 0;

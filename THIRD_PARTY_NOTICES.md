@@ -29,6 +29,8 @@ here with its version and licence text, under a licence on its allowed list.
 
 Mado uses PyQt6 and Qt WebEngine (GPL-3.0, from Debian, not bundled). Mado combined with them
 is distributed under the GPL-3.0; Kūhaku's own code stays MIT, which is compatible with it.
+Mado's pages are shown by Chromium (BSD-3-Clause and others, Debian's `chromium` package, not
+bundled), which Mado starts as a separate program and talks to over its DevTools protocol.
 
 Hardware notes for the MacBook8,1 (sleep, speakers) follow
 pmgart/macbook8-1-debian-guide; its files are not included and are fetched separately.

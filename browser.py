@@ -1,98 +1,60 @@
 #!/usr/bin/env python3
-"""Mado (窓, "window"): the web in Kūhaku's quiet design.
+"""Mado (窓, "window"): the web in Kūhaku's quiet design, on Debian's own Chromium.
 
-One thin line on top (the address, the tabs as dots), the page below. Built on
-Chromium (Qt WebEngine), so big sites, sign-ins and Cloudflare's human check
-simply work. Running it again opens the URL as a tab in the window that is
-already there. The WebKit Mado lives on as browser_webkit.py (the fallback).
+One thin line on top (the address, the tabs as dots), the page below. The page is real
+Chromium, kept current by Debian's security updates: Mado starts it (browser_engine.py), places
+its window so Chromium's own tab strip and address bar sit above the screen, under Mado's bar,
+and runs it through the DevTools protocol (browser_cdp.py): tabs, addresses, loading, downloads,
+private tabs and comments. Its menus, pickers, find bar, permission questions and developer
+tools are Chromium's own. Running `mado` again opens the URL as a tab in the window that is
+already there. Without Chromium, the Qt WebEngine Mado (browser_qt.py) is the fallback.
 
 Keys: Ctrl+L address, Ctrl+D favourite, Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab,
-Ctrl+Shift+W close every tab, Ctrl+F find, Ctrl+R reload, Alt+Left/Right back/forward, Ctrl+plus/minus zoom,
-Ctrl+U the page's source.
+Ctrl+Shift+W close every tab, Ctrl+F find, Ctrl+R reload, Alt+Left/Right back/forward,
+Ctrl+plus/minus zoom, Ctrl+U the page's source.
 
-Three modes in the one window, switched on the bar:
+Three modes, switched on the bar:
   Normal     the everyday tabs, kept between sessions.
-  Private    (Ctrl+Shift+N, `mado --private`) its own tabs on an off-the-record profile:
-             nothing is kept, not cookies, history, tabs or site permissions; closing the
-             last private tab forgets all of it. The bar lists the trackers it stopped.
-  Developer  (F12, Ctrl+Shift+I) the everyday tabs with developer tools under the page (or
-             beside it; hidden and shown from the bar), phones and tablets to simulate, and
-             comments: point at anything on a page (Ctrl+Alt+C) and leave a note for Claude.
-             The notes are kept in ~/.local/state/kuhaku/mado-comments.json (browser_notes.py);
-             the bar hands a site's open ones to Claude on the home screen.
+  Private    (Ctrl+Shift+N, `mado --private`) its own tabs in an off-the-record Chromium context:
+             nothing is kept, and closing the last private tab forgets all of it. The bar
+             lists the trackers it stopped.
+  Developer  (F12, Ctrl+Shift+I) the everyday tabs with Chromium's developer tools under the
+             page, phones and tablets to simulate, and comments: point at anything on a page
+             (Ctrl+Alt+C) and leave a note for Claude (browser_notes.py).
 """
 
 import base64
 import json
 import os
-import re
 import signal
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-HOME = Path.home()
-DATA = HOME / ".local" / "share" / "kuhaku" / "mado-chromium"
-CACHE = HOME / ".cache" / "mado-chromium"
-STATE = HOME / ".local" / "state" / "kuhaku" / "browser.json"
-TRUSTED = HOME / ".config" / "kuhaku" / "mado-certificates.json"  # host -> PEM the user chose to trust
-PERMS = HOME / ".config" / "kuhaku" / "mado-permissions.json"  # host -> "media"/"clipboard" -> true/false
-FAVOURITES = HOME / ".config" / "kuhaku" / "mado-favourites.json"  # {"sites": [{"url", "title"}]}, shown on new tabs
-NEWTAB = (HERE / "newtab.html").as_uri()
-PANE = (HERE / "browser/comments.html").as_uri()
-CHROME_HEIGHT = 52
+# The bar is a small Qt WebEngine page; only Chromium opens the DevTools port (for Mado and Claude).
+os.environ.pop("QTWEBENGINE_REMOTE_DEBUGGING", None)
 
-# The Core M-5Y31 decodes H.264 in hardware (VA-API) but not VP9 or AV1. Chromium is told
-# to use the video chip, and YouTube is asked for H.264 so playback stays cool and smooth.
-# One renderer per site keeps memory down on this 8 GB machine.
-# Claude can drive Mado (read pages, click, type) through Chromium's DevTools port, open only
-# to this computer. KUHAKU_MADO_DEBUG=0 turns it off.
-if os.environ.get("KUHAKU_MADO_DEBUG", "1") != "0":
-    os.environ.setdefault("QTWEBENGINE_REMOTE_DEBUGGING", "127.0.0.1:9222")
-DEBUG_PORT = os.environ.get("QTWEBENGINE_REMOTE_DEBUGGING", "")
-os.environ.setdefault(
-    "QTWEBENGINE_CHROMIUM_FLAGS",
-    " ".join(
-        [
-            "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks",
-            "--ignore-gpu-blocklist",
-            "--enable-gpu-rasterization",
-            "--process-per-site",
-        ]
-    ),
-)
-
-from PyQt6.QtCore import QFile, QIODevice, QRect, Qt, QTimer, QUrl
+from PyQt6.QtCore import QFile, QIODevice, QSocketNotifier, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWebChannel import QWebChannel
-from PyQt6.QtWebEngineCore import (
-    QWebEnginePage,
-    QWebEnginePermission,
-    QWebEngineProfile,
-    QWebEngineScript,
-    QWebEngineSettings,
-)
+from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import QApplication, QSplitter, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication
 
-import browser_dialogs
-import browser_menu
+import browser_engine
 import browser_notes
+import browser_x
+from browser_cdp import Cdp, browser_socket_url
 from browser_web import (
+    BLOCKED,
     BRIDGE_SCRIPT,
     DEVICES,
     H264_SCRIPT,
-    TLS_PAGE,
     Bridge,
-    DevSession,
-    Page,
-    Quiet,
-    Watch,
     host,
     load_json,
-    newer_chrome_script,
     save_json,
     site,
     theme,
@@ -100,206 +62,836 @@ from browser_web import (
 )
 from kuhaku_log import report  # faults go to the log instead of vanishing
 
-SOCKET = f"kuhaku-mado-{os.getuid()}"
+HERE = Path(__file__).resolve().parent
+HOME = Path.home()
+STATE = Path(os.environ.get("KUHAKU_MADO_STATE") or HOME / ".local/state/kuhaku/browser.json")
+FAVOURITES = HOME / ".config" / "kuhaku" / "mado-favourites.json"  # {"sites": [{"url", "title"}]}
+NEWTAB = (HERE / "newtab.html").as_uri()
+PANE = (HERE / "browser/comments.html").as_uri()
+SOCKET = os.environ.get("KUHAKU_MADO_SOCKET") or f"kuhaku-mado-{os.getuid()}"
+CHROME_HEIGHT = 52
+PANE_WIDTH = 360
+UI_TOP = 87  # Chromium's tab strip and toolbar, measured again once a page is there
+WORLD = "mado"  # the page world Mado's scripts live in, apart from the site's own scripts
+
+# In every page, in Mado's own world: tell Mado when the tab is the one Chromium shows.
+PAGE_SCRIPT = r"""
+(() => {
+  if (window.top !== window || window.__madoSeen) return;
+  window.__madoSeen = true;
+  const q = [];
+  const send = (m) => { const s = JSON.stringify(m); typeof madoPost === 'function' ? madoPost(s) : q.push(s); };
+  const tell = () => send({ kind: 'visible', on: document.visibilityState === 'visible' });
+  document.addEventListener('visibilitychange', tell);
+  const wait = setInterval(() => {
+    if (typeof madoPost !== 'function') return;
+    clearInterval(wait);
+    q.splice(0).forEach((s) => madoPost(s));
+    tell();
+  }, 100);
+  setTimeout(() => clearInterval(wait), 30000);
+})();
+"""
+NOTES_SCRIPT = "if (window.top === window) {\n" + browser_notes.NOTES_JS + "\n}"
+
+# Keys Mado takes before Chromium sees them (keysym name, modifiers) -> what they do.
+# Chromium keeps the rest: reload, back and forward, zoom, find, print, save, the page's source.
+C, S, A = browser_x.CONTROL, browser_x.SHIFT, browser_x.MOD1
+GRABS = {
+    ("l", C): "address",
+    ("d", A): "address",
+    ("k", C): "address",
+    ("e", C): "address",
+    ("F6", 0): "address",
+    ("t", C): "newTab",
+    ("n", C): "newTab",
+    ("w", C): "closeTab",
+    ("F4", C): "closeTab",
+    ("w", C | S): "closeAll",
+    ("q", C): "quit",
+    ("n", C | S): "private",
+    ("Tab", C): "next",
+    ("Next", C): "next",
+    ("Tab", C | S): "previous",
+    ("Prior", C): "previous",
+    ("d", C): "favourite",
+    ("F12", 0): "developer",
+    ("i", C | S): "developer",
+    ("c", C | A): "comments",
+    ("b", C | S): "nothing",  # Chromium's bookmarks bar would appear under the hidden toolbar
+    ("a", C | S): "nothing",  # its tab search hangs from the hidden tab strip
+    **{(str(i), C): f"tab{i}" for i in range(1, 10)},
+}
 
 
-def current_chrome(today=None):
-    """Chrome's major version by today: 134 came out on 4 March 2025, and a new one every four weeks."""
-    import datetime
+class Tab:
+    """One of Chromium's tabs, as Mado knows it."""
 
-    today = today or datetime.date.today()
-    return 134 + max(0, (today - datetime.date(2025, 3, 4)).days // 28)
+    def __init__(self, tid, key, opener=""):
+        self.id = tid
+        self.key = key  # "normal" or "private"
+        self.opener = opener
+        self.session = ""
+        self.url = ""
+        self.title = ""
+        self.wanted = ""
+        self.loading = False
+        self.progress = 0.0
+        self.back = False
+        self.forward = False
+        self.world = 0  # Mado's world in the page now (its execution context)
+        self.popup = False  # a window of its own (a sign-in popup): not one of Mado's tabs
+        self.tools = False  # developer tools opened for it
+        self.requests = {}  # private tabs: request id -> host, to name what was stopped
 
 
 class Browser:
+    startup: tuple = ([], False)  # the addresses (and private or not) Mado was started with
+
     def __init__(self, app):
         self.app = app
-        self.mode = "normal"  # normal, private or developer
-        self.sets: dict[str, list] = {"normal": [], "private": []}  # developer mode shows the normal tabs
-        self.tabs = self.sets["normal"]
-        self.front = {}
-        self.profiles = {}
-        self.stopped: dict[str, dict] = {"normal": {}, "private": {}}  # site -> tracker host -> what was stopped
-        self.stopped_seen = 0
-        self.device = "Full window"
-        self.session = None
-        self.current = None
-        self.download_note = None
-        self.asking = None
-        self.tls_pending = {}
-        self.chrome_css = CHROME_HEIGHT
-        self.notes = browser_notes.Store()
-        self.picking = False  # the comments pane is open: a click on the page comments on it
-        self.tools_open = True  # developer tools shown under the page
-        self.pane = None  # the comments, beside the page (browser/comments.html)
-        self.jobs: dict[str, dict] = {}  # site -> the batch of comments Claude is doing (or did)
-        for d in (DATA, CACHE, STATE.parent):
-            d.mkdir(parents=True, exist_ok=True)
         self.night = theme() == "night"
-        self.set_scheme()
-        self.build_window()
+        self.mode = "normal"
+        self.sets: dict[str, list[Tab]] = {"normal": [], "private": []}
+        self.tabs = self.sets["normal"]
+        self.front: dict[str, Tab | None] = {"normal": None, "private": None}
+        self.by_id: dict[str, Tab] = {}
+        self.by_session: dict[str, Tab] = {}
+        self.current: Tab | None = None
+        self.placing: dict[str, tuple] = {}  # target id -> (after this tab, show it)
+        self.contexts = {"normal": "", "private": ""}  # Chromium's browser context ids
+        self.window_ids = {"normal": None, "private": None}  # Chromium's own window ids
+        self.windows = {"normal": 0, "private": 0}  # their X windows
+        self.known_xids: set[int] = set()
+        self.expect_private = 0.0  # a private window was asked for at this time
+        self.bar_parent = 0
+        self.fullscreen = False
+        self.ui_top = UI_TOP
+        self.bar_h = CHROME_HEIGHT
+        self.stopped: dict[str, dict] = {"normal": {}, "private": {}}
+        self.stopped_seen = 0
+        self.downloads: dict[str, str] = {}
+        self.download_note = None
+        self.device = "Full window"
+        self.tools_open = True
+        self.picking = False
+        self.pane = None
+        self.notes = browser_notes.Store()
+        self.jobs: dict[str, dict] = {}
+        self.quitting = False
+        self.emulated: Tab | None = None
+        self.ready = False
+        self.pending: list[tuple[str, bool]] = []  # addresses asked for before Chromium was there
+        self.save_timer = QTimer()
+        self.save_timer.setSingleShot(True)
+        self.save_timer.timeout.connect(self.save)
 
-    # --- engine -----------------------------------------------------------
+        self.x = browser_x.Display()
+        self.x_notice = QSocketNotifier(self.x.fd(), QSocketNotifier.Type.Read)
+        self.x_notice.activated.connect(self.on_x)
+        self.x_timer = QTimer()  # Xlib may have read events off the socket already
+        self.x_timer.timeout.connect(self.on_x)
+        self.x_timer.start(250)
+
+        self.cdp = Cdp()
+        self.cdp.event.connect(self.on_event)
+        self.cdp.closed.connect(self.on_engine_gone)
+        self.build_bar()
+        self.start_engine()
+
+        self.theme_timer = QTimer()
+        self.theme_timer.timeout.connect(self.follow_theme)
+        self.theme_timer.start(30_000)
+        self.notes_timer = QTimer()
+        self.notes_timer.timeout.connect(self.watch_notes)
+        self.notes_timer.start(1500)
+        self.window_timer = QTimer()
+        self.window_timer.timeout.connect(self.find_windows)
+        self.window_timer.start(200)
+        screen = app.primaryScreen()
+        screen.availableGeometryChanged.connect(lambda _g: self.place())
+
     def key(self):
         return "private" if self.mode == "private" else "normal"
-
-    def key_of_page(self, page):
-        return "private" if self.profiles.get("private") is page.profile() else "normal"
-
-    def profile(self, key):
-        if key not in self.profiles:
-            self.profiles[key] = self.build_profile(key == "private")
-        return self.profiles[key]
-
-    def build_profile(self, private):
-        if private:
-            # Off the record: cookies, cache and storage live in memory and end with the private tabs.
-            p = QWebEngineProfile(self.app)
-            p.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
-            # Cookies from other sites than the one in the address line are refused, and noted.
-            seen = self.stopped["private"]
-
-            def cookie(req):
-                if not req.thirdParty:
-                    return True
-                first = req.firstPartyUrl.host().lower().removeprefix("www.")
-                seen.setdefault(first, {}).setdefault(site(req.origin.host()), "cookies refused")
-                return False
-
-            p.cookieStore().setCookieFilter(cookie)
-        else:
-            p = QWebEngineProfile("mado", self.app)
-            p.setPersistentStoragePath(str(DATA))
-            p.setCachePath(str(CACHE))
-            p.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
-            p.setHttpCacheType(QWebEngineProfile.HttpCacheType.DiskHttpCache)
-        # An ordinary Chrome on Linux, without the "QtWebEngine" word some sites frown at, and
-        # with the version the engine really is: Cloudflare's check never passes a browser that
-        # claims a newer Chrome than it is. Sites that refuse an older Chrome (Slack's sign-in)
-        # alone are told today's version (browser_web.NEWER_CHROME).
-        ua = re.sub(r"QtWebEngine/\S+ ", "", p.httpUserAgent())
-        p.setHttpUserAgent(ua)
-        newer = b""
-        try:
-            found = re.search(r"Chrome/(\d+)\S*", ua)
-            if not found:
-                raise ValueError("no Chrome version in the user agent")
-            chrome = f"{max(int(found.group(1)), current_chrome())}.0.0.0"
-            newer = ua.replace(found.group(0), f"Chrome/{chrome}").encode()
-            script = QWebEngineScript()
-            script.setName("kuhaku-newer-chrome")
-            script.setSourceCode(newer_chrome_script(chrome))
-            script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-            script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-            script.setRunsOnSubFrames(True)
-            p.scripts().insert(script)
-        except Exception:
-            report()
-        p.quiet = Quiet(self.stopped["private" if private else "normal"], newer)
-        p.setUrlRequestInterceptor(p.quiet)
-        p.downloadRequested.connect(self.on_download)
-        s = p.settings()
-        A = QWebEngineSettings.WebAttribute
-        for attr in (
-            A.FullScreenSupportEnabled,
-            A.ScrollAnimatorEnabled,
-            A.ScreenCaptureEnabled,
-            A.JavascriptCanAccessClipboard,
-            A.PdfViewerEnabled,
-            A.PluginsEnabled,
-            A.DnsPrefetchEnabled,
-            A.WebGLEnabled,
-            A.Accelerated2dCanvasEnabled,
-            # A saved page or report opened from disk still loads its charts and fonts from the web.
-            A.LocalContentCanAccessRemoteUrls,
-        ):
-            s.setAttribute(attr, True)
-        s.setAttribute(A.PlaybackRequiresUserGesture, False)
-        # A sign-in page that sends you back to an app (slack://...magic-login) does it from a
-        # script, not a click; Qt's default drops that silently, so Slack never got its login.
-        # Every app link still passes Page.acceptNavigationRequest, which hands it to the app.
-        s.setUnknownUrlSchemePolicy(QWebEngineSettings.UnknownUrlSchemePolicy.AllowAllUnknownUrlSchemes)
-        F = QWebEngineSettings.FontFamily
-        s.setFontFamily(F.StandardFont, "Inter")
-        s.setFontFamily(F.SansSerifFont, "Inter")
-        script = QWebEngineScript()
-        script.setName("kuhaku-h264")
-        script.setSourceCode(H264_SCRIPT)
-        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        script.setRunsOnSubFrames(True)
-        p.scripts().insert(script)
-        if not private:
-            p.scripts().insert(browser_notes.script())  # comments, only ever shown in developer mode
-        return p
-
-    def set_scheme(self):
-        # Pages see prefers-color-scheme from Kūhaku's day or night, not the system theme.
-        try:
-            self.app.styleHints().setColorScheme(Qt.ColorScheme.Dark if self.night else Qt.ColorScheme.Light)
-        except Exception:
-            report()
-        # Whatever stock Qt window is left (a colour picker, a save dialog, a tooltip): paper and ink.
-        self.app.setStyleSheet(browser_dialogs.qt_style(self.night))
 
     def bg(self):
         return QColor("#121212") if self.night else QColor("#f7f4f1")
 
-    # --- window -----------------------------------------------------------
-    def build_window(self):
-        w = self.window = QWidget()
-        w.setWindowTitle("Mado")
-        w.setWindowIcon(QIcon.fromTheme("mado"))
-        w.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+    # --- the engine -------------------------------------------------------
+    def area(self):
+        return self.app.primaryScreen().availableGeometry()
 
-        def closing(ev):
+    def start_engine(self):
+        browser_engine.write_extension(BLOCKED, H264_SCRIPT)
+        a = self.area()
+        self.proc = browser_engine.start(a.width(), a.height() - self.bar_h + self.ui_top, a.x(), a.y())
+        self.started = time.monotonic()
+        self.connect_timer = QTimer()
+        self.connect_timer.timeout.connect(self.try_connect)
+        self.connect_timer.start(150)
+
+    def try_connect(self):
+        if self.proc.poll() is not None:
+            self.connect_timer.stop()
+            report(f"Chromium ended at start ({self.proc.returncode})")
+            fall_back()
+            return
+        try:
+            url = browser_socket_url(browser_engine.PORT, timeout=0.5)
+            self.cdp.connect_to(url)
+        except Exception:
+            if time.monotonic() - self.started > 30:
+                self.connect_timer.stop()
+                report("Chromium's DevTools port never answered")
+                if self.proc.poll() is None:
+                    self.proc.kill()
+                fall_back()
+            return
+        self.connect_timer.stop()
+        self.on_connected()
+
+    def on_connected(self):
+        c = self.cdp
+        c.call("Target.setDiscoverTargets", {"discover": True})
+        c.call(
+            "Target.setAutoAttach",
+            {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": True,
+                "flatten": True,
+                "filter": [{"type": "page", "exclude": False}, {"exclude": True}],
+            },
+        )
+        c.call(
+            "Browser.setDownloadBehavior",
+            {"behavior": "allow", "downloadPath": str(browser_engine.DOWNLOADS), "eventsEnabled": True},
+        )
+        # The blank page Chromium started with goes once Mado's own tabs are there.
+        c.call("Target.getTargets", {}, done=self.first_targets)
+
+    def first_targets(self, result, _error):
+        blanks = [t for t in result.get("targetInfos", []) if t.get("type") == "page"]
+        for t in blanks:
+            if not self.contexts["normal"]:
+                self.contexts["normal"] = t.get("browserContextId", "")
+            self.cdp.call(
+                "Browser.getWindowForTarget",
+                {"targetId": t["targetId"]},
+                done=lambda r, _e: self.window_ids.__setitem__("normal", r.get("windowId")),
+            )
+        urls = self.restore_list() or [NEWTAB]
+        for i, u in enumerate(urls):
+            self.create(u, "normal", focus=i == len(urls) - 1)
+        self.ready = True
+        for u, p in self.pending:
+            self.open([u] if u else [], private=p)
+        self.pending = []
+
+        def drop_blanks():
+            for t in blanks:
+                if t["targetId"] in self.by_id and len(self.sets["normal"]) > 1:
+                    self.cdp.call("Target.closeTarget", {"targetId": t["targetId"]})
+
+        QTimer.singleShot(1500, drop_blanks)
+
+    def restore_list(self):
+        """The everyday tabs from last time, then the addresses Mado was started with
+        (a private start opens those in a private tab once the everyday ones are back)."""
+        urls, private = self.startup
+        saved = []
+        try:
+            saved = [u for u in json.loads(STATE.read_text()).get("tabs", []) if u][:20]
+        except FileNotFoundError:
+            pass  # first start: no tabs saved yet
+        except Exception:
+            report()
+        if private:
+            self.pending.insert(0, ("", True))
+            self.pending[1:1] = [(u, True) for u in urls]
+            return saved
+        return saved + urls
+
+    def on_engine_gone(self):
+        if not self.quitting:
             self.save()
-            ev.accept()
+        self.quitting = True
+        QTimer.singleShot(0, self.app.quit)
 
-        w.closeEvent = closing
-        w.setStyleSheet(f"background:{self.bg().name()}")
-        box = QVBoxLayout(w)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(0)
+    # --- tabs -------------------------------------------------------------
+    def create(self, url, key, focus=True, after=None):
+        """A new tab in Chromium; Mado places it in its row when Chromium says it is there."""
+        params = {"url": url or NEWTAB, "background": not focus}
+        if key == "private":
+            if not self.contexts["private"]:
 
-        self.chrome = QWebEngineView()
-        cpage = QWebEnginePage(QWebEngineProfile(self.app), self.chrome)  # the toolbar keeps nothing
-        cpage.setBackgroundColor(self.bg())
-        self.chrome.setPage(cpage)
-        self.chrome.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+                def made_context(r, _e):
+                    self.contexts["private"] = r.get("browserContextId", "")
+                    self.create(url, key, focus, after)
+
+                self.cdp.call("Target.createBrowserContext", {"disposeOnDetach": True}, done=made_context)
+                return
+            params["browserContextId"] = self.contexts["private"]
+            if not self.windows["private"] and not self.sets["private"]:
+                params["newWindow"] = True
+                self.expect_private = time.monotonic()
+
+        def made(result, error):
+            tid = result.get("targetId")
+            if not tid:
+                report(f"Mado could not open a tab: {error}")
+                return
+            self.placing[tid] = (after, focus, url or NEWTAB)
+            if tid in self.by_id:
+                self.place_tab(self.by_id[tid])
+
+        self.cdp.call("Target.createTarget", params, done=made)
+
+    def place_tab(self, tab):
+        after, focus, wanted = self.placing.pop(tab.id, (None, False, ""))
+        tab.wanted = wanted
+        tabs = self.sets[tab.key]
+        if tab in tabs:
+            tabs.remove(tab)
+        anchor = after if after in tabs else (self.front.get(tab.key) if self.front.get(tab.key) in tabs else None)
+        tabs.insert(tabs.index(anchor) + 1 if anchor else len(tabs), tab)
+        if focus and tab.key == self.key():
+            self.switch(tab)
+        self.changed_tabs()
+
+    def new_tab(self, url=NEWTAB, focus=True, key=None):
+        key = key or self.key()
+        self.create(url, key, focus=focus, after=self.front.get(key))
+
+    def on_target_created(self, info):
+        if info.get("type") != "page":
+            return
+        url = info.get("url", "")
+        if url.startswith(("devtools://", "chrome-extension://")):
+            return
+        ctx = info.get("browserContextId", "")
+        key = "private" if ctx and ctx == self.contexts["private"] else "normal"
+        tid = info["targetId"]
+        if tid in self.by_id:
+            return
+        tab = Tab(tid, key, info.get("openerId", ""))
+        tab.url, tab.title = url, info.get("title", "")
+        self.by_id[tid] = tab
+        # Which window? A popup of its own (a sign-in) stays a window; Mado's own windows hold the tabs.
+        self.cdp.call("Browser.getWindowForTarget", {"targetId": tid}, done=lambda r, _e: self.window_of(tab, r))
+        if tid in self.placing:
+            self.place_tab(tab)
+
+    def window_of(self, tab, result):
+        wid = result.get("windowId")
+        if wid is None or tab.id not in self.by_id:
+            return
+        known = self.window_ids.get(tab.key)
+        if known is None:
+            self.window_ids[tab.key] = wid
+            known = wid
+        if wid == known:
+            if tab not in self.sets[tab.key] and tab.id not in self.placing:
+                # Opened by the page (a link to a new tab) or by Chromium: beside its opener.
+                opener = self.by_id.get(tab.opener)
+                self.placing[tab.id] = (opener, False, "")
+                self.place_tab(tab)
+            return
+        if tab.opener:
+            tab.popup = True  # window.open with a size: a sign-in popup, left as its own window
+            return
+        # A whole new Chromium window ("open link in new window"): its page becomes a tab here.
+        url = tab.url
+        self.cdp.call("Target.closeTarget", {"targetId": tab.id})
+        if url and url != "about:blank":
+            QTimer.singleShot(300, lambda: self.create(url, tab.key, focus=True))
+
+    def on_target_gone(self, tid):
+        tab = self.by_id.pop(tid, None)
+        if not tab:
+            return
+        self.by_session.pop(tab.session, None)
+        tabs = self.sets[tab.key]
+        if tab not in tabs:
+            return
+        i = tabs.index(tab)
+        tabs.remove(tab)
+        if self.front.get(tab.key) is tab:
+            self.front[tab.key] = tabs[min(i, len(tabs) - 1)] if tabs else None
+        if not tabs and tab.key == "private":
+            self.forget_private()
+            return
+        if not tabs and tab.key == "normal" and not self.quitting:
+            self.quit()
+            return
+        if tab is self.current:
+            self.current = None
+            if tab.key == self.key() and tabs:
+                self.switch(tabs[min(i, len(tabs) - 1)])
+        self.changed_tabs()
+
+    def forget_private(self):
+        """The last private tab closed: its context (cookies, cache, everything) goes with it."""
+        ctx = self.contexts["private"]
+        self.contexts["private"] = ""
+        self.window_ids["private"] = None
+        self.windows["private"] = 0
+        self.stopped["private"].clear()
+        self.front["private"] = None
+        if ctx:
+            self.cdp.call("Target.disposeBrowserContext", {"browserContextId": ctx})
+        if self.mode == "private":
+            self.current = None
+            self.set_mode("normal")
+
+    def switch(self, tab):
+        if tab not in self.sets[tab.key]:
+            return
+        self.current = tab
+        self.front[tab.key] = tab
+        self.cdp.call("Target.activateTarget", {"targetId": tab.id})
+        self.sync_notes(tab)
+        if self.mode == "developer":
+            self.emulate()
+            if self.tools_open and not tab.tools:
+                QTimer.singleShot(300, lambda: self.toggle_tools_of(tab))
+        self.push()
+
+    def step(self, n):
+        if len(self.tabs) > 1 and self.current in self.tabs:
+            self.switch(self.tabs[(self.tabs.index(self.current) + n) % len(self.tabs)])
+
+    def close_tab(self, tab: Tab | None = None):
+        tab = tab or self.current
+        if tab is None or tab not in self.tabs:
+            return
+        if len(self.tabs) == 1 and tab.key == "normal":
+            self.quit()
+            return
+        if tab is self.current and len(self.tabs) > 1:
+            i = self.tabs.index(tab)
+            nxt = self.tabs[i + 1] if i + 1 < len(self.tabs) else self.tabs[i - 1]
+            self.switch(nxt)
+        self.cdp.call("Target.closeTarget", {"targetId": tab.id})
+
+    def close_all(self):
+        """Ctrl+Shift+W: every tab in this mode closes. Everyday tabs start again from one
+        empty tab (Mado stays open); private ones close, and are forgotten, as the last one does."""
+        old = list(self.tabs)
+        if self.key() == "normal":
+            self.new_tab()
+        for t in old:
+            self.cdp.call("Target.closeTarget", {"targetId": t.id})
+
+    def changed_tabs(self):
+        self.save_timer.start(2000)
+        self.push()
+
+    def blank(self, tab):
+        if tab is None:
+            return False
+        u = tab.url or tab.wanted
+        return u.split("#")[0] in ("", NEWTAB, "about:blank")
+
+    # --- one tab's session ------------------------------------------------
+    def on_attached(self, params):
+        s = params.get("sessionId", "")
+        info = params.get("targetInfo") or {}
+        if info.get("type") != "page" or info.get("url", "").startswith("devtools://"):
+            self.cdp.call("Runtime.runIfWaitingForDebugger", {}, session=s)
+            return
+        tid = info["targetId"]
+        if tid not in self.by_id:
+            self.on_target_created(info)
+        tab = self.by_id.get(tid)
+        if not tab:
+            self.cdp.call("Runtime.runIfWaitingForDebugger", {}, session=s)
+            return
+        tab.session = s
+        self.by_session[s] = tab
+        call = lambda m, p=None, **k: self.cdp.call(m, p or {}, session=s, **k)
+        call("Page.enable")
+        # Never Runtime.enable: pages can tell when it is on, and human checks treat that as a robot.
+        call(
+            "Page.addScriptToEvaluateOnNewDocument", {"source": PAGE_SCRIPT, "worldName": WORLD, "runImmediately": True}
+        )
+        if tab.key == "normal":
+            call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {"source": NOTES_SCRIPT, "worldName": WORLD, "runImmediately": True},
+            )
+        else:
+            call("Network.enable")  # to name the trackers stopped in private tabs
+        self.color_scheme(tab)
+        call("Runtime.runIfWaitingForDebugger")
+        QTimer.singleShot(200, lambda: self.reach_world(tab))
+
+    def reach_world(self, tab):
+        """Mado's world in the page now, and the function its scripts post with."""
+        if not tab.session or tab.id not in self.by_id:
+            return
+
+        def got(result, _error):
+            cid = result.get("executionContextId")
+            if not cid:
+                return
+            tab.world = cid
+            self.cdp.call("Runtime.addBinding", {"name": "madoPost", "executionContextId": cid}, session=tab.session)
+            if self.mode == "developer" and tab is self.current:
+                self.sync_notes(tab)
+
+        self.cdp.call(
+            "Page.createIsolatedWorld",
+            {"frameId": tab.id, "worldName": WORLD},
+            session=tab.session,
+            done=got,
+        )
+
+    def in_page(self, tab, code, world=False, done=None):
+        params = {"expression": code, "returnByValue": True}
+        if world:
+            if not tab.world:
+                return
+            params["contextId"] = tab.world
+        self.cdp.call(
+            "Runtime.evaluate",
+            params,
+            session=tab.session,
+            done=(lambda r, _e: done((r.get("result") or {}).get("value"))) if done else None,
+        )
+
+    def history(self, tab):
+        def got(result, _error):
+            entries, i = result.get("entries") or [], result.get("currentIndex", 0)
+            tab.back, tab.forward = i > 0, i < len(entries) - 1
+            if tab is self.current:
+                self.push()
+
+        self.cdp.call("Page.getNavigationHistory", {}, session=tab.session, done=got)
+
+    def go_history(self, tab, step):
+        def got(result, _error):
+            entries, i = result.get("entries") or [], result.get("currentIndex", 0)
+            if 0 <= i + step < len(entries):
+                self.cdp.call("Page.navigateToHistoryEntry", {"entryId": entries[i + step]["id"]}, session=tab.session)
+
+        self.cdp.call("Page.getNavigationHistory", {}, session=tab.session, done=got)
+
+    def navigate(self, tab, url):
+        tab.wanted = url
+        self.cdp.call("Page.navigate", {"url": url}, session=tab.session)
+        self.focus_page()
+
+    def color_scheme(self, tab):
+        if tab.session:
+            self.cdp.call(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-color-scheme", "value": "dark" if self.night else "light"}]},
+                session=tab.session,
+            )
+
+    # --- events -----------------------------------------------------------
+    def on_event(self, method, p, session):
+        try:
+            self.dispatch(method, p, session)
+        except Exception:
+            report()
+
+    def dispatch(self, method, p, session):
+        if method == "Target.targetCreated":
+            self.on_target_created(p.get("targetInfo") or {})
+        elif method == "Target.attachedToTarget":
+            self.on_attached(p)
+        elif method == "Target.targetInfoChanged":
+            info = p.get("targetInfo") or {}
+            tab = self.by_id.get(info.get("targetId", ""))
+            if tab:
+                was = tab.url
+                tab.url, tab.title = info.get("url", tab.url), info.get("title", tab.title)
+                if tab.url != was:
+                    self.unfavourite_from(tab)
+                self.changed_tabs() if tab.url != was else self.push()
+        elif method in ("Target.targetDestroyed", "Target.detachedFromTarget"):
+            tid = p.get("targetId") or ""
+            if not tid and session == "" and p.get("sessionId") in self.by_session:
+                tid = self.by_session[p["sessionId"]].id
+            if tid:
+                self.on_target_gone(tid)
+        elif method.startswith("Browser.download"):
+            self.on_download(method, p)
+        else:
+            tab = self.by_session.get(session)
+            if tab:
+                self.on_page_event(tab, method, p)
+
+    def on_page_event(self, tab, method, p):
+        if method == "Page.frameStartedLoading" and p.get("frameId") == tab.id:
+            tab.loading, tab.progress = True, 0.1
+            self.changed(tab)
+        elif method == "Page.frameNavigated" and not (p.get("frame") or {}).get("parentId"):
+            f = p["frame"]
+            tab.url = f.get("url", "") + f.get("urlFragment", "")
+            tab.world = 0
+            tab.requests.clear()
+            self.reach_world(tab)
+            self.history(tab)
+            self.changed(tab)
+        elif method == "Page.navigatedWithinDocument" and p.get("frameId") == tab.id:
+            tab.url = p.get("url", tab.url)
+            self.unfavourite_from(tab)
+            self.history(tab)
+            self.changed(tab)
+        elif method == "Page.domContentEventFired":
+            tab.progress = max(tab.progress, 0.6)
+            if not tab.world:
+                self.reach_world(tab)
+            self.changed(tab)
+        elif method == "Page.frameStoppedLoading" and p.get("frameId") == tab.id:
+            tab.loading, tab.progress = False, 1.0
+            self.show_favourites(tab)
+            self.history(tab)
+            if not tab.world:
+                self.reach_world(tab)
+            self.changed(tab)
+            if tab is self.current and self.ui_top == UI_TOP and self.mode != "developer":
+                self.measure()
+        elif method == "Runtime.bindingCalled" and p.get("name") == "madoPost":
+            self.on_page_message(tab, p.get("payload", ""))
+        elif method == "Network.requestWillBeSent":
+            tab.requests[p.get("requestId")] = host((p.get("request") or {}).get("url", ""))
+        elif method == "Network.loadingFailed" and "BLOCKED_BY_CLIENT" in p.get("errorText", ""):
+            h = tab.requests.get(p.get("requestId"), "")
+            if h:
+                self.stopped[tab.key].setdefault(host(tab.url), {})[site(h)] = "tracker blocked"
+                if tab is self.current:
+                    self.push()
+
+    def on_page_message(self, tab, payload):
+        try:
+            msg = json.loads(payload)
+        except ValueError:
+            return
+        if msg.get("kind") == "visible":
+            if msg.get("on") and tab.key == self.key() and tab in self.tabs and tab is not self.current:
+                # Chromium put this tab in front itself (a link that opens a new tab, say).
+                self.current = tab
+                self.front[tab.key] = tab
+                self.sync_notes(tab)
+                self.push()
+        elif msg.get("kind") == "note" and tab.key == "normal":
+            try:
+                self.on_note(tab, json.loads(msg.get("text", "{}")))
+            except ValueError:
+                pass
+
+    def changed(self, tab):
+        if tab is self.current:
+            self.push()
+
+    # --- windows ----------------------------------------------------------
+    def find_windows(self):
+        """Chromium's windows as they appear: the first holds the everyday tabs, the one asked
+        for next the private ones. Others (sign-in popups, undocked tools) are left alone."""
+        if not self.proc or self.proc.poll() is not None:
+            return
+        try:
+            wins = self.x.windows_of(self.proc.pid)
+        except Exception:
+            report()
+            return
+        for w in wins:
+            if w in self.known_xids:
+                continue
+            self.known_xids.add(w)
+            if not self.windows["normal"]:
+                self.take_window(w, "normal")
+            elif self.expect_private and not self.windows["private"] and time.monotonic() - self.expect_private < 10:
+                self.expect_private = 0.0
+                self.take_window(w, "private")
+
+    def take_window(self, w, key):
+        x = self.x
+        x.no_decorations(w)
+        x.set_class(w, "browser.py", "browser.py")
+        x.watch(w)
+        for (name, mods), _what in GRABS.items():
+            x.grab(w, name, mods)
+        self.windows[key] = w
+        if key == self.key():
+            self.show_window(key)
+        else:
+            x.unmap(w)
+
+    def show_window(self, key):
+        w = self.windows.get(key)
+        if not w:
+            return
+        other = self.windows["private" if key == "normal" else "normal"]
+        if other:
+            self.x.unmap(other)
+        self.x.map(w)
+        self.place()
+        QTimer.singleShot(150, self.place)  # once the window manager has it again
+        self.follow(w)
+        QTimer.singleShot(200, lambda: self.x.activate(w))
+
+    def follow(self, w):
+        """The bar rides on Chromium's window: transient for it, so they stack as one."""
+        if self.fullscreen:
+            return
+        bar = int(self.bar.winId())
+        if self.bar_parent != w or not self.bar.isVisible():
+            # Qt clears the transient hint when it shows the window, and the window manager
+            # reads it only when a window appears: so the bar is shown, then shown again by X.
+            self.bar_parent = w
+            self.bar.show()
+
+            def ride():
+                if self.bar_parent != w or not self.bar.isVisible():
+                    return
+                self.x.unmap(bar)
+                self.x.set_transient(bar, w)
+                self.x.map(bar)
+                self.x.client_message(
+                    bar,
+                    "_NET_WM_STATE",
+                    1,
+                    self.x.atom("_NET_WM_STATE_SKIP_TASKBAR"),
+                    self.x.atom("_NET_WM_STATE_SKIP_PAGER"),
+                    1,
+                )
+                self.place_bar()
+
+            QTimer.singleShot(80, ride)
+        self.place_bar()
+
+    def place(self):
+        w = self.windows.get(self.key())
+        a = self.area()
+        if w and not self.fullscreen:
+            self.x.unmaximize(w)
+            pane = PANE_WIDTH if self.picking and self.mode == "developer" else 0
+            self.x.move_resize(
+                w, a.x(), a.y() + self.bar_h - self.ui_top, a.width() - pane, a.height() - self.bar_h + self.ui_top
+            )
+        self.place_bar()
+        if self.pane and self.pane.isVisible():
+            self.pane.setGeometry(
+                a.x() + a.width() - PANE_WIDTH, a.y() + self.bar_h, PANE_WIDTH, a.height() - self.bar_h
+            )
+
+    def place_bar(self):
+        a = self.area()
+        self.bar.setGeometry(a.x(), a.y(), a.width(), self.bar_h)
+
+    def measure(self):
+        """How tall Chromium's own top is (tab strip and toolbar), so exactly the page shows."""
+        tab = self.current
+        if not tab or not tab.session:
+            return
+
+        def got(v):
+            if isinstance(v, (int, float)) and 40 <= v <= 200 and int(v) != self.ui_top:
+                self.ui_top = int(v)
+                self.place()
+
+        self.in_page(tab, "outerHeight - innerHeight", done=got)
+
+    def focus_page(self):
+        w = self.windows.get(self.key())
+        if w:
+            self.x.activate(w)
+
+    def on_x(self, *_):
+        try:
+            events = self.x.events()
+        except Exception:
+            report()
+            return
+        for ev in events:
+            t = ev.type
+            if t == browser_x.KEY_PRESS:
+                name = self.x.keysym_name(ev.key.keycode, ev.key.state)
+                mods = ev.key.state & (C | S | A)
+                what = GRABS.get((name, mods)) or GRABS.get((name.lower(), mods))
+                if what:
+                    QTimer.singleShot(0, lambda w=what: self.do(w))
+            elif t == browser_x.PROPERTY_NOTIFY and ev.prop.atom == self.x.atom("_NET_WM_STATE"):
+                if ev.prop.window == self.windows.get(self.key()):
+                    QTimer.singleShot(0, self.check_fullscreen)
+            elif t == browser_x.DESTROY_NOTIFY:
+                for k in ("normal", "private"):
+                    if self.windows[k] == ev.any.window:
+                        self.windows[k] = 0
+                        self.known_xids.discard(ev.any.window)
+
+    def check_fullscreen(self):
+        w = self.windows.get(self.key())
+        fs = bool(w) and self.x.fullscreen(w)
+        if fs == self.fullscreen:
+            return
+        self.fullscreen = fs
+        if fs:
+            self.bar.hide()
+            if self.pane:
+                self.pane.hide()
+        else:
+            self.bar_parent = 0
+            self.follow(w)
+            if self.pane and self.picking:
+                self.pane.show()
+            QTimer.singleShot(100, self.place)
+
+    def do(self, what):
+        """One of Mado's keys, pressed on the page or on the bar."""
+        actions: dict[str, Callable] = {
+            "address": self.edit_address,
+            "newTab": self.new_tab,
+            "closeTab": self.close_tab,
+            "closeAll": self.close_all,
+            "quit": self.quit,
+            "private": lambda: self.set_mode("normal" if self.mode == "private" else "private"),
+            "next": lambda: self.step(1),
+            "previous": lambda: self.step(-1),
+            "favourite": self.toggle_favourite,
+            "developer": self.toggle_developer,
+            "comments": lambda: self.set_picking(not self.picking),
+            "nothing": lambda: None,
+        }
+        if what.startswith("tab") and what[3:].isdigit():
+            i = int(what[3:])
+            if self.tabs:
+                self.switch(self.tabs[-1 if i == 9 else min(i, len(self.tabs)) - 1])
+            return
+        fn = actions.get(what)
+        if fn:
+            fn()
+
+    # --- the bar ----------------------------------------------------------
+    def build_bar(self):
+        b = self.bar = QWebEngineView()
+        b.setWindowTitle("Mado")
+        b.setWindowIcon(QIcon.fromTheme("mado"))
+        b.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        page = QWebEnginePage(QWebEngineProfile(self.app), b)  # the bar keeps nothing
+        page.setBackgroundColor(self.bg())
+        b.setPage(page)
+        b.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.bridge = Bridge(self)
-        self.channel = QWebChannel(cpage)
+        self.channel = QWebChannel(page)
         self.channel.registerObject("chrome", self.bridge)
-        cpage.setWebChannel(self.channel)
+        page.setWebChannel(self.channel)
         f = QFile(":/qtwebchannel/qwebchannel.js")
         f.open(QIODevice.OpenModeFlag.ReadOnly)
-        bridge = QWebEngineScript()
-        bridge.setSourceCode(bytes(f.readAll()).decode() + BRIDGE_SCRIPT)
-        bridge.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        bridge.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        cpage.scripts().insert(bridge)
-        cpage.loadFinished.connect(lambda ok: (self.push(), self.ask_address()))
-        self.load_chrome()
-        self.chrome.setFixedHeight(self.chrome_css)
-
-        self.stack = QStackedWidget()
-        # A simulated device: the page keeps its size, centred, and the rest stays calm.
-        self.watch = Watch(self.fit_device)
-        self.stack.installEventFilter(self.watch)
-        # Developer tools sit under the page in developer mode, and follow the tab in front.
-        self.devtools = None
-        # Developer mode: the page with its comments beside it, and the tools under both.
-        self.split = QSplitter(Qt.Orientation.Vertical)
-        self.split.setHandleWidth(1)
-        self.top = QSplitter(Qt.Orientation.Horizontal)
-        self.top.setHandleWidth(1)
-        self.top.addWidget(self.stack)
-        self.split.addWidget(self.top)
-        box.addWidget(self.chrome)
-        box.addWidget(self.split, 1)
-
+        s = QWebEngineScript()
+        s.setSourceCode(bytes(f.readAll()).decode() + BRIDGE_SCRIPT)
+        s.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        s.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        page.scripts().insert(s)
+        page.loadFinished.connect(lambda _ok: self.push())
+        self.load_bar()
+        b.winId()  # its X window now, so it can be made to ride on Chromium's before it shows
         keys: dict[str, Callable] = {
-            "Ctrl+L": lambda: (self.chrome.setFocus(), self.js("editAddress()")),
+            "Ctrl+L": self.edit_address,
             "Ctrl+D": self.toggle_favourite,
             "Ctrl+T": self.new_tab,
             "Ctrl+W": self.close_tab,
@@ -309,688 +901,67 @@ class Browser:
             "Ctrl+PgDown": lambda: self.step(1),
             "Ctrl+Shift+Tab": lambda: self.step(-1),
             "Ctrl+PgUp": lambda: self.step(-1),
-            "Ctrl+F": lambda: (self.chrome.setFocus(), self.js("editFind()")),
-            "Ctrl+R": lambda: self.current and self.current.reload(),
-            "F5": lambda: self.current and self.current.reload(),
-            "Alt+Left": lambda: self.current and self.current.back(),
-            "Alt+Right": lambda: self.current and self.current.forward(),
-            "Ctrl+=": lambda: self.zoom(0.1),
-            "Ctrl++": lambda: self.zoom(0.1),
-            "Ctrl+-": lambda: self.zoom(-0.1),
-            "Ctrl+0": lambda: self.zoom(0),
+            "Ctrl+R": lambda: self.current and self.cdp.call("Page.reload", {}, session=self.current.session),
+            "F5": lambda: self.current and self.cdp.call("Page.reload", {}, session=self.current.session),
+            "Alt+Left": lambda: self.current and self.go_history(self.current, -1),
+            "Alt+Right": lambda: self.current and self.go_history(self.current, 1),
             "Ctrl+Shift+N": lambda: self.set_mode("normal" if self.mode == "private" else "private"),
             "F12": self.toggle_developer,
             "Ctrl+Shift+I": self.toggle_developer,
-            "Ctrl+Alt+I": self.toggle_developer,
             "Ctrl+Alt+C": lambda: self.set_picking(not self.picking),
-            "Ctrl+U": lambda: self.current and self.new_tab("view-source:" + self.current.url().toString()),
         }
-        for i in range(1, 10):
-            keys[f"Ctrl+{i}"] = lambda i=i: (
-                self.tabs and self.switch(self.tabs[-1 if i == 9 else min(i, len(self.tabs)) - 1])
-            )
         self.shortcuts = []
         for k, fn in keys.items():
-            sc = QShortcut(QKeySequence(k), w)
+            sc = QShortcut(QKeySequence(k), b)
             sc.setContext(Qt.ShortcutContext.WindowShortcut)
             sc.activated.connect(fn)
             self.shortcuts.append(sc)
-        self.theme_timer = QTimer()
-        self.theme_timer.timeout.connect(self.follow_theme)
-        self.theme_timer.start(30_000)
-        # Trackers stopped in private mode show up on the bar as they happen.
-        self.stopped_timer = QTimer()
-        self.stopped_timer.timeout.connect(self.watch_stopped)
-        self.stopped_timer.start(1000)
-        self.notes_timer = QTimer()
-        self.notes_timer.timeout.connect(self.watch_notes)
-        self.notes_timer.start(1500)
 
-    # --- modes ------------------------------------------------------------
-    def set_mode(self, mode):
-        if mode not in ("normal", "private", "developer") or mode == self.mode:
+    def load_bar(self):
+        self.bar.load(QUrl((HERE / "browser.html").as_uri() + f"?theme={'night' if self.night else 'day'}"))
+
+    def js(self, code):
+        self.bar.page().runJavaScript(code)
+
+    def edit_address(self):
+        bar = int(self.bar.winId())
+        if not self.bar.isVisible():
             return
-        old = self.key()
-        if self.mode == "developer":
-            self.developer(False)
-        self.mode = mode
-        new = self.key()
-        if new != old:
-            if self.current in self.tabs:
-                self.front[old] = self.current
-            self.tabs = self.sets[new]
-            if self.tabs:
-                f = self.front.get(new)
-                self.switch(f if f in self.tabs else self.tabs[-1])
-            else:
-                self.new_tab()
-        self.window.setWindowTitle(
-            {"normal": "Mado", "private": "Mado · Private", "developer": "Mado · Developer"}[mode]
-        )
-        if mode == "developer":
-            self.developer(True)
-        self.sync_notes()
-        self.push()
-
-    def toggle_developer(self):
-        self.set_mode("normal" if self.mode == "developer" else "developer")
-
-    def developer(self, on):
-        if on:
-            if not self.devtools:
-                self.devtools = QWebEngineView()
-                tools = QWebEnginePage(self.profile("normal"), self.devtools)
-                # The tools' own close button folds them away; developer mode stays.
-                tools.windowCloseRequested.connect(lambda: self.set_tools(False))
-                self.devtools.setPage(tools)
-                self.split.addWidget(self.devtools)
-            if self.current:
-                self.current.page().setDevToolsPage(self.devtools.page())
-            self.set_tools(self.tools_open)
-            self.emulate()
-        else:
-            self.set_picking(False, push=False)
-            if self.devtools:
-                self.devtools.hide()
-            if self.current:
-                self.current.page().setDevToolsPage(None)
-            self.end_emulation()
-            self.stack.setContentsMargins(0, 0, 0, 0)
-            if self.current:
-                self.current.setFocus()
-
-    def set_tools(self, on):
-        """Developer tools shown or folded away; the page keeps the room when they are."""
-        self.tools_open = bool(on)
-        if self.mode != "developer" or not self.devtools:
-            return
-        if not on:
-            self.devtools.hide()
-            if self.current:
-                self.current.setFocus()
-        else:
-            self.devtools.show()
-            n = self.split.height()
-            self.split.setSizes([n * 3 // 5, n - n * 3 // 5])
-        QTimer.singleShot(0, self.fit_device)
-        self.push()
-
-    # --- comments ---------------------------------------------------------
-    def set_picking(self, on, push=True):
-        """The comments pane opens beside the page (and clicks on the page comment), or closes."""
-        on = bool(on) and self.mode == "developer"
-        self.picking = on
-        if on and not self.pane:
-            self.build_pane()
-        if self.pane:
-            if on:
-                self.pane.show()
-                w = self.top.width()
-                self.top.setSizes([w - 360, 360])
-            else:
-                self.pane.hide()
-        if on and self.current:
-            self.current.setFocus()
-        QTimer.singleShot(0, self.fit_device)
-        self.sync_notes()
-        if push:
-            self.push()
-
-    def build_pane(self):
-        self.pane = QWebEngineView()
-        page = QWebEnginePage(QWebEngineProfile(self.app), self.pane)
-        page.setBackgroundColor(self.bg())
-        self.pane.setPage(page)
-        self.pane.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        self.pane_bridge = Bridge(self, self.on_pane)
-        ch = QWebChannel(page)
-        ch.registerObject("chrome", self.pane_bridge)
-        page.setWebChannel(ch)
-        self.pane_channel = ch
-        f = QFile(":/qtwebchannel/qwebchannel.js")
-        f.open(QIODevice.OpenModeFlag.ReadOnly)
-        s = QWebEngineScript()
-        s.setSourceCode(bytes(f.readAll()).decode() + BRIDGE_SCRIPT)
-        s.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
-        s.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
-        page.scripts().insert(s)
-        page.loadFinished.connect(lambda _ok: self.push_pane())
-        self.load_pane()
-        self.top.addWidget(self.pane)
-        self.top.setCollapsible(0, False)
-
-    def load_pane(self):
-        if self.pane:
-            self.pane.load(QUrl(PANE + f"?theme={'night' if self.night else 'day'}"))
-
-    def push_pane(self):
-        v = self.current
-        if not self.pane or not self.picking or not v:
-            return
-        url = v.url().toString()
-        here = browser_notes.page_key(url)
-        where = browser_notes.site_of(url)
-        notes = [
-            {
-                "id": n["id"],
-                "num": i,
-                "text": n.get("text", ""),
-                "element": (n.get("element") or {}).get("tag", ""),
-                "here": n.get("page") == here,
-                "path": n.get("page", ""),
-                "sent": bool(n.get("job")),
-            }
-            for i, n in enumerate(self.notes.open_on_site(url), 1)
-        ]
-        state = {"site": where, "notes": notes, "job": self.jobs.get(where)}
-        self.pane.page().runJavaScript(f"window.update && update({json.dumps(state)})")
-
-    def on_pane(self, text):
-        try:
-            msg = json.loads(text)
-        except Exception:
-            report()
-            return
-        kind, v = msg.get("type"), self.current
-        if kind == "close":
-            self.set_picking(False)
-        elif kind == "add" and v and msg.get("text"):
-            # A comment on the whole page: no element, no pin.
-            self.notes.add(
-                {"text": msg["text"], "url": v.url().toString(), "title": v.title()},
-                self.device,
-            )
-        elif kind == "delete":
-            self.notes.delete(msg.get("id"))
-        elif kind == "reveal" and v:
-            n = next((n for n in self.notes.notes if n["id"] == msg.get("id")), None)
-            if n and n.get("page") != browser_notes.page_key(v.url().toString()):
-                v.load(QUrl(n.get("url") or n.get("page")))
-            elif n:
-                v.page().runJavaScript(
-                    f"window.madoNotes && madoNotes.reveal({json.dumps(n['id'])})", browser_notes.WORLD
-                )
-                v.setFocus()
-        elif kind == "go":
-            self.hand_off(str(msg.get("how", ""))[:2000])
-        elif kind == "more":
-            j = self.jobs.get(browser_notes.site_of(v.url().toString())) if v else None
-            if j:
-                browser_notes.continue_home(j.get("session", ""))
-        elif kind == "clearJob" and v:
-            self.jobs.pop(browser_notes.site_of(v.url().toString()), None)
-        self.sync_notes()
-        self.push()
-
-    def sync_notes(self, view=None):
-        """Tell a page (the one in front) its open notes, and whether it is being commented on."""
-        v = view or self.current
-        if not v or v in self.sets["private"]:
-            return
-        dev = self.mode == "developer" and v is self.current
-        url = v.url().toString()
-        here = browser_notes.page_key(url)
-        notes = [
-            {"id": n["id"], "num": i, "text": n.get("text", ""), "element": n.get("element", {})}
-            for i, n in enumerate(self.notes.open_on_site(url), 1)
-            if n.get("page") == here
-        ]
-        state = {
-            "on": dev,
-            "picking": dev and self.picking,
-            "night": self.night,
-            "notes": notes if dev and self.picking else [],
-        }
-        v.page().runJavaScript(f"window.madoNotes && madoNotes.set({json.dumps(state)})", browser_notes.WORLD)
-
-    def view_of(self, page):
-        return next((t for t in self.sets["normal"] if t.page() is page), None)
-
-    def on_note(self, page, msg):
-        view, kind = self.view_of(page), msg.get("type")
-        if not view:
-            return
-        if kind == "ready":
-            if view is self.current and self.mode == "developer":
-                self.sync_notes(view)
-            return
-        if kind == "pick":
-            self.set_picking(bool(msg.get("on")))
-            return
-        if kind == "save" and msg.get("text"):
-            n = self.notes.add(msg, self.device)
-            # A picture of the spot, outline and all, for Claude to look at.
-            QTimer.singleShot(90, lambda: self.shoot(view, n, msg.get("rect"), msg.get("viewport")))
-            return
-        if kind == "edit":
-            self.notes.change(msg.get("id"), text=str(msg.get("text", ""))[:4000])
-        elif kind == "done":
-            self.notes.change(msg.get("id"), status="done", reply="Done by hand.")
-        elif kind == "delete":
-            self.notes.delete(msg.get("id"))
-        self.sync_notes(view)
-        self.push()
-
-    def shoot(self, view, note, rect, viewport):
-        try:
-            if rect and viewport and viewport[0]:
-                k = view.width() / viewport[0]
-                x, y, w, h = (v * k for v in rect)
-                pad = 40
-                r = QRect(int(x - pad), int(y - pad), int(w + 2 * pad), int(h + 2 * pad)).intersected(view.rect())
-                pic = view.grab(r if r.width() > 8 and r.height() > 8 else view.rect())
-                browser_notes.SHOTS.mkdir(parents=True, exist_ok=True)
-                path = browser_notes.SHOTS / f"{note['id']}.png"
-                if pic.save(str(path), "PNG"):
-                    self.notes.change(note["id"], shot=str(path))
-        except Exception:
-            report()
-        view.page().runJavaScript("window.madoNotes && madoNotes.saved()", browser_notes.WORLD)
-        self.sync_notes(view)
-        self.push()
-
-    def hand_off(self, how=""):
-        """The site's open comments go to Claude at once, as a quiet job on the home screen
-        (a tab of its own there until it is closed); the pane follows it to the answer."""
-        v = self.current
-        if not v:
-            return
-        url = v.url().toString()
-        where = browser_notes.site_of(url)
-        notes = [n for n in self.notes.open_on_site(url) if not n.get("job")]
-        if not notes:
-            return
-        origin = "mado:" + os.urandom(5).hex()
-        if browser_notes.send_home(browser_notes.hand_off_text(notes, url, how), origin):
-            for n in notes:
-                n["job"] = origin
-            self.notes.save()
-            self.jobs[where] = {"origin": origin, "status": "sending"}
-        else:
-            self.jobs[where] = {"origin": "", "status": "failed", "answer": "Kūhaku is not listening."}
-
-    def watch_notes(self):
-        # Claude marks notes done in the file; their pins go as soon as it does.
-        changed = self.notes.fresh()
-        for j in self.jobs.values():
-            if j.get("status") not in ("sending", "queued", "running"):
-                continue
-            got = browser_notes.job(j["origin"])
-            if not got or got["status"] == j.get("status"):
-                continue
-            j.update(got)
-            changed = True
-            if got["status"] == "idle":
-                # Finished: what Claude left open can be handed over again.
-                for n in self.notes.notes:
-                    if n.get("job") == j["origin"] and n.get("status") == "open":
-                        n.pop("job")
-                self.notes.save()
-        if changed and self.mode == "developer":
-            self.sync_notes()
-            self.push()
-
-    def set_device(self, name):
-        if name in DEVICES:
-            self.device = name
-            if self.mode == "developer":
-                self.emulate(reload=True)
-            self.push()
-
-    def device_size(self):
-        """The simulated screen as it fits under the bar: never wider or taller than there is room for."""
-        d = DEVICES.get(self.device)
-        if not d or self.mode != "developer":
-            return None
-        pad = 20
-        return min(d[0], self.stack.width()), min(d[1], max(200, self.stack.height() - 2 * pad)), pad
-
-    def fit_device(self):
-        size = self.device_size()
-        if not size:
-            if self.stack.contentsMargins().left() or self.stack.contentsMargins().top():
-                self.stack.setContentsMargins(0, 0, 0, 0)
-            return
-        w, h, pad = size
-        W, H = self.stack.width(), self.stack.height()
-        left = (W - w) // 2
-        self.stack.setContentsMargins(left, pad, W - w - left, max(0, H - h - pad))
-        d = DEVICES[self.device]
-        if self.session and d:
-            self.session.send(
-                "Emulation.setDeviceMetricsOverride",
-                width=w,
-                height=h,
-                deviceScaleFactor=d[2],
-                mobile=d[3],
-                screenWidth=d[0],
-                screenHeight=d[1],
-            )
-
-    def emulate(self, reload=False):
-        """Render the tab in front as the chosen device: its size, pixel ratio, touch and user agent."""
-        self.end_emulation()
-        d = DEVICES.get(self.device)
-        v = self.current
-        self.fit_device()
-        if not d or not v or self.mode != "developer":
-            return
-        if DEBUG_PORT:
-            try:
-                self.session = DevSession(v.page().devToolsId())
-                s = self.session
-                if d[4]:
-                    s.send(
-                        "Emulation.setUserAgentOverride",
-                        userAgent=d[4],
-                        platform="iPhone" if "iPhone" in d[4] else "iPad" if "iPad" in d[4] else "Linux armv8l",
-                    )
-                self.session_view = v
-                self.touch()
-                self.fit_device()
-            except Exception:
-                self.session = None
-        if reload:
-            QTimer.singleShot(500, v.reload)  # once the device's user agent is in place
-
-    def touch(self):
-        # Touch is set again for every page the tab loads: Chromium forgets it on navigation.
-        d = DEVICES.get(self.device)
-        if self.session and d:
-            self.session.send("Emulation.setTouchEmulationEnabled", enabled=d[3], maxTouchPoints=5)
-            self.session.send("Emulation.setEmitTouchEventsForMouse", enabled=d[3], configuration="mobile")
-
-    def end_emulation(self):
-        # Chromium keeps a device's size, user agent and touch after the session ends,
-        # so they are undone first, then the session closes.
-        s, self.session = self.session, None
-        if not s:
-            return
-        view = getattr(self, "session_view", None)
-        s.send("Emulation.clearDeviceMetricsOverride")
-        s.send("Emulation.setUserAgentOverride", userAgent=view.page().profile().httpUserAgent() if view else "")
-        s.send("Emulation.setTouchEmulationEnabled", enabled=False)
-        s.send("Emulation.setEmitTouchEventsForMouse", enabled=False)
-        self.session_view = None
-        QTimer.singleShot(1500, s.close)
-
-    def watch_stopped(self):
-        if self.mode != "private" or not self.current:
-            return
-        n = len(self.stopped["private"].get(host(self.current.url().toString()), {}))
-        if n != self.stopped_seen:
-            self.push()
-
-    def load_chrome(self):
-        self.chrome.load(QUrl((HERE / "browser.html").as_uri() + f"?theme={'night' if self.night else 'day'}"))
-
-    def show(self):
-        self.window.showMaximized()
-        self.window.activateWindow()
-        self.window.raise_()
-
-    def restore(self):
-        try:
-            return [u for u in json.loads(STATE.read_text()).get("tabs", []) if u][:20]
-        except FileNotFoundError:
-            return []  # first start: no tabs saved yet
-        except Exception:
-            report()
-            return []
-
-    def save(self):
-        urls = [t.url().toString() for t in self.sets["normal"] if not self.blank(t)]
-        STATE.write_text(json.dumps({"tabs": urls}))
-
-    def quit(self):
-        self.save()
-        self.app.quit()
-
-    # --- tabs -------------------------------------------------------------
-    def make_view(self, key):
-        view = QWebEngineView()
-        page = Page(self, self.profile(key))
-        page.setBackgroundColor(self.bg())
-        if key == "normal":
-            browser_notes.attach(self, page)
-        view.setPage(page)
-        # Right click: Kūhaku's own menu, not Chromium's.
-        view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        view.customContextMenuRequested.connect(lambda pos: self.context_menu(view, pos))
-        view.loading = False
-        view.progress = 0.0
-
-        def started():
-            if view is getattr(self, "session_view", None):
-                self.touch()
-            view.loading, view.progress = True, 0.1
-            self.changed(view)
-
-        def progress(n):
-            view.progress = n / 100
-            self.changed(view)
-
-        def finished(_ok):
-            view.loading, view.progress = False, 1.0
-            self.show_favourites(view)
-            if view is self.current and self.mode == "developer":
-                self.sync_notes(view)
-            self.changed(view)
-
-        view.loadStarted.connect(started)
-        view.loadProgress.connect(progress)
-        view.loadFinished.connect(finished)
-        view.titleChanged.connect(lambda _t: self.push())
-        view.urlChanged.connect(
-            lambda u: (self.unfavourite_from(view, u), self.canvas(view), self.sync_notes(view), self.changed(view))
-        )
-        page.linkHovered.connect(lambda link: self.js(f"window.hover && hover({json.dumps(link or '')})"))
-        page.windowCloseRequested.connect(lambda: self.close_tab(view))
-        page.fullScreenRequested.connect(self.on_fullscreen)
-        page.permissionRequested.connect(lambda perm: self.on_permission(view, perm))
-        page.certificateError.connect(lambda err: self.on_tls_error(view, err))
-        page.authenticationRequired.connect(lambda url, auth: self.on_sign_in(url, auth))
-        page.proxyAuthenticationRequired.connect(lambda url, auth, proxy: self.on_sign_in(url, auth, proxy))
-        page.findTextFinished.connect(lambda r: self.js(f"window.found && found({r.numberOfMatches()})"))
-        return view
-
-    def canvas(self, view):
-        """Kūhaku's own pages sit on its night colour; websites get the web's white canvas.
-        A site that leaves its background unset and only darkens it through color-scheme
-        still turns dark, but one that expects white no longer shows dark text on near-black."""
-        try:
-            web = view.url().scheme() in ("http", "https")
-            view.page().setBackgroundColor(QColor("#ffffff") if web else self.bg())
-        except Exception:
-            report()
-
-    def changed(self, view):
-        if view is self.current:
-            self.push()
-
-    def add_tab(self, view, focus=True, key=None):
-        tabs = self.sets[key or self.key()]
-        at = tabs.index(self.current) + 1 if self.current in tabs else len(tabs)
-        tabs.insert(at, view)
-        self.stack.addWidget(view)
-        if focus and tabs is self.tabs:
-            self.switch(view)
-        self.push()
-
-    def new_tab(self, url=NEWTAB, focus=True, key=None):
-        key = key or self.key()
-        view = self.make_view(key)
-        if url:
-            view.wanted = url
-            view.load(QUrl(url))
-        self.add_tab(view, focus, key)
-        return view
-
-    def open(self, urls, private=False):
-        # Links from other apps open with the everyday tabs, never in private ones.
-        key = "private" if private else "normal"
-        views = [self.new_tab(u, focus=False, key=key) for u in urls]
-        self.set_mode(key if private or self.mode == "private" else self.mode)
-        if views:
-            self.switch(views[-1])
-        self.show()
-
-    def switch(self, view):
-        old = self.current
-        if self.current is not view and self.mode == "developer" and self.devtools:
-            if self.current is not None:
-                try:
-                    self.current.page().setDevToolsPage(None)
-                except RuntimeError:
-                    pass
-            view.page().setDevToolsPage(self.devtools.page())
-        self.current = view
-        self.stack.setCurrentWidget(view)
-        view.setFocus()
-        if old is not view and old in self.sets["normal"]:
-            self.sync_notes(old)
-        self.sync_notes(view)
-        self.ask_address()
-        if self.mode == "developer" and (not self.session or getattr(self, "session_view", None) is not view):
-            self.emulate()
-        self.push()
-
-    # --- a blank tab: the address is typed in the bar, the page shows the favourites ---
-    def blank(self, view):
-        if view is None:
-            return False
-        u = view.url().toString() or getattr(view, "wanted", "")
-        return u.split("#")[0] in ("", NEWTAB)
+        self.x.activate(bar)
+        self.bar.activateWindow()
+        self.bar.setFocus()
+        self.js("window.editAddress && editAddress()")
 
     def ask_address(self):
         """A new tab waits with the caret in the address line at the top, not in the middle."""
         if self.blank(self.current):
-            self.chrome.setFocus()
-            self.js("window.editAddress && editAddress()")
-
-    def favourites(self):
-        sites = load_json(FAVOURITES).get("sites", [])
-        return [f for f in sites if isinstance(f, dict) and f.get("url")]
-
-    def set_favourites(self, sites):
-        save_json(FAVOURITES, {"sites": sites})
-        for t in self.sets["normal"] + self.sets["private"]:
-            self.show_favourites(t)
-        self.push()
-
-    def toggle_favourite(self):
-        v = self.current
-        if not v or self.blank(v):
-            return
-        url, sites = v.url().toString(), self.favourites()
-        if any(f["url"] == url for f in sites):
-            sites = [f for f in sites if f["url"] != url]
-        else:
-            title = v.title() if v.title() and v.title() != url else host(url) or url
-            sites.append({"url": url, "title": title})
-        self.set_favourites(sites)
-
-    def show_favourites(self, view):
-        if self.blank(view):
-            view.page().runJavaScript(f"window.favourites && favourites({json.dumps(self.favourites())})")
-
-    def unfavourite_from(self, view, url):
-        """The new tab page asks to forget a favourite by setting its fragment: #forget=<url>."""
-        frag = url.fragment(QUrl.ComponentFormattingOption.FullyDecoded)
-        if not self.blank(view) or not frag.startswith("forget="):
-            return
-        gone = frag[len("forget=") :]
-        self.set_favourites([f for f in self.favourites() if f["url"] != gone])
-
-    def step(self, n):
-        if len(self.tabs) > 1 and self.current in self.tabs:
-            self.switch(self.tabs[(self.tabs.index(self.current) + n) % len(self.tabs)])
-
-    def close_tab(self, view=None):
-        view = view or self.current
-        if view not in self.tabs:
-            return
-        i = self.tabs.index(view)
-        self.tabs.remove(view)
-        self.stack.removeWidget(view)
-        if view is getattr(self, "session_view", None):
-            self.end_emulation()
-        view.page().deleteLater()
-        view.deleteLater()
-        if not self.tabs and self.key() == "private":
-            # The last private tab closed: its cookies, cache and trackers are forgotten.
-            p = self.profiles.pop("private", None)
-            self.stopped["private"].clear()
-            self.front.pop("private", None)
-            if p:
-                QTimer.singleShot(2000, p.deleteLater)
-            self.current = None
-            self.set_mode("normal")
-            return
-        if not self.tabs:
-            self.quit()
-            return
-        if view is self.current:
-            self.switch(self.tabs[min(i, len(self.tabs) - 1)])
-        self.push()
-
-    def close_all(self):
-        """Ctrl+Shift+W: every tab in this mode closes. Everyday tabs start again from one
-        empty tab (Mado stays open); private ones close, and are forgotten, as the last one does."""
-        if self.key() == "private":
-            for v in list(self.tabs):
-                self.close_tab(v)
-            return
-        old = list(self.tabs)
-        self.new_tab()
-        for v in old:
-            self.close_tab(v)
-        self.save()
-
-    def context_menu(self, view, pos):
-        try:
-            browser_menu.show(self, view, pos)
-        except Exception:
-            report()
-
-    def zoom(self, d):
-        v = self.current
-        if v:
-            v.setZoomFactor(1.0 if d == 0 else min(3.0, max(0.3, v.zoomFactor() + d)))
-
-    # --- toolbar ----------------------------------------------------------
-    def js(self, code):
-        self.chrome.page().runJavaScript(code)
+            self.edit_address()
 
     def push(self):
         v = self.current
         if not v:
             return
-        uri = v.url().toString()
+        uri = v.url or v.wanted
         if self.blank(v):
             uri = NEWTAB
 
         def title(t):
-            u = t.url().toString().split("#")[0]
-            return (
-                "New tab"
-                if u in ("", NEWTAB)
-                else (t.title() if t.title() and t.title() != u else host(u) or "New tab")
-            )
+            u = (t.url or t.wanted).split("#")[0]
+            if u in ("", NEWTAB, "about:blank"):
+                return "New tab"
+            return t.title if t.title and t.title != u else host(u) or "New tab"
 
         state = {
             "url": "" if uri == NEWTAB else uri,
-            "title": v.title() or "",
+            "title": v.title or "",
             "loading": v.loading,
             "progress": v.progress,
-            "back": v.history().canGoBack(),
+            "back": v.back,
+            "forward": v.forward,
             "favourite": any(f["url"] == uri for f in self.favourites()),
-            "forward": v.history().canGoForward(),
             "tabs": [{"title": title(t), "active": t is v, "loading": t.loading} for t in self.tabs],
             "download": self.download_note,
-            "ask": {"host": self.asking["host"], "what": self.asking["what"]}
-            if self.asking and self.asking["view"] is v
-            else None,
+            "ask": None,
             "mode": self.mode,
             "privateTabs": len(self.sets["private"]),
         }
@@ -999,7 +970,6 @@ class Browser:
             self.stopped_seen = len(seen)
             state["stopped"] = [{"host": h, "how": how} for h, how in sorted(seen.items())]
         if self.mode == "developer":
-            size = self.device_size()
             state["devices"] = [
                 {
                     "name": n,
@@ -1012,7 +982,8 @@ class Browser:
             state["tools"] = self.tools_open
             state["picking"] = self.picking
             state["notes"] = len(self.notes.open_on_site(uri))
-            state["size"] = f"{size[0]} × {size[1]}" if size else ""
+            d = DEVICES.get(self.device)
+            state["size"] = f"{d[0]} × {d[1]}" if d else ""
         self.js(f"window.update && update({json.dumps(state)})")
         self.push_pane()
 
@@ -1023,25 +994,23 @@ class Browser:
             report()
             return
         kind, v = msg.get("type"), self.current
-        if kind == "perm":
-            return self.answer_permission(bool(msg.get("allow")))
         if kind == "go":
             url = to_url(msg.get("text", ""))
             if url and v:
-                v.load(QUrl(url))
-                v.setFocus()
+                self.navigate(v, url)
         elif kind == "back" and v:
-            v.back()
+            self.go_history(v, -1)
         elif kind == "forward" and v:
-            v.forward()
+            self.go_history(v, 1)
         elif kind == "favourite":
             self.toggle_favourite()
         elif kind == "reload" and v:
-            v.stop() if v.loading else v.reload()
+            self.cdp.call("Page.stopLoading" if v.loading else "Page.reload", {}, session=v.session)
         elif kind == "tab":
             i = msg.get("index", 0)
             if 0 <= i < len(self.tabs):
                 self.switch(self.tabs[i])
+                self.focus_page()
         elif kind == "closeTab":
             i = msg.get("index")
             self.close_tab(self.tabs[i] if i is not None and 0 <= i < len(self.tabs) else None)
@@ -1056,183 +1025,531 @@ class Browser:
         elif kind == "pick":
             self.set_picking(not self.picking)
         elif kind == "find" and v:
-            text = msg.get("text", "")
-            F = QWebEnginePage.FindFlag
-            flags = F.FindBackward if msg.get("backwards") else F(0)
-            v.page().findText(text, flags)
-        elif kind == "doneEditing" and v:
-            v.page().findText("")
-            v.setFocus()
+            self.find(v, msg.get("text", ""), bool(msg.get("backwards")))
+        elif kind == "doneEditing":
+            if v and not self.blank(v):
+                self.focus_page()
         elif kind == "height":
-            self.chrome_css = int(msg.get("value", CHROME_HEIGHT))
-            self.chrome.setFixedHeight(self.chrome_css)
+            h = int(msg.get("value", CHROME_HEIGHT))
+            if h != self.bar_h:
+                self.bar_h = h
+                self.place()
         elif kind == "minimize":
-            self.window.showMinimized()
+            w = self.windows.get(self.key())
+            if w:
+                self.x.iconify(w)
         elif kind == "quit":
             self.quit()
         elif kind == "openDownloads":
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(HOME / "Downloads")))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(browser_engine.DOWNLOADS)))
 
-    def on_sign_in(self, url, auth, proxy=None):
-        """A site or a proxy asks for a name and password: Kūhaku's night sheet, not Qt's box."""
-        got = browser_dialogs.sign_in(self.window, QUrl("//" + proxy) if proxy else url, auth.realm(), bool(proxy))
-        if got is None:
-            return  # cancelled: nothing set, so the page shows the site's own "not signed in"
-        auth.setUser(got[0])
-        auth.setPassword(got[1])
-
-    def follow_theme(self):
-        """Day and night follow Kūhaku while Mado is open, not only when it was opened."""
-        night = theme() == "night"
-        if night == self.night:
+    def find(self, tab, text, backwards):
+        """The bar's find (Ctrl+F on the bar); on the page, Chromium's own find bar does it."""
+        if not text:
+            self.in_page(tab, "getSelection().removeAllRanges(), 0")
             return
-        self.night = night
-        self.set_scheme()
-        self.window.setStyleSheet(f"background:{self.bg().name()}")
-        self.chrome.page().setBackgroundColor(self.bg())
-        for t in self.sets["normal"] + self.sets["private"]:
-            self.canvas(t)
-        self.load_chrome()
-        self.load_pane()
-
-    def on_fullscreen(self, request):
-        request.accept()
-        if request.toggleOn():
-            self.chrome.hide()
-            self.window.showFullScreen()
-        else:
-            self.chrome.show()
-            self.window.showMaximized()
-
-    # --- permissions ------------------------------------------------------
-    def on_permission(self, view, perm):
-        # Notifications: yes. Location: no. The microphone, the camera, sharing the screen and
-        # reading the clipboard: each site asks once, the answer is remembered.
-        T = QWebEnginePermission.PermissionType
-        t = perm.permissionType()
-        if t == T.Notifications:
-            perm.grant()
-            return
-        what = {
-            T.MediaAudioCapture: "the microphone",
-            T.MediaVideoCapture: "the camera",
-            T.MediaAudioVideoCapture: "the microphone and camera",
-            T.DesktopVideoCapture: "to share the screen",
-            T.DesktopAudioVideoCapture: "to share the screen",
-            T.ClipboardReadWrite: "to read the clipboard",
-        }.get(t)
-        if not what:
-            perm.deny()
-            return
-        kind = "clipboard" if t == T.ClipboardReadWrite else "screen" if "share" in what else "media"
-        h = host(perm.origin().toString()) or "This page"
-        private = view in self.sets["private"]
-        said = None if private else load_json(PERMS).get(h, {}).get(kind)
-        if said is not None:
-            perm.grant() if said else perm.deny()
-            return
-        if self.asking:
-            self.asking["perm"].deny()
-        self.asking = {"perm": perm, "host": h, "kind": kind, "what": what, "view": view, "private": private}
-        self.push()
-
-    def answer_permission(self, allow):
-        a, self.asking = self.asking, None
-        if not a:
-            return
-        a["perm"].grant() if allow else a["perm"].deny()
-        if a["kind"] != "screen" and not a["private"]:  # sharing the screen is asked every time
-            p = load_json(PERMS)
-            p.setdefault(a["host"], {})[a["kind"]] = bool(allow)
-            save_json(PERMS, p)
-        self.push()
-
-    # --- certificates of home devices ------------------------------------
-    def on_tls_error(self, view, err):
-        h = err.url().host()
-        chain = err.certificateChain()
-        pem = bytes(chain[0].toPem()).decode() if chain else ""
-        if pem and load_json(TRUSTED).get(h) == pem:
-            err.acceptCertificate()
-            return
-        err.rejectCertificate()
-        token = base64.urlsafe_b64encode(os.urandom(18)).decode().rstrip("=")
-        self.tls_pending[token] = (h, pem, err.url().toString(), view)
-        esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
-        page = TLS_PAGE.replace("{HOST}", esc(h)).replace("{TOKEN}", token)
-        page = page.replace("{BG}", "#121212" if self.night else "#f7f4f1").replace(
-            "{FG}", "#ececec" if self.night else "#111111"
+        t = json.dumps(text)
+        code = (
+            f"(() => {{ const t = {t}; window.find(t, false, {json.dumps(backwards)}, true);"
+            " const all = (document.body && document.body.innerText || '').toLowerCase();"
+            " let n = 0, i = 0; const s = t.toLowerCase();"
+            " while ((i = all.indexOf(s, i)) !== -1) { n++; i += s.length; } return n; })()"
         )
-        page = page.replace("{ACCENT}", "#f0705a" if self.night else "#e0301e")
-        QTimer.singleShot(0, lambda: view.setHtml(page, QUrl("about:blank")))
+        self.in_page(tab, code, done=lambda n: self.js(f"window.found && found({int(n or 0)})"))
 
-    def trust(self, token):
-        if token not in self.tls_pending:
+    # --- favourites and the new tab page ----------------------------------
+    def favourites(self):
+        sites = load_json(FAVOURITES).get("sites", [])
+        return [f for f in sites if isinstance(f, dict) and f.get("url")]
+
+    def set_favourites(self, sites):
+        save_json(FAVOURITES, {"sites": sites})
+        for t in self.sets["normal"] + self.sets["private"]:
+            self.show_favourites(t)
+        self.push()
+
+    def toggle_favourite(self):
+        v = self.current
+        if not v or self.blank(v):
             return
-        h, pem, uri, view = self.tls_pending.pop(token)
-        if pem:
-            t = load_json(TRUSTED)
-            t[h] = pem
-            save_json(TRUSTED, t)
-        QTimer.singleShot(0, lambda: view.load(QUrl(uri)))
+        url, sites = v.url, self.favourites()
+        if any(f["url"] == url for f in sites):
+            sites = [f for f in sites if f["url"] != url]
+        else:
+            title = v.title if v.title and v.title != url else host(url) or url
+            sites.append({"url": url, "title": title})
+        self.set_favourites(sites)
+
+    def show_favourites(self, tab):
+        if self.blank(tab) and tab.session:
+            self.in_page(tab, f"window.favourites && favourites({json.dumps(self.favourites())}), 0")
+            if tab is self.current:
+                QTimer.singleShot(100, self.ask_address)
+
+    def unfavourite_from(self, tab):
+        """The new tab page asks to forget a favourite by setting its fragment: #forget=<url>."""
+        url = tab.url
+        if not url.startswith(NEWTAB + "#forget="):
+            return
+        from urllib.parse import unquote
+
+        gone = unquote(url.split("#forget=", 1)[1])
+        self.set_favourites([f for f in self.favourites() if f["url"] != gone])
+
+    # --- modes ------------------------------------------------------------
+    def set_mode(self, mode):
+        if mode not in ("normal", "private", "developer") or mode == self.mode:
+            return
+        old = self.key()
+        if self.mode == "developer":
+            self.developer(False)
+        self.mode = mode
+        new = self.key()
+        if new != old:
+            self.tabs = self.sets[new]
+            if self.tabs:
+                f = self.front.get(new)
+                self.show_window(new)
+                self.switch(f if f in self.tabs else self.tabs[-1])
+            else:
+                self.current = None
+                if self.windows[old]:
+                    self.x.unmap(self.windows[old])
+                self.create(NEWTAB, new, focus=True)
+        if mode == "developer":
+            self.developer(True)
+        self.sync_notes()
+        self.push()
+
+    def toggle_developer(self):
+        self.set_mode("normal" if self.mode == "developer" else "developer")
+
+    def developer(self, on):
+        if on:
+            if self.tools_open and self.current and not self.current.tools:
+                self.toggle_tools_of(self.current)
+            self.emulate()
+        else:
+            self.set_picking(False, push=False)
+            self.end_emulation()
+            # Chromium's tools close with developer mode.
+            self.cdp.call("Target.getTargets", {}, done=self.close_tools)
+            for t in self.sets["normal"]:
+                t.tools = False
+
+    def close_tools(self, result, _error):
+        for t in result.get("targetInfos", []):
+            if t.get("url", "").startswith("devtools://"):
+                self.cdp.call("Target.closeTarget", {"targetId": t["targetId"]})
+
+    def set_tools(self, on):
+        """Developer tools shown or folded away, for the tab in front."""
+        self.tools_open = bool(on)
+        tab = self.current
+        if self.mode == "developer" and tab and tab.tools != self.tools_open:
+            self.toggle_tools_of(tab)
+        self.push()
+
+    def toggle_tools_of(self, tab: Tab | None):
+        """Chromium's developer tools open from its own key (F12) only: Mado lets that key
+        through once, on the tab in front."""
+        if tab is None or tab is not self.current:
+            return
+        w = self.windows.get(self.key())
+        if not w:
+            return
+        tab.tools = not tab.tools
+        x = self.x
+        code = browser_x.X.XKeysymToKeycode(x.dpy, browser_x.X.XStringToKeysym(b"F12"))
+        for extra in (0, browser_x.LOCK, browser_x.MOD2, browser_x.LOCK | browser_x.MOD2):
+            browser_x.X.XUngrabKey(x.dpy, code, extra, w)
+        x.activate(w)
+
+        def press():
+            try:
+                import kuhaku_x11
+
+                kuhaku_x11.press(x.dpy, "F12")
+            except Exception:
+                report()
+            QTimer.singleShot(300, lambda: x.grab(w, "F12", 0))
+
+        QTimer.singleShot(150, press)
+
+    # --- devices ----------------------------------------------------------
+    def set_device(self, name):
+        if name in DEVICES:
+            self.device = name
+            if self.mode == "developer":
+                self.emulate(reload=True)
+            self.push()
+
+    def emulate(self, reload=False):
+        """Render the tab in front as the chosen device: its size, pixel ratio, touch and user agent."""
+        tab = self.current
+        self.end_emulation()
+        d = DEVICES.get(self.device)
+        if not d or not tab or self.mode != "developer":
+            return
+        call = lambda m, **p: self.cdp.call(m, p, session=tab.session)
+        call(
+            "Emulation.setDeviceMetricsOverride",
+            width=d[0],
+            height=d[1],
+            deviceScaleFactor=d[2],
+            mobile=d[3],
+            screenWidth=d[0],
+            screenHeight=d[1],
+        )
+        if d[4]:
+            call(
+                "Emulation.setUserAgentOverride",
+                userAgent=d[4],
+                platform="iPhone" if "iPhone" in d[4] else "iPad" if "iPad" in d[4] else "Linux armv8l",
+            )
+        call("Emulation.setTouchEmulationEnabled", enabled=d[3], maxTouchPoints=5)
+        call("Emulation.setEmitTouchEventsForMouse", enabled=d[3], configuration="mobile")
+        self.emulated = tab
+        if reload:
+            QTimer.singleShot(300, lambda: self.cdp.call("Page.reload", {}, session=tab.session))
+
+    def end_emulation(self):
+        tab, self.emulated = self.emulated, None
+        if not tab or not tab.session:
+            return
+        call = lambda m, **p: self.cdp.call(m, p, session=tab.session)
+        call("Emulation.clearDeviceMetricsOverride")
+        call("Emulation.setUserAgentOverride", userAgent="")
+        call("Emulation.setTouchEmulationEnabled", enabled=False)
+        call("Emulation.setEmitTouchEventsForMouse", enabled=False)
+
+    # --- comments ---------------------------------------------------------
+    def set_picking(self, on, push=True):
+        """The comments pane opens beside the page (and clicks on the page comment), or closes."""
+        on = bool(on) and self.mode == "developer"
+        self.picking = on
+        if on and not self.pane:
+            self.build_pane()
+        if self.pane:
+            if on:
+                w = self.windows.get(self.key())
+                if w:
+                    self.x.set_transient(int(self.pane.winId()), w)
+                self.pane.show()
+            else:
+                self.pane.hide()
+        self.place()
+        self.sync_notes()
+        if push:
+            self.push()
+
+    def build_pane(self):
+        p = self.pane = QWebEngineView()
+        p.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        page = QWebEnginePage(QWebEngineProfile(self.app), p)
+        page.setBackgroundColor(self.bg())
+        p.setPage(page)
+        p.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        self.pane_bridge = Bridge(self, self.on_pane)
+        ch = QWebChannel(page)
+        ch.registerObject("chrome", self.pane_bridge)
+        page.setWebChannel(ch)
+        self.pane_channel = ch
+        f = QFile(":/qtwebchannel/qwebchannel.js")
+        f.open(QIODevice.OpenModeFlag.ReadOnly)
+        s = QWebEngineScript()
+        s.setSourceCode(bytes(f.readAll()).decode() + BRIDGE_SCRIPT)
+        s.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+        s.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        page.scripts().insert(s)
+        page.loadFinished.connect(lambda _ok: self.push_pane())
+        self.load_pane()
+        p.winId()
+
+    def load_pane(self):
+        if self.pane:
+            self.pane.load(QUrl(PANE + f"?theme={'night' if self.night else 'day'}"))
+
+    def push_pane(self):
+        v = self.current
+        if not self.pane or not self.picking or not v:
+            return
+        here = browser_notes.page_key(v.url)
+        where = browser_notes.site_of(v.url)
+        notes = [
+            {
+                "id": n["id"],
+                "num": i,
+                "text": n.get("text", ""),
+                "element": (n.get("element") or {}).get("tag", ""),
+                "here": n.get("page") == here,
+                "path": n.get("page", ""),
+                "sent": bool(n.get("job")),
+            }
+            for i, n in enumerate(self.notes.open_on_site(v.url), 1)
+        ]
+        state = {"site": where, "notes": notes, "job": self.jobs.get(where)}
+        self.pane.page().runJavaScript(f"window.update && update({json.dumps(state)})")
+
+    def on_pane(self, text):
+        try:
+            msg = json.loads(text)
+        except Exception:
+            report()
+            return
+        kind, v = msg.get("type"), self.current
+        if kind == "close":
+            self.set_picking(False)
+        elif kind == "add" and v and msg.get("text"):
+            self.notes.add({"text": msg["text"], "url": v.url, "title": v.title}, self.device)
+        elif kind == "delete":
+            self.notes.delete(msg.get("id"))
+        elif kind == "reveal" and v:
+            n = next((n for n in self.notes.notes if n["id"] == msg.get("id")), None)
+            if n and n.get("page") != browser_notes.page_key(v.url):
+                self.navigate(v, n.get("url") or n.get("page"))
+            elif n:
+                self.in_page(v, f"window.madoNotes && madoNotes.reveal({json.dumps(n['id'])})", world=True)
+                self.focus_page()
+        elif kind == "go":
+            self.hand_off(str(msg.get("how", ""))[:2000])
+        elif kind == "more":
+            j = self.jobs.get(browser_notes.site_of(v.url)) if v else None
+            if j:
+                browser_notes.continue_home(j.get("session", ""))
+        elif kind == "clearJob" and v:
+            self.jobs.pop(browser_notes.site_of(v.url), None)
+        self.sync_notes()
+        self.push()
+
+    def sync_notes(self, tab=None):
+        """Tell a page (the one in front) its open notes, and whether it is being commented on."""
+        v = tab or self.current
+        if not v or v.key != "normal" or not v.world:
+            return
+        dev = self.mode == "developer" and v is self.current
+        here = browser_notes.page_key(v.url)
+        notes = [
+            {"id": n["id"], "num": i, "text": n.get("text", ""), "element": n.get("element", {})}
+            for i, n in enumerate(self.notes.open_on_site(v.url), 1)
+            if n.get("page") == here
+        ]
+        state = {
+            "on": dev,
+            "picking": dev and self.picking,
+            "night": self.night,
+            "notes": notes if dev and self.picking else [],
+        }
+        self.in_page(v, f"window.madoNotes && madoNotes.set({json.dumps(state)})", world=True)
+
+    def on_note(self, tab, msg):
+        kind = msg.get("type")
+        if kind == "ready":
+            if tab is self.current and self.mode == "developer":
+                self.sync_notes(tab)
+            return
+        if kind == "pick":
+            self.set_picking(bool(msg.get("on")))
+            return
+        if kind == "save" and msg.get("text"):
+            n = self.notes.add(msg, self.device)
+            QTimer.singleShot(90, lambda: self.shoot(tab, n, msg.get("rect"), msg.get("scroll")))
+            return
+        if kind == "edit":
+            self.notes.change(msg.get("id"), text=str(msg.get("text", ""))[:4000])
+        elif kind == "done":
+            self.notes.change(msg.get("id"), status="done", reply="Done by hand.")
+        elif kind == "delete":
+            self.notes.delete(msg.get("id"))
+        self.sync_notes(tab)
+        self.push()
+
+    def shoot(self, tab, note, rect, scroll):
+        """A picture of the spot, outline and all, for Claude to look at."""
+
+        def got(result, _error):
+            try:
+                data = result.get("data")
+                if data:
+                    browser_notes.SHOTS.mkdir(parents=True, exist_ok=True)
+                    path = browser_notes.SHOTS / f"{note['id']}.png"
+                    path.write_bytes(base64.b64decode(data))
+                    self.notes.change(note["id"], shot=str(path))
+            except Exception:
+                report()
+            self.in_page(tab, "window.madoNotes && madoNotes.saved()", world=True)
+            self.sync_notes(tab)
+            self.push()
+
+        params: dict = {"format": "png"}
+        if rect and len(rect) == 4 and rect[2] > 8 and rect[3] > 8:
+            sx, sy = (scroll or [0, 0])[:2]
+            pad = 40
+            params["clip"] = {
+                "x": max(0, rect[0] - pad + sx),
+                "y": max(0, rect[1] - pad + sy),
+                "width": rect[2] + 2 * pad,
+                "height": rect[3] + 2 * pad,
+                "scale": 1,
+            }
+        self.cdp.call("Page.captureScreenshot", params, session=tab.session, done=got)
+
+    def hand_off(self, how=""):
+        """The site's open comments go to Claude at once, as a quiet job on the home screen."""
+        v = self.current
+        if not v:
+            return
+        where = browser_notes.site_of(v.url)
+        notes = [n for n in self.notes.open_on_site(v.url) if not n.get("job")]
+        if not notes:
+            return
+        origin = "mado:" + os.urandom(5).hex()
+        if browser_notes.send_home(browser_notes.hand_off_text(notes, v.url, how), origin):
+            for n in notes:
+                n["job"] = origin
+            self.notes.save()
+            self.jobs[where] = {"origin": origin, "status": "sending"}
+        else:
+            self.jobs[where] = {"origin": "", "status": "failed", "answer": "Kūhaku is not listening."}
+
+    def watch_notes(self):
+        changed = self.notes.fresh()
+        for j in self.jobs.values():
+            if j.get("status") not in ("sending", "queued", "running"):
+                continue
+            got = browser_notes.job(j["origin"])
+            if not got or got["status"] == j.get("status"):
+                continue
+            j.update(got)
+            changed = True
+            if got["status"] == "idle":
+                for n in self.notes.notes:
+                    if n.get("job") == j["origin"] and n.get("status") == "open":
+                        n.pop("job")
+                self.notes.save()
+        if changed and self.mode == "developer":
+            self.sync_notes()
+            self.push()
 
     # --- downloads --------------------------------------------------------
-    def on_download(self, d):
-        folder = HOME / "Downloads"
-        folder.mkdir(exist_ok=True)
-        target = folder / Path(d.downloadFileName() or "download").name
-        stem, n = target.stem, 1
-        while target.exists():
-            target = folder / f"{stem} ({n}){target.suffix}"
-            n += 1
-        d.setDownloadDirectory(str(folder))
-        d.setDownloadFileName(target.name)
-
-        def progress():
-            total = d.totalBytes()
-            self.download_note = {"name": target.name, "progress": d.receivedBytes() / total if total > 0 else 0}
-            self.push()
-
-        def finished():
-            if not d.isFinished():
-                return
-            self.download_note = {"name": target.name, "done": True}
-            self.push()
-            QTimer.singleShot(6000, self.clear_download)
-
-        d.receivedBytesChanged.connect(progress)
-        d.isFinishedChanged.connect(finished)
-        d.accept()
+    def on_download(self, method, p):
+        if method == "Browser.downloadWillBegin":
+            self.downloads[p.get("guid", "")] = p.get("suggestedFilename") or "download"
+            self.download_note = {"name": self.downloads[p.get("guid", "")], "progress": 0}
+        elif method == "Browser.downloadProgress":
+            name = self.downloads.get(p.get("guid", ""), "download")
+            state = p.get("state")
+            if state == "completed":
+                self.download_note = {"name": name, "done": True}
+                QTimer.singleShot(6000, self.clear_download)
+            elif state == "canceled":
+                self.download_note = None
+            else:
+                total = p.get("totalBytes") or 0
+                self.download_note = {"name": name, "progress": (p.get("receivedBytes", 0) / total) if total > 0 else 0}
+        self.push()
 
     def clear_download(self):
         self.download_note = None
         self.push()
 
+    # --- theme ------------------------------------------------------------
+    def follow_theme(self):
+        """Day and night follow Kūhaku while Mado is open, pages included."""
+        night = theme() == "night"
+        if night == self.night:
+            return
+        self.night = night
+        self.bar.page().setBackgroundColor(self.bg())
+        self.load_bar()
+        self.load_pane()
+        for t in self.sets["normal"] + self.sets["private"]:
+            self.color_scheme(t)
+
+    # --- opening, saving, quitting ----------------------------------------
+    def open(self, urls, private=False):
+        # Links from other apps open with the everyday tabs, never in private ones.
+        if not self.ready:
+            self.pending += [(u, private) for u in urls] or [("", private)]
+            return
+        key = "private" if private else "normal"
+        if private and self.mode != "private":
+            self.set_mode("private")
+            urls = [u for u in urls if u]
+        elif not private and self.mode == "private":
+            self.set_mode("normal")
+        for u in urls:
+            if u:
+                self.create(u, key, focus=True, after=self.front.get(key))
+        self.raise_()
+
+    def raise_(self):
+        w = self.windows.get(self.key())
+        if w:
+            self.x.map(w)
+            self.x.activate(w)
+
+    def save(self):
+        urls = [t.url for t in self.sets["normal"] if not self.blank(t) and t.url]
+        if not urls and not self.sets["normal"]:
+            return  # Chromium went before Mado knew its tabs: keep what was saved
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps({"tabs": urls}))
+
+    def quit(self):
+        if self.quitting:
+            return
+        self.save()
+        self.quitting = True
+        self.bar.hide()
+        if self.pane:
+            self.pane.hide()
+        self.cdp.call("Browser.close")
+
+        def end():
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+            self.app.quit()
+
+        QTimer.singleShot(4000, end)
+
+
+def fall_back():
+    """Chromium would not start: the Qt WebEngine Mado takes over, with the same addresses."""
+    os.execv(sys.executable, [sys.executable, str(HERE / "browser_qt.py"), *sys.argv[1:]])
+
 
 def main():
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    # Accept plain words and bare domains on the command line, not just URIs.
+    if not browser_engine.chromium():
+        # No Chromium here: the Qt WebEngine Mado, as before.
+        import runpy
+
+        sys.argv[0] = str(HERE / "browser_qt.py")
+        runpy.run_path(str(HERE / "browser_qt.py"), run_name="__main__")
+        return 0
     private = "--private" in sys.argv[1:]
     urls = [to_url(a) or a for a in sys.argv[1:] if not a.startswith("-")]
     urls = [Path(u).resolve().as_uri() if Path(u).exists() and "://" not in u else u for u in urls]
     # Mado already open: hand it the addresses and step back.
-    name = SOCKET
     sock = QLocalSocket()
-    sock.connectToServer(name)
+    sock.connectToServer(SOCKET)
     if sock.waitForConnected(300):
         sock.write(json.dumps({"urls": urls, "private": True} if private else urls).encode())
         sock.waitForBytesWritten(1000)
         sock.disconnectFromServer()
         return 0
-    sys.argv[0] = "browser.py"  # window class stays "browser.py" for Kūhaku
+    sys.argv[0] = "browser.py"  # the bar's window class stays "browser.py" for Kūhaku
     app = QApplication(sys.argv)
     app.setApplicationName("browser.py")
     app.setApplicationDisplayName("Mado")
     app.setDesktopFileName("mado")
-    b = Browser(app)
+    app.setQuitOnLastWindowClosed(False)
     server = QLocalServer()
-    QLocalServer.removeServer(name)
-    server.listen(name)
+    QLocalServer.removeServer(SOCKET)
+    server.listen(SOCKET)
+    Browser.startup = (urls, private)
+    b = Browser(app)
 
     def incoming():
         c = server.nextPendingConnection()
@@ -1244,19 +1561,20 @@ def main():
                 got = []
             if isinstance(got, dict):
                 b.open(got.get("urls") or [], private=bool(got.get("private")))
+            elif got:
+                b.open(got)
             else:
-                b.open(got) if got else b.show()
+                b.raise_()
 
         c.readyRead.connect(read)
         c.disconnected.connect(c.deleteLater)
 
     server.newConnection.connect(incoming)
-    for u in b.restore() or ([] if urls and not private else [NEWTAB]):
-        b.new_tab(u, focus=False)
-    if b.tabs:  # nothing to restore and a link was asked for: open() makes the tab
-        b.switch(b.tabs[-1])
-    b.open(urls, private) if urls or private else b.show()
-    return app.exec()
+    signal.signal(signal.SIGTERM, lambda *_: QTimer.singleShot(0, b.quit))
+    code = app.exec()
+    if b.proc and b.proc.poll() is None:
+        b.proc.terminate()
+    return code
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 
 Kūhaku replaces the usual desktop with one quiet screen: you say what you want, Claude does it, and the answer comes back in large, light type. Around it sits a small set of apps in the same spare design:
 
-- **Mado** (窓, window): the web, quietly. A browser on Qt WebEngine (Chromium), with a WebKitGTK fallback.
+- **Mado** (窓, window): the web, quietly. A browser on Debian's own Chromium, kept current by Debian's security updates, with Qt WebEngine and WebKitGTK fallbacks.
 - **Tegami** (手紙, letter): mail that works offline.
 - **Miru** (見る, to look): files and previews, with Dropbox and Google Drive: only the folders you choose, kept in sync both ways (Kumo, 雲).
 - **Tsukuru** (作る, to make): a code editor for making things with Claude.
@@ -58,7 +58,7 @@ This repository holds code and shared settings only. Mail accounts, Claude notes
 
 ## Patents and media formats
 
-Kūhaku does not ship media formats that are covered by patents in some countries (for example H.264, H.265 and AAC). It plays free formats from the start. People who decide those formats are lawful where they live can add them from Debian with one choice in the installer or in Settings. See [INSTALL.md](INSTALL.md#after-installing). Mado's web engine (Qt WebEngine from Debian) and programs such as VLC come under their makers' and Debian's own terms.
+Kūhaku does not ship media formats that are covered by patents in some countries (for example H.264, H.265 and AAC). It plays free formats from the start. People who decide those formats are lawful where they live can add them from Debian with one choice in the installer or in Settings. See [INSTALL.md](INSTALL.md#after-installing). Mado's web engine (Chromium from Debian) and programs such as VLC come under their makers' and Debian's own terms.
 
 ## License
 

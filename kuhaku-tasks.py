@@ -98,6 +98,7 @@ NAMES = {
     "transcribe.py": "Dictation",
     "speak.py": "Speech",
     "claude": "Claude",
+    "chromium": "Mado",  # Mado's engine (its pages, its GPU and network helpers)
     "WebKitWebProcess": "Web page",
     "WebKitNetworkProcess": "Web network",
 }

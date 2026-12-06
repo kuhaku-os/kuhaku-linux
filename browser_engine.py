@@ -1,0 +1,209 @@
+"""Mado's engine: Debian's own Chromium, kept current by Debian's security updates.
+
+This finds Chromium, prepares Mado's profile for it (quiet defaults, nothing of Chromium's own
+bars), carries the sign-ins of the earlier Qt WebEngine Mado over once, writes Mado's small
+extension (the tracker list, YouTube in H.264) and starts Chromium with its DevTools port open
+to this computer only, for Mado and for Claude.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from kuhaku_log import report  # faults go to the log instead of vanishing
+
+HOME = Path.home()
+DATA = Path(os.environ.get("KUHAKU_MADO_DATA") or HOME / ".local/share/kuhaku/mado-chromium")
+PROFILE = DATA / "chromium"  # Chromium's user data; the Qt WebEngine Mado kept its files in DATA itself
+EXTENSION = DATA / "extension"
+PORT = int(os.environ.get("KUHAKU_MADO_PORT") or 9222)
+DOWNLOADS = HOME / "Downloads"
+
+# What the Qt WebEngine Mado kept that Chromium reads as its own: cookies (stored in the clear
+# there, which Chromium still reads), site storage and service workers. Copied once, never moved,
+# so the older Mado keeps working as the fallback.
+CARRIED = (
+    "Cookies",
+    "Local Storage",
+    "Session Storage",
+    "IndexedDB",
+    "Service Worker",
+    "WebStorage",
+    "Network Persistent State",
+    "TransportSecurity",
+    "Favicons",
+    "History",
+)
+
+# Chromium's own bars sit above the screen, so nothing of them may need to be seen: no bookmarks
+# bar, no translate or password bubbles, no first-run pages. Downloads go to ~/Downloads unasked.
+PREFS = {
+    "browser": {"custom_chrome_frame": False, "show_home_button": False, "has_seen_welcome_page": True},
+    "bookmark_bar": {"show_on_all_tabs": False},
+    "download": {"default_directory": str(DOWNLOADS), "prompt_for_download": False, "directory_upgrade": True},
+    "download_bubble": {"partial_view_enabled": False},  # Mado's bar tells of downloads
+    "savefile": {"default_directory": str(DOWNLOADS)},
+    "credentials_enable_service": False,
+    "profile": {
+        "password_manager_enabled": False,
+        "exit_type": "Normal",
+        "exited_cleanly": True,
+        # Notifications: yes. Location: no. The rest each site asks for.
+        "default_content_setting_values": {"notifications": 1, "geolocation": 2},
+    },
+    "autofill": {"profile_enabled": False, "credit_card_enabled": False},
+    "translate": {"enabled": False},
+    "search": {"suggest_enabled": False},
+    "session": {"restore_on_startup": 5},
+    "webkit": {"webprefs": {"fonts": {"standard": {"Zyyy": "Inter"}, "sansserif": {"Zyyy": "Inter"}}}},
+    # Developer tools open under the page, as Mado always had them.
+    "devtools": {"preferences": {"currentDockState": '"bottom"'}},
+}
+
+
+def chromium():
+    """Chromium, or None when it is not installed. Debian's starter comes first: it adds Debian's
+    keys for Google's safe-browsing lists, then replaces itself with Chromium (same process)."""
+    for c in (os.environ.get("KUHAKU_CHROMIUM"), "/usr/bin/chromium", "/usr/lib/chromium/chromium"):
+        if c and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def extension_id(path):
+    """The id Chromium gives an extension loaded from a folder (a hash of its path)."""
+    import hashlib
+
+    h = hashlib.sha256(str(path).encode()).hexdigest()[:32]
+    return "".join(chr(ord("a") + int(c, 16)) for c in h)
+
+
+def merge(base, extra):
+    for k, v in extra.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def prepare_profile():
+    """Mado's settings in Chromium's profile, set again at every start (so a crash or a stray
+    change never brings Chromium's own bars or bubbles back), and the old sign-ins carried once."""
+    default = PROFILE / "Default"
+    first = not default.exists()
+    default.mkdir(parents=True, exist_ok=True)
+    if first:
+        carry_over(default)
+    prefs_file = default / "Preferences"
+    try:
+        prefs = json.loads(prefs_file.read_text()) if prefs_file.exists() else {}
+    except Exception:
+        report()
+        prefs = {}
+    merge(prefs, PREFS)
+    # Mado's extension works in private tabs too (Chromium keeps extensions out of them unless told).
+    merge(prefs, {"extensions": {"settings": {extension_id(EXTENSION): {"incognito": True}}}})
+    tmp = prefs_file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(prefs))
+    os.replace(tmp, prefs_file)
+
+
+def carry_over(default):
+    """The Qt WebEngine Mado's sign-ins and site data into Chromium's new profile (copies)."""
+    for name in CARRIED:
+        src = DATA / name
+        if not src.exists():
+            continue
+        try:
+            if src.is_dir():
+                # Service workers' caches are only caches: they fill again, and would double the copy.
+                skip = shutil.ignore_patterns("CacheStorage")
+                shutil.copytree(src, default / name, dirs_exist_ok=True, ignore=skip)
+            else:
+                shutil.copy2(src, default / name)
+        except Exception:
+            report()
+
+
+def write_extension(blocked, h264_script):
+    """Mado's extension, written from the lists in browser_web so they live in one place."""
+    EXTENSION.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "manifest_version": 3,
+        "name": "Mado",
+        "version": "1.0",
+        "description": "Kūhaku's browser: trackers stopped, YouTube in H.264.",
+        "permissions": ["declarativeNetRequest"],
+        "host_permissions": ["<all_urls>"],
+        "declarative_net_request": {"rule_resources": [{"id": "quiet", "enabled": True, "path": "rules.json"}]},
+        "content_scripts": [
+            {
+                "matches": ["https://*.youtube.com/*", "https://*.youtube-nocookie.com/*"],
+                "js": ["h264.js"],
+                "run_at": "document_start",
+                "world": "MAIN",
+                "all_frames": True,
+            }
+        ],
+    }
+    # Third-party requests to ad and tracking hosts never leave the computer (as Quiet did).
+    rules = [
+        {
+            "id": 1,
+            "priority": 1,
+            "action": {"type": "block"},
+            "condition": {
+                "requestDomains": list(blocked),
+                "excludedInitiatorDomains": list(blocked),
+                "domainType": "thirdParty",
+            },
+        }
+    ]
+    files = {
+        "manifest.json": json.dumps(manifest, indent=1),
+        "rules.json": json.dumps(rules, indent=1),
+        "h264.js": h264_script,
+    }
+    for name, text in files.items():
+        p = EXTENSION / name
+        if not p.exists() or p.read_text() != text:
+            p.write_text(text)
+
+
+def flags(width, height, x, y):
+    """Chromium's command line for Mado (without the first address)."""
+    return [
+        f"--user-data-dir={PROFILE}",
+        f"--remote-debugging-port={PORT}",
+        "--remote-debugging-address=127.0.0.1",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-crash-restore-bubble",
+        "--disable-search-engine-choice-screen",
+        "--class=browser.py",
+        # Cookies stay readable as they were in the Qt WebEngine Mado; a locked keyring at an
+        # automatic login would otherwise lock every sign-in out.
+        "--password-store=basic",
+        f"--load-extension={EXTENSION}",
+        # The Core M decodes H.264 in hardware (VA-API); one renderer per site keeps memory down.
+        "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks",
+        "--ignore-gpu-blocklist",
+        "--enable-gpu-rasterization",
+        "--process-per-site",
+        f"--window-position={x},{y}",
+        f"--window-size={width},{height}",
+    ]
+
+
+def start(width, height, x, y):
+    """Chromium, started on a blank page (Mado opens the real tabs itself, so its scripts are in
+    place before any page runs)."""
+    exe = chromium()
+    if not exe:
+        raise FileNotFoundError("chromium")
+    prepare_profile()
+    cmd = [exe, *flags(width, height, x, y), "about:blank"]
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

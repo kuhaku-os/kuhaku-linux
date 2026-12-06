@@ -5,6 +5,13 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 ## Unreleased
 
+### Changed
+- **Mado runs on Chromium itself.** Mado is now real Chromium (Debian's, kept current by its security updates), not the Qt WebEngine copy that lagged many versions behind. It looks and works as before: the one quiet bar, tabs as dots, Private and Developer modes, favourites, comments for Claude. Sites that refused the old engine (Cloudflare's human check on Alza, Heureka's shops, checkouts) open at once, Chromium's own developer tools sit under the page, and nobody has to sign in again: the first start brings the old sign-ins over. Without Chromium, Mado starts as before on Qt WebEngine.
+
+### Fixed
+- **Cloudflare let Mado through again.** The Qt WebEngine Mado said it was today's Chrome on an older engine, which Cloudflare's check never passes; it now gives its real version (only Slack, which refuses older Chrome, is told today's).
+- **Links from the Claude app open in Mado.** The app starts links without ~/.local/bin on its path, so Kūhaku's app entries now name their programs by full path.
+
 ## 0.5.0 — 2026-12-04
 
 ### New

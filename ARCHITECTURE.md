@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph apps["Apps (each its own process)"]
         M["miru.py · Miru<br/>files"] --- MP["miru/"]
-        Mado["browser.py · Mado<br/>web (Qt WebEngine)"]
+        Mado["browser.py · Mado<br/>web (Debian's Chromium)"]
         Te["tegami.py · Tegami<br/>mail"] --- TC["tegami_core · tegami_store · tegami_sync · tegami_ai"]
         Ts["tsukuru.py · Tsukuru<br/>making things with Claude"]
         Ka["kansei.py · Kansei<br/>what the computer is doing"]
@@ -99,12 +99,22 @@ Each app keeps its window in one file and its other parts beside it, by subject:
 |---|---|
 | Tegami (mail) | `tegami.py` the window · `tegami_core.py` the `Mail` class, assembled from `tegami_attachments`, `tegami_invitations`, `tegami_accounts` and `tegami_claude` (what they share: `tegami_parts`) · `tegami_store` the local store · `tegami_sync` IMAP and SMTP · `tegami_ai` the assistant, with `tegami_ai_writing` (the owner's voice), `tegami_ai_base` (models, answer shapes, the Claude call) and `tegami_ai_parts` |
 | Miru (files) | `miru.py` the window · `miru_files.py` kinds, sizes, USB drives, PDF pages, 3D meshes · `kumo.py` Dropbox and Google Drive |
-| Mado (web) | `browser.py` the window and tabs · `browser_web.py` page scripts, trackers, DevTools session, request filter · `browser_notes.py` + `browser/notes.js` comments on pages for Claude (Developer mode) · `browser_webkit.py` the WebKit fallback |
+| Mado (web) | `browser.py` the bar, tabs and modes, run over Chromium · `browser_engine.py` finds and starts Chromium, its profile, the one-time copy of the old sign-ins, the extension · `browser_cdp.py` the DevTools connection · `browser_x.py` Chromium's window under the bar, Mado's keys on it · `browser_web.py` the tracker list, devices, bar scripts · `browser_notes.py` + `browser/notes.js` comments on pages for Claude (Developer mode) · `browser_qt.py` the Qt WebEngine fallback · `browser_webkit.py` the WebKit one |
 | Tsukuru (code) | `tsukuru.py` the window · `tsukuru_tools.py` git, GitHub/GitLab/Railway sign-ins, saved state · `tsukuru_chat.py` the chat with Claude · `tsukuru_work.py` checks after each turn, Mado comments, Now, plan limits |
 | Touch keyboard | `kuhaku-tablet.py` · `tablet_keyboard.py` the keyboard window · `tablet_keys.py` layouts and key drawings · `tablet_ink.py` pen writing · `tablet_x11.py` typing into X11 · `tablet_base.py` |
 | Gestures | `kuhaku-gestures.py` the swipe between screens · `gestures_overview.py` the cards · `gestures_common.py` windows, icons and swipe distances |
 
-Mado's engine is Debian's Qt WebEngine (Chromium). The package pins it to trixie-backports (`os/package/etc/apt/preferences.d/kuhaku-mado`): stable's 6.8 is Chromium 122 and gets few fixes, backports carries 6.10 (Chromium 134 with security fixes to 144). The PyPI wheels are newer still but have no H.264 or AAC, so much of the web's video would not play; do not swap to them.
+Mado's engine is Debian's own Chromium (the `chromium` package, a dependency), so it is a current Chrome with Google's security fixes as Debian ships them, days after Google. Qt WebEngine lagged by many versions (Chromium 134 in late 2026), and Cloudflare's human check refused it once Mado claimed to be newer than it was.
+
+How it fits together:
+- **Two windows that move as one.** Chromium's window is an ordinary one (the window manager looks after it, so its menus, `<select>` lists, pickers and popups work as anywhere), placed so its own tab strip and address bar sit above the top of the screen, exactly under Mado's bar (`outerHeight - innerHeight` measures how much). Mado's bar is a small Qt WebEngine page (`browser.html`, the same as before) in a window of its own, transient for Chromium's, so the two are stacked and raised together; it is marked skip-taskbar, so Kūhaku sees one Mado. Embedding Chromium's window inside Mado's (X reparenting) was tried and dropped: Chromium's dropdown lists never open there.
+- **Chromium's window has class `browser.py`**, as Mado's always had, so the home screen, the switcher and Kansei know it.
+- **Mado drives Chromium over the DevTools protocol** on 127.0.0.1:9222 (also Claude's way in): one WebSocket to the browser, every tab attached as a flat session, new tabs held until Mado's scripts are in place. Never `Runtime.enable` on a page: human checks detect it. Mado's page scripts (`PAGE_SCRIPT`, which tells Mado when Chromium shows a tab, and the comments) run in their own isolated world; the function they post with (`madoPost`) is given to that world by context id after each navigation (bindings by world name need `Runtime.enable`).
+- **Keys.** Mado takes its own keys on Chromium's window before Chromium sees them (X passive grabs: Ctrl+L, Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+1…9, F12, Ctrl+Alt+C…); Chromium keeps reload, back and forward, zoom, find, print and save.
+- **Private** tabs live in an off-the-record browser context (`Target.createBrowserContext`) with a window of its own; Mado shows one window at a time (the other is withdrawn) and disposes the context with the last private tab. Trackers stopped there are read from the network events of those tabs.
+- **Trackers** are stopped by Mado's extension (declarativeNetRequest), written at each start from `browser_web.BLOCKED`, allowed in private tabs too; it also asks YouTube for H.264 (decoded in hardware here).
+- **The profile** is `~/.local/share/kuhaku/mado-chromium/chromium`. At its first start it copies the Qt WebEngine Mado's cookies and site storage (`browser_engine.CARRIED`), so nobody signs in again; the originals stay for the fallback. Preferences that keep Chromium's own bars and bubbles away are set again at every start. Cookies stay in the `basic` store, as before: a keyring still locked after an automatic login would otherwise lock every sign-in out.
+- **Fallbacks.** Without Chromium, or when it does not start, `browser.py` hands over to `browser_qt.py` (Qt WebEngine, pinned to trixie-backports by `os/package/etc/apt/preferences.d/kuhaku-mado`); without Qt WebEngine, `mado` starts `browser_webkit.py`.
 
 Claude runs with the permissions chosen in Settings ("Anything, without asking" by default).
 Underneath sits **`kuhaku-guard.py`**, a Claude Code `PreToolUse` hook installed into

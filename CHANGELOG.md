@@ -5,12 +5,22 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-06
+
+### New
+- **What is running, and a computer that never freezes on a full memory.** Ctrl+Shift+Esc shows what is running. Compressed swap and a swap file give memory room, and a guard slows, then pauses, the biggest program before a full memory could freeze the screen; Claude's own jobs run under a soft memory cap.
+- **Fable** can be chosen as a model in Settings and in each tab.
+
 ### Changed
 - **Mado runs on Chromium itself.** Mado is now real Chromium (Debian's, kept current by its security updates), not the Qt WebEngine copy that lagged many versions behind. It looks and works as before: the one quiet bar, tabs as dots, Private and Developer modes, favourites, comments for Claude. Sites that refused the old engine (Cloudflare's human check on Alza, Heureka's shops, checkouts) open at once, Chromium's own developer tools sit under the page, and nobody has to sign in again: the first start brings the old sign-ins over. Without Chromium, Mado starts as before on Qt WebEngine.
 
 ### Fixed
 - **Cloudflare let Mado through again.** The Qt WebEngine Mado said it was today's Chrome on an older engine, which Cloudflare's check never passes; it now gives its real version (only Slack, which refuses older Chrome, is told today's).
 - **Links from the Claude app open in Mado.** The app starts links without ~/.local/bin on its path, so Kūhaku's app entries now name their programs by full path.
+- **Uploads in Mado use Kūhaku's picker** on Chromium too, and Chromium's own "Open link in incognito window" opens a Mado private tab.
+- **Closed tabs stay closed.** Closing the last tab no longer brings the old ones back next time; if a save ever drops many tabs at once, the list before it is kept.
+- **Mado counts once** in the list of open apps, and plain Chromium stays out of the app list.
+- **Miru** plays video and sound again, and copies with a true progress bar that waits for the drive.
 
 ## 0.5.0 — 2026-12-04
 

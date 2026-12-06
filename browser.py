@@ -421,7 +421,7 @@ class Browser:
             self.forget_private()
             return
         if not tabs and tab.key == "normal" and not self.quitting:
-            self.quit()
+            self.quit(closed=True)
             return
         if tab is self.current:
             self.current = None
@@ -465,7 +465,7 @@ class Browser:
         if tab is None or tab not in self.tabs:
             return
         if len(self.tabs) == 1 and tab.key == "normal":
-            self.quit()
+            self.quit(closed=True)
             return
         if tab is self.current and len(self.tabs) > 1:
             i = self.tabs.index(tab)
@@ -1536,18 +1536,20 @@ class Browser:
             self.x.map(w)
             self.x.activate(w)
 
-    def save(self):
-        urls = [t.url for t in self.sets["normal"] if not self.blank(t) and t.url]
-        if not urls and not self.sets["normal"]:
+    def save(self, closed=False):
+        """closed: the user closed the last everyday tab, so nothing comes back next time
+        (the list before stays in browser.json.previous)."""
+        urls = [] if closed else [t.url for t in self.sets["normal"] if not self.blank(t) and t.url]
+        if not closed and not urls and not self.sets["normal"]:
             return  # Chromium went before Mado knew its tabs: keep what was saved
         STATE.parent.mkdir(parents=True, exist_ok=True)
         keep_previous(STATE, urls)
         STATE.write_text(json.dumps({"tabs": urls}))
 
-    def quit(self):
+    def quit(self, closed=False):
         if self.quitting:
             return
-        self.save()
+        self.save(closed)
         self.quitting = True
         self.bar.hide()
         if self.pane:

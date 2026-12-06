@@ -98,6 +98,21 @@ class Profile(unittest.TestCase):
         ext = browser_engine.extension_id(browser_engine.EXTENSION)
         self.assertTrue(p["extensions"]["settings"][ext]["incognito"])
 
+    def test_trusted_device_keys_are_named_as_chromium_names_them(self):
+        # A router's own certificate; the hash is what openssl gives for its public key.
+        pem = """-----BEGIN CERTIFICATE-----
+MIIBgjCCASegAwIBAgIUMUnaf+///UMF4t68cSCtCfFUqnMwCgYIKoZIzj0EAwIw
+FjEUMBIGA1UEAwwLcm91dGVyLnRlc3QwHhcNMjYxMjA2MTkzMTU5WhcNMzYxMjAz
+MTkzMTU5WjAWMRQwEgYDVQQDDAtyb3V0ZXIudGVzdDBZMBMGByqGSM49AgEGCCqG
+SM49AwEHA0IABFZv8NpycZzmdndJnDIElkdtiCOZmiYa7lwoFOGNWwNYAsyVTWjj
+3juX1T24w+oF2mUBCOA9VqbexEyQga7c3TqjUzBRMB0GA1UdDgQWBBQTUNPwZpgn
+dS2dnqA87skA7WHyXjAfBgNVHSMEGDAWgBQTUNPwZpgndS2dnqA87skA7WHyXjAP
+BgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYCIQCk4xmd0euvz2vAc2Ur
+x2OqrOd6PTQv7D5XW++5+45ttgIhAM/KfvoW384vAVILOr2ZqsKOLNl0fkzxFoFr
+AVfhf7f/
+-----END CERTIFICATE-----"""
+        self.assertEqual(browser_engine.spki_hash(pem), "ADBZzREfJdr/f/A7lBEejmfDpMLIFt0rGGhw1RxxCU8=")
+
     def test_extension_id_is_chromiums(self):
         # Chromium named the extension in /tmp/cftest/mado-data/extension so in a real run.
         self.assertEqual(

@@ -63,6 +63,54 @@ PREFS = {
 }
 
 
+TRUSTED = HOME / ".config/kuhaku/mado-certificates.json"  # host -> PEM of a device the user trusted
+
+
+def _der_items(data, at, end):
+    """The (start, header length, length) of each DER element between at and end."""
+    while at < end:
+        n, h = data[at + 1], 2
+        if n & 0x80:
+            k = n & 0x7F
+            n, h = int.from_bytes(data[at + 2 : at + 2 + k], "big"), 2 + k
+        yield at, h, n
+        at += h + n
+
+
+def spki_hash(pem):
+    """base64(sha256(SubjectPublicKeyInfo)) of a certificate: how Chromium names a trusted key."""
+    import base64
+    import hashlib
+
+    body = "".join(line for line in pem.strip().splitlines() if not line.startswith("-----"))
+    der = base64.b64decode(body)
+    _a, h, n = next(_der_items(der, 0, len(der)))  # Certificate
+    t, th, tn = next(_der_items(der, h, h + n))  # TBSCertificate
+    fields = list(_der_items(der, t + th, t + th + tn))
+    if der[fields[0][0]] == 0xA0:  # [0] version
+        fields = fields[1:]
+    s, sh, sn = fields[5]  # serial, signature, issuer, validity, subject, subjectPublicKeyInfo
+    return base64.b64encode(hashlib.sha256(der[s : s + sh + sn]).digest()).decode()
+
+
+def trusted_keys():
+    """The keys of the devices (routers, cameras) whose own certificate the user chose to trust."""
+    try:
+        pems = json.loads(TRUSTED.read_text()).values()
+    except FileNotFoundError:
+        return []
+    except Exception:
+        report()
+        return []
+    keys = []
+    for pem in pems:
+        try:
+            keys.append(spki_hash(pem))
+        except Exception:
+            report()
+    return keys
+
+
 def chromium():
     """Chromium, or None when it is not installed. Debian's starter comes first: it adds Debian's
     keys for Google's safe-browsing lists, then replaces itself with Chromium (same process)."""
@@ -193,6 +241,7 @@ def flags(width, height, x, y):
         "--ignore-gpu-blocklist",
         "--enable-gpu-rasterization",
         "--process-per-site",
+        *([f"--ignore-certificate-errors-spki-list={','.join(trusted_keys())}"] if trusted_keys() else []),
         f"--window-position={x},{y}",
         f"--window-size={width},{height}",
     ]

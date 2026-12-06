@@ -539,6 +539,8 @@ class Browser:
             )
         else:
             call("Network.enable")  # to name the trackers stopped in private tabs
+        if tab.key == "normal":
+            call("Security.enable")  # to remember a device whose own certificate the user went on to
         # Uploads choose their files in Kūhaku's own picker, not the system's file dialog.
         call("Page.setInterceptFileChooserDialog", {"enabled": True})
         self.color_scheme(tab)
@@ -677,6 +679,8 @@ class Browser:
             self.changed(tab)
             if tab is self.current and self.ui_top == UI_TOP and self.mode != "developer":
                 self.measure()
+        elif method == "Security.visibleSecurityStateChanged":
+            self.remember_device(tab, p.get("visibleSecurityState") or {})
         elif method == "Page.fileChooserOpened":
             self.choose_files(tab, p)
         elif method == "Runtime.bindingCalled" and p.get("name") == "madoPost":
@@ -689,6 +693,30 @@ class Browser:
                 self.stopped[tab.key].setdefault(host(tab.url), {})[site(h)] = "tracker blocked"
                 if tab is self.current:
                     self.push()
+
+    def remember_device(self, tab, state):
+        """The user went past Chromium's warning about a site's own certificate (a router, a camera):
+        its key is kept, and from the next start Chromium trusts it without asking again."""
+        cert = state.get("certificateSecurityState") or {}
+        if not cert.get("certificateNetworkError") or tab.key != "normal":
+            return
+        from urllib.parse import urlsplit
+
+        u = urlsplit(tab.url)
+        h = u.hostname or ""
+        if u.scheme != "https" or not h or h in load_json(browser_engine.TRUSTED):
+            return
+
+        def got(result, _error):
+            names = result.get("tableNames") or []
+            if not names:
+                return
+            pem = "-----BEGIN CERTIFICATE-----\n" + "\n".join(names[0][i : i + 64] for i in range(0, len(names[0]), 64))
+            trusted = load_json(browser_engine.TRUSTED)
+            trusted[h] = pem + "\n-----END CERTIFICATE-----\n"
+            save_json(browser_engine.TRUSTED, trusted)
+
+        self.cdp.call("Network.getCertificate", {"origin": f"https://{u.netloc}"}, session=tab.session, done=got)
 
     def choose_files(self, tab, p):
         """An upload on a web page: Kūhaku's picker (kuhaku-pick.py) chooses, the page gets the files."""

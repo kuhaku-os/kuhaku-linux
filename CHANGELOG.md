@@ -19,6 +19,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 - **Links from the Claude app open in Mado.** The app starts links without ~/.local/bin on its path, so Kūhaku's app entries now name their programs by full path.
 - **Uploads in Mado use Kūhaku's picker** on Chromium too, and Chromium's own "Open link in incognito window" opens a Mado private tab.
 - **Closed tabs stay closed.** Closing the last tab no longer brings the old ones back next time; if a save ever drops many tabs at once, the list before it is kept.
+- **Routers and cameras you trusted stay trusted** on Chromium: devices trusted in the old Mado open without a warning, and going past Chromium's warning for a new one is remembered from the next start.
 - **Mado counts once** in the list of open apps, and plain Chromium stays out of the app list.
 - **Miru** plays video and sound again, and copies with a true progress bar that waits for the drive.
 

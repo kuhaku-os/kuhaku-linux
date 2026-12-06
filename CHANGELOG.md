@@ -7,6 +7,8 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 ### New
 - **Eiga (映画), films from your takes.** Bring in the camera files and the separate mic's recordings: Eiga makes light review copies on the graphics chip, lays each recording under the take it belongs to, measures the sound, hears every word offline and says which takes are ready and why. Claude cuts a first draft from a short brief; you watch it, press N to leave a note at the moment, and send the notes for the next draft, with Claude's reply under each. The final renders in 4K or 1080p at streaming loudness, with captions. Rules from your notes carry over to every film.
+- **Eiga chooses the music and learns your taste.** A music library (~/Music/Eiga, a card beside each track for its credit and mood) is listened to for tempo and energy; Claude picks a track per part of the film, or silence, under the voice with a held duck. Change the music under any shot in Review and a new draft renders at once; your changes and notes become cutting and music rules, tidied after every finished film, and shown on the Learned page.
+- **Publish to YouTube from Eiga.** Claude suggests titles, a description with chapters and music credits, tags, when to post and what to watch out for; pick a still for the thumbnail and who can watch, and Eiga fills in YouTube Studio in Mado for you. Nothing is public unless you choose Public.
 
 ## 0.6.0 — 2026-12-06
 

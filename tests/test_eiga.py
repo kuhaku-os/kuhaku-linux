@@ -81,6 +81,45 @@ class CleanEdit(unittest.TestCase):
         self.assertLessEqual(out[1]["over"]["at"] + (out[1]["b"] - out[1]["a"]), 8.0)  # B-roll fits in its take
 
 
+class Music(unittest.TestCase):
+    shots = [{"take": "t1", "a": 0, "b": 10}, {"take": "t1", "a": 10, "b": 15}, {"take": "t2", "a": 0, "b": 5}]
+
+    def test_parts_round_trip(self):
+        per = ["/m/a.mp3", "/m/a.mp3", None]
+        parts = core.music_parts(per)
+        self.assertEqual(parts, [{"from": 0, "to": 1, "track": "/m/a.mp3", "why": ""}])
+        self.assertEqual(core.music_per_shot(parts, 3), per)
+
+    def test_changing_one_shot_splits_a_part(self):
+        per = core.music_per_shot([{"from": 0, "to": 2, "track": "/m/a.mp3"}], 3)
+        per[1] = "/m/b.mp3"
+        self.assertEqual(
+            [(p["from"], p["to"], p["track"]) for p in core.music_parts(per)],
+            [(0, 0, "/m/a.mp3"), (1, 1, "/m/b.mp3"), (2, 2, "/m/a.mp3")],
+        )
+
+    def test_cues_in_film_time(self):
+        cues = core.music_cues([{"from": 1, "to": 2, "track": "/m/a.mp3"}], self.shots, {"/m/a.mp3": 4.0}, -23)
+        self.assertEqual(cues, [{"src": "/m/a.mp3", "start": 10.0, "end": 20.0, "skip": 4.0, "db": -23}])
+
+    def test_renderer_drops_missing_and_tiny_cues(self):
+        try:
+            import eiga_media as media
+        except ImportError:
+            self.skipTest("eiga_media")
+        here = __file__
+        cues = media.music_cues(
+            [
+                {"src": here, "start": 2, "end": 50},
+                {"src": here, "start": 5, "end": 5.5},
+                {"src": "/nope", "start": 0, "end": 9},
+            ],
+            30,
+        )
+        self.assertEqual([(c["start"], c["end"], c["db"]) for c in cues], [(2.0, 30, -23.0)])
+        self.assertEqual(len(media.music_cues({"src": here, "db": -20}, 12)), 1)  # an old single-track plan
+
+
 class Sync(unittest.TestCase):
     def test_finds_where_a_recording_sits(self):
         try:

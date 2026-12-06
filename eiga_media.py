@@ -507,6 +507,138 @@ def do_sync(film, meta):
     write_json(Path(film) / "edit" / "sync.json", out)
 
 
+# --- music ---------------------------------------------------------------------------------
+def tempo(x, rate):
+    """Beats per minute from the onset envelope's autocorrelation (60–180), and how clear it is."""
+    import numpy as np
+
+    hop = rate // 100
+    n = len(x) // hop
+    if n < 800:
+        return 0, 0.0
+    e = np.sqrt((x[: n * hop].reshape(n, hop) ** 2).mean(axis=1))
+    onset = np.maximum(0, np.diff(np.log1p(e * 100)))
+    onset -= onset.mean()
+    ac = np.fft.irfft(np.abs(np.fft.rfft(onset, 2 * len(onset))) ** 2)[: len(onset)]
+    lo, hi = int(100 * 60 / 180), int(100 * 60 / 60)
+    k = lo + int(np.argmax(ac[lo:hi]))
+    clarity = float(ac[k] / (ac[0] + 1e-9))
+    bpm = 6000 / k
+    while bpm > 160:  # the autocorrelation often lands on half or double the felt beat
+        bpm /= 2
+    while bpm < 70:
+        bpm *= 2
+    return int(round(bpm)), round(clarity, 2)
+
+
+def analyse_track(path):
+    """What a piece of music is like, for choosing it: length, tempo, loudness, how its energy moves."""
+    import numpy as np
+
+    info = probe(path)
+    x = pcm(path, 11025)
+    if not len(x):
+        return None
+    bpm, clear = tempo(x, 11025)
+    parts = np.array_split(x, 10)
+    rms = [float(np.sqrt((p**2).mean()) + 1e-9) for p in parts]
+    top = max(rms)
+    loud = 20 * math.log10(float(np.sqrt((x**2).mean())) + 1e-9)
+    tags = {}
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", str(path)],
+            capture_output=True,
+            text=True,
+        ).stdout
+        tags = {k.lower(): v for k, v in (json.loads(out or "{}").get("format", {}).get("tags") or {}).items()}
+    except ValueError:
+        pass
+    return {
+        "duration": round(info["duration"], 1),
+        "bpm": bpm,
+        "beat": "steady beat" if clear > 0.12 else "loose or no beat",
+        "loudness": round(loud, 1),
+        "energy": [int(r / top * 9) for r in rms],  # 0–9 across ten parts of the track
+        "title": tags.get("title", ""),
+        "artist": tags.get("artist", ""),
+    }
+
+
+def do_music(out, folders):
+    """Analyse every track in the music folders (only new or changed ones) into `out`."""
+    st = Status(Path(out).with_suffix(".status.json"))
+    cache = read_json(out, {}) or {}
+    files = []
+    for f in folders:
+        p = Path(f).expanduser()
+        if p.is_dir():
+            files += sorted(q for q in p.rglob("*") if q.suffix.lower() in AUDIO_EXT and not q.name.startswith("."))
+    keep = {}
+    for i, f in enumerate(files):
+        key = str(f)
+        stamp = int(f.stat().st_mtime)
+        old = cache.get(key)
+        if old and old.get("stamp") == stamp:
+            keep[key] = old
+            continue
+        st.set(f"Listening to {f.stem}", i / max(1, len(files)))
+        try:
+            a = analyse_track(f)
+            if a:
+                a["stamp"] = stamp
+                keep[key] = a
+        except Exception as e:
+            print("music:", f, e, file=sys.stderr)
+        write_json(out, {**keep, **{k: v for k, v in cache.items() if k not in keep and Path(k).exists()}})
+    write_json(out, keep)
+    st.done()
+
+
+def do_stills(film, n):
+    """Candidate thumbnails: one still from the middle of each of the draft's longer shots."""
+    film = Path(film)
+    st = Status(film / "edit" / "stills.status.json")
+    try:
+        edit = read_json(film / "edit" / f"draft-{n}.json") or {}
+        src = film / "renders" / f"draft-{n}.mp4"
+        out = film / "renders" / "stills"
+        out.mkdir(parents=True, exist_ok=True)
+        for old in out.glob("*.jpg"):
+            old.unlink()
+        t, picks = 0.0, []
+        for s in edit.get("shots") or []:
+            d = float(s["b"]) - float(s["a"])
+            if d > 2:
+                picks.append((d, t + d * 0.45))
+            t += d
+        picks = sorted(sorted(picks, reverse=True)[:9], key=lambda p: p[1])
+        for i, (_d, at) in enumerate(picks):
+            st.set("Picking stills", i / max(1, len(picks)))
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-y",
+                    "-ss",
+                    f"{at:.2f}",
+                    "-i",
+                    str(src),
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "3",
+                    str(out / f"{at:08.2f}.jpg"),
+                ],
+                capture_output=True,
+            )
+        st.done()
+    except Exception as e:
+        st.fail(e)
+
+
 # --- renders ---------------------------------------------------------------------------------
 def shot_inputs(film, meta, shots, full):
     """ffmpeg inputs and filter chains for a list of shots: picture from the take (review copy
@@ -564,6 +696,35 @@ def shot_inputs(film, meta, shots, full):
     return args, chains, n
 
 
+def music_cues(music, total):
+    """The music plan as cues [{src, start, end, skip, db}] in film time. An old single-track plan
+    ({src, db}) is one cue under the whole film; missing files are left out."""
+    if isinstance(music, dict):
+        music = [
+            {
+                "src": music.get("src", ""),
+                "start": 0.0,
+                "end": total,
+                "skip": music.get("skip", 0),
+                "db": music.get("db", -23),
+            }
+        ]
+    out = []
+    for c in music or []:
+        a, b = max(0.0, float(c.get("start", 0))), min(total, float(c.get("end", total)))
+        if b - a >= 1.0 and c.get("src") and Path(c["src"]).exists():
+            out.append(
+                {
+                    "src": c["src"],
+                    "start": a,
+                    "end": b,
+                    "skip": max(0.0, float(c.get("skip") or 0)),
+                    "db": float(c.get("db", -23)),
+                }
+            )
+    return out
+
+
 def render(film, edit, out, full, status, captions=None):
     """One film file from an edit: shots joined, music under the voice, loudness for streaming."""
     film = Path(film)
@@ -579,16 +740,28 @@ def render(film, edit, out, full, status, captions=None):
         + "".join(f"[v{i}][a{i}]" for i in range(len(shots)))
         + f"concat=n={len(shots)}:v=1:a=1[vc][voice]"
     )
-    music = edit.get("music")
-    if music and Path(music.get("src", "")).exists():
-        args += ["-stream_loop", "-1", "-i", music["src"]]
-        gain = float(music.get("db", -20))
+    cues = music_cues(edit.get("music"), total)
+    if cues:
+        beds = []
+        for k, c in enumerate(cues):
+            dur = c["end"] - c["start"]
+            args += ["-stream_loop", "-1", "-ss", f"{c['skip']:.3f}", "-t", f"{dur + 0.1:.3f}", "-i", c["src"]]
+            fade_in = 0.05 if c["start"] < 0.05 else 0.6  # the film's first note starts with it
+            fade_out = min(1.5, dur / 3)
+            fc += (
+                f";[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={c['db']:.1f}dB,"
+                f"atrim=duration={dur:.3f},afade=t=in:d={fade_in:.2f},afade=t=out:st={dur - fade_out:.3f}:d={fade_out:.2f},"
+                f"adelay={int(c['start'] * 1000)}:all=1[m{k}]"
+            )
+            beds.append(f"[m{k}]")
+            n += 1
+        joined = "".join(beds) + (f"amix=inputs={len(beds)}:duration=longest:normalize=0," if len(beds) > 1 else "")
+        fc += f";{joined}apad=whole_dur={total:.3f},atrim=duration={total:.3f}[bed]"
+        # a held duck: the music steps down under the voice and stays down through short pauses
         fc += (
-            f";[voice]asplit[vo][key];[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={gain}dB,atrim=duration={total:.3f}[bed];"
-            "[bed][key]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=600[ducked];"
+            ";[voice]asplit[vo][key];[bed][key]sidechaincompress=threshold=0.02:ratio=4:attack=60:release=1500[ducked];"
             "[vo][ducked]amix=inputs=2:duration=first:normalize=0[mix]"
         )
-        n += 1
         voice = "[mix]"
     else:
         voice = "[voice]"
@@ -666,3 +839,7 @@ if __name__ == "__main__":
         do_draft(film, int(sys.argv[3]))
     elif cmd == "final":
         do_final(film)
+    elif cmd == "music":  # here `film` is the output file, then the folders
+        do_music(film, sys.argv[3:])
+    elif cmd == "stills":
+        do_stills(film, int(sys.argv[3]))

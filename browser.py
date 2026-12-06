@@ -750,6 +750,8 @@ class Browser:
                     return
                 self.x.unmap(bar)
                 self.x.set_transient(bar, w)
+                # Its own class, so lists of open apps never count Mado twice (Chromium's window is Mado).
+                self.x.set_class(bar, "mado-bar", "Mado-bar")
                 self.x.map(bar)
                 self.x.client_message(
                     bar,

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Chromium
+Comment=Mado's engine; Mado is the browser
+Exec=chromium %U
+Icon=chromium
+NoDisplay=true

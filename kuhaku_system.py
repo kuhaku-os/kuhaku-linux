@@ -958,6 +958,9 @@ def app_index():
     return index
 
 
+HELPER_CLASSES = ("mado-bar.",)
+
+
 def open_windows():
     """App windows in the order they were opened, with their app's name and icon."""
     try:
@@ -971,6 +974,8 @@ def open_windows():
         if len(parts) < 4 or parts[1] == "-1":
             continue  # Kūhaku itself and other desktop or sticky helpers
         xid, wmclass = parts[0], parts[2]
+        if wmclass.lower().startswith(HELPER_CLASSES):
+            continue  # part of an app shown elsewhere (Mado's bar rides on Chromium's window)
         title = parts[4] if len(parts) > 4 else ""
         inst, _, cls = wmclass.partition(".") if wmclass.count(".") == 1 else (wmclass, "", "")
         candidates = [wmclass.lower(), inst.lower(), cls.lower()]

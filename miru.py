@@ -43,6 +43,7 @@ from miru_files import (
     MESH_LIMIT,
     MESH_TYPES,
     WEB_IMAGES,
+    Copier,
     MediaServer,
     human_size,
     kind_of,
@@ -59,6 +60,7 @@ TEXT_LIMIT = 1_000_000
 
 class Miru:
     held: tuple[str, list[str]] | None = None  # copied or cut paths waiting to be pasted
+    copying: Copier | None = None  # the copy under way, if any
 
     def __init__(self, path):
         self.app = WebApp(
@@ -204,6 +206,8 @@ class Miru:
             self.js("toast", "Could not open the drive: " + (r.stderr.strip() or r.stdout.strip() or "unknown error"))
 
     def eject(self, dev):
+        if self.copying:
+            return self.js("toast", "Still copying. Wait for it to finish, then eject.")
         here = self.folder
         mp = next((d["path"] for d in usb_drives() if d.get("dev") == dev), "")
         subprocess.run(["sync"])
@@ -338,18 +342,79 @@ class Miru:
             target = folder / f"{stem} {n}{ext}"
         return target
 
-    def copy_into(self, src, folder, move=False):
-        src = Path(src)
-        dst = self.unique(folder, src.name if not (move and src.parent == folder) else src.name)
+    def copy_into(self, src, folder, move=False, copier=None):
+        src, folder = Path(src), Path(folder)
+        if move and src.parent == folder:
+            return src
+        dst = self.unique(folder, src.name)
+        copier = copier or Copier()
+        if move and src.lstat().st_dev == folder.stat().st_dev:
+            os.rename(src, dst)  # the same drive: only the name moves, at once
+            return dst
+        copier.copy(src, dst)
         if move:
-            if src.parent == folder:
-                return src
-            shutil.move(str(src), str(dst))
-        elif src.is_dir():
-            shutil.copytree(src, dst, symlinks=True)
-        else:
-            shutil.copy2(src, dst)
+            if src.is_dir() and not src.is_symlink():
+                shutil.rmtree(src)
+            else:
+                src.unlink()
         return dst
+
+    def copy_job(self, jobs, verb):
+        """Copy or move [(src, folder, move)] on a thread with a progress bar, then show the result.
+        The bar only fills as the drive really takes the bytes (see Copier), so when it says
+        done, the stick can be pulled out."""
+        if self.copying:
+            return self.js("toast", "Still copying. One thing at a time.")
+        folder = self.folder
+
+        def tick(done, total, name):
+            GLib.idle_add(
+                lambda: self.js("progress", {"verb": verb, "name": name, "done": done, "total": total}) and False
+            )
+
+        copier = self.copying = Copier(tick)
+        try:
+            copier.total = sum(
+                0 if (m and Path(s).lstat().st_dev == Path(f).stat().st_dev) else Copier.size(s) for s, f, m in jobs
+            )
+        except OSError:
+            report()
+        first = Path(jobs[0][0]).name
+        what = first if len(jobs) == 1 else f"{len(jobs)} items"
+
+        def work():
+            made, err = [], None
+            try:
+                for src, dest, move in jobs:
+                    made.append(self.copy_into(src, dest, move=move, copier=copier).name)
+            except InterruptedError:
+                err = "stopped"
+            except Exception as e:
+                report()
+                err = getattr(e, "strerror", None) or str(e)
+
+            def finish():
+                self.copying = None
+                self.js("progress", None)
+                if err == "stopped":
+                    self.js(
+                        "toast",
+                        f"Stopped. {len(made)} of {len(jobs)} finished."
+                        if len(jobs) > 1
+                        else "Stopped. Nothing half-copied was left.",
+                    )
+                elif err:
+                    self.js("toast", f"Could not {verb.lower()} {what}: {err}"[:140])
+                else:
+                    self.js("toast", f"{'Moved' if verb == 'Moving' else 'Copied'} {what}")
+                if self.folder == folder and folder is not None:
+                    self.browse(folder, select=made)
+                return False
+
+            GLib.idle_add(finish)
+
+        tick(0, copier.total, first)
+        threading.Thread(target=work).start()  # not a daemon: closing the window still lets the copy end whole
 
     def file_op(self, msg):
         kind = msg["type"]
@@ -363,8 +428,7 @@ class Miru:
                 if kind == "paste" and self.held and self.held[0] == "cut":
                     kumo.nudge(self.held[1][0])
             if kind == "duplicate":
-                made = [self.copy_into(p, p.parent).name for p in paths]
-                return self.browse(self.folder, select=made)
+                return self.copy_job([(p, p.parent, False) for p in paths], "Copying")
             if kind in ("copy", "cut"):
                 self.held = (kind, [str(p) for p in paths])
                 self.app.copy_text("\n".join(map(str, paths)))
@@ -377,10 +441,11 @@ class Miru:
                 if not self.held:
                     return self.js("toast", "Nothing to paste")
                 how, held = self.held
-                made = [self.copy_into(Path(p), self.folder, move=how == "cut").name for p in held]
                 if how == "cut":
                     self.held = None
-                return self.browse(self.folder, select=made)
+                return self.copy_job(
+                    [(Path(p), self.folder, how == "cut") for p in held], "Moving" if how == "cut" else "Copying"
+                )
             if kind == "copypath":
                 self.app.copy_text("\n".join(map(str, paths)))
                 return self.js("toast", "Path copied" if len(paths) == 1 else f"{len(paths)} paths copied")
@@ -725,6 +790,7 @@ MESSAGES = {
     "folder": lambda m, msg: m.browse(m.path.parent, select=m.path.name),  # from a preview: back, the file chosen
     "nav": lambda m, msg: m.nav(msg),
     "eject": lambda m, msg: m.eject(msg.get("dev", "")),
+    "stopcopy": lambda m, msg: m.copying and m.copying.stop(),
     "preview": lambda m, msg: m.show(Path(msg["path"])),
     "trash": lambda m, msg: m.trash(msg.get("paths") or [msg["path"]]),
     **{

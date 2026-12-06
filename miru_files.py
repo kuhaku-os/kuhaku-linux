@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -371,3 +372,99 @@ def byte_range(header, size):
     if start >= size or start > end:
         return False
     return start, end
+
+
+class Copier:
+    """Copies files so that "done" means on the drive, not just in memory.
+
+    Linux takes a write into memory at once and puts it on a slow USB stick later, so a
+    1 GB film "appears" in a second and is only really there minutes after. Here every few
+    MB are pushed to the drive (fdatasync) before more are read, so the progress shown is
+    what the drive really holds and the end is the real end. tick(done, total, name) is
+    called from the copying thread at most a few times a second; stop() ends it early and
+    the half-copied file is removed."""
+
+    CHUNK = 4 << 20
+    FLUSH = 16 << 20
+
+    def __init__(self, tick=None):
+        self.tick = tick or (lambda done, total, name: None)
+        self.done = 0
+        self.total = 0
+        self.stopped = False
+        self._last = 0.0
+
+    def stop(self):
+        self.stopped = True
+
+    @staticmethod
+    def size(path):
+        path = Path(path)
+        if path.is_symlink():
+            return 0
+        if not path.is_dir():
+            return path.stat().st_size
+        n = 0
+        for root, _dirs, files in os.walk(path):
+            for f in files:
+                p = os.path.join(root, f)
+                try:
+                    n += 0 if os.path.islink(p) else os.lstat(p).st_size
+                except OSError:
+                    report()
+        return n
+
+    def _say(self, name, now=False):
+        t = time.monotonic()
+        if now or t - self._last > 0.2:
+            self._last = t
+            self.tick(self.done, self.total, name)
+
+    def copy(self, src, dst):
+        """Copy a file or a folder (symlinks kept as links where the drive allows) to dst."""
+        src, dst = Path(src), Path(dst)
+        if src.is_symlink():
+            try:
+                os.symlink(os.readlink(src), dst)
+            except OSError:
+                report()  # FAT and exFAT sticks have no links: leave it out
+        elif src.is_dir():
+            dst.mkdir()
+            for child in sorted(src.iterdir()):
+                if self.stopped:
+                    raise InterruptedError
+                self.copy(child, dst / child.name)
+            self._stat(src, dst)
+        else:
+            self._file(src, dst)
+
+    def _file(self, src, dst):
+        try:
+            with open(src, "rb") as i, open(dst, "xb") as o:
+                since = 0
+                while chunk := i.read(self.CHUNK):
+                    if self.stopped:
+                        raise InterruptedError
+                    o.write(chunk)
+                    since += len(chunk)
+                    if since >= self.FLUSH:
+                        o.flush()
+                        os.fdatasync(o.fileno())
+                        self.done += since
+                        since = 0
+                        self._say(src.name)
+                o.flush()
+                os.fdatasync(o.fileno())
+                self.done += since
+        except BaseException:
+            dst.unlink(missing_ok=True)
+            raise
+        self._stat(src, dst)
+        self._say(src.name)
+
+    @staticmethod
+    def _stat(src, dst):
+        try:
+            shutil.copystat(src, dst)
+        except OSError:
+            report()  # some drives keep no permissions: the copy is still whole

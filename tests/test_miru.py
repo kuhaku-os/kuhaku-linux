@@ -327,6 +327,23 @@ class FileOps(TempDirCase):
         self.assertEqual(self.m.copy_into(dest / "f.txt", dest, move=True), dest / "f.txt")
         self.assertTrue((dest / "f.txt").exists())
 
+    def test_copier_reports_progress_and_stops_clean(self):
+        src = self.tmp / "film.bin"
+        src.write_bytes(b"x" * (miru_files.Copier.FLUSH * 2 + 5))
+        seen = []
+        c = miru_files.Copier(lambda done, total, name: seen.append(done))
+        c.total = miru_files.Copier.size(src)
+        c._say = lambda name, now=False: c.tick(c.done, c.total, name)
+        c.copy(src, self.tmp / "out.bin")
+        self.assertEqual((self.tmp / "out.bin").read_bytes(), src.read_bytes())
+        self.assertEqual(seen[-1], c.total)
+        self.assertTrue(len(seen) >= 3)
+        c2 = miru_files.Copier()
+        c2.stop()
+        with self.assertRaises(InterruptedError):
+            c2.copy(src, self.tmp / "half.bin")
+        self.assertFalse((self.tmp / "half.bin").exists())
+
     def test_rename(self):
         f = self.tmp / "old.txt"
         f.write_text("x")

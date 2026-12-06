@@ -11,6 +11,18 @@ function toast(text) {
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+// A copy under way (from miru.py's copy_job): the bar moves only as the drive takes the bytes.
+const mb = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+window.progress = (p) => {
+  const box = $('copying');
+  if (!p) { box.hidden = true; return; }
+  box.hidden = false;
+  const part = p.total ? Math.min(1, p.done / p.total) : 0;
+  $('cwords').textContent = `${p.verb} ${p.name}` + (p.total ? ` · ${mb(p.done)} of ${mb(p.total)}` : '');
+  $('cfill').style.width = (part * 100).toFixed(1) + '%';
+};
+$('cstop').onclick = () => { $('cwords').textContent = 'Stopping…'; send({ type: 'stopcopy' }); };
+
 // Click a column's name to sort by it, again to turn the order round. Folders stay first except by date.
 let order = { by: 'name', down: false };
 try { order = JSON.parse(localStorage.getItem('miru-order')) || order; } catch (e) { /* first run */ }

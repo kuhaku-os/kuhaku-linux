@@ -119,8 +119,13 @@ def agent_of(root, sid):
     return (stored(root, sid) or {}).get("agent") or "claude"
 
 
-def codex_account():
-    """The OpenAI account for ChatGPT sessions: the one chosen for dev tools when it is OpenAI, else the first signed in."""
+def codex_account(ident=None):
+    """The OpenAI account for ChatGPT sessions: the one named, else the one chosen for dev tools when it is
+    OpenAI, else the first signed in."""
+    if ident:
+        a = accounts.pick(ident=ident)
+        if accounts.kind(a) == "codex" and accounts.signed_in(a):
+            return a
     a = accounts.pick(purpose="dev")
     if accounts.kind(a) == "codex":
         return a
@@ -136,6 +141,79 @@ def agents_ready():
     if agy():
         out.append({"id": "agy", "label": "Gemini"})
     return out
+
+
+def builders():
+    """Who can build in a project, one choice each: every signed-in Claude account (Work Claude, Personal
+    Claude), every signed-in OpenAI account (ChatGPT), and Gemini. Ids are "agent:account"."""
+    claudes = accounts.ready("claude") or [account()]
+    out = [
+        {
+            "id": f"claude:{a['id']}",
+            "agent": "claude",
+            "acct": a["id"],
+            "label": accounts.label(a) if len(claudes) > 1 else "Claude",
+        }
+        for a in claudes
+    ]
+    codexes = accounts.ready("codex")
+    out += [
+        {
+            "id": f"codex:{a['id']}",
+            "agent": "codex",
+            "acct": a["id"],
+            "label": f"{a['set']} ChatGPT" if len(codexes) > 1 else "ChatGPT",
+        }
+        for a in codexes
+    ]
+    if agy():
+        out.append({"id": "agy", "agent": "agy", "acct": "", "label": "Gemini"})
+    return out
+
+
+def builder(state, root, want=None):
+    """The builder for a new session in a project: the one asked for, else the project's own default,
+    else the Claude account chosen for dev tools."""
+    every = builders()
+    for ident in (want, (state.get("builder") or {}).get(str(root))):
+        b = next((x for x in every if x["id"] == ident), None)
+        if b:
+            return b
+    cur = f"claude:{account()['id']}"
+    return next((x for x in every if x["id"] == cur), every[0])
+
+
+def find_builder(word):
+    """A builder from a word someone typed: its id, or work, personal, chatgpt, gemini, claude..."""
+    w = (word or "").strip().lower()
+    if not w:
+        return None
+    every = builders()
+    for b in every:
+        if w in (b["id"].lower(), b["label"].lower()):
+            return b
+    aliases = {
+        "chatgpt": "codex",
+        "openai": "codex",
+        "gpt": "codex",
+        "codex": "codex",
+        "gemini": "agy",
+        "agy": "agy",
+        "google": "agy",
+    }
+    words = w.replace("·", " ").replace(":", " ").split()
+    agent = next((aliases[x] for x in words if x in aliases), "claude")
+    sets = [x for x in words if x not in aliases and x != "claude"]
+    for b in every:
+        if b["agent"] != agent:
+            continue
+        a = accounts.pick(ident=b["acct"]) if b["acct"] else {}
+        names = {str(a.get("set", "")).lower(), str(a.get("name", "")).lower(), str(a.get("id", "")).lower()}
+        if "private" in names or "personal" in names:
+            names |= {"private", "personal", "my", "own"}
+        if not sets or any(x in names for x in sets):
+            return b
+    return None
 
 
 def agy():
@@ -457,17 +535,22 @@ class Runner:
             except OSError:
                 pass
 
-    def send(self, root, sid, text, mode="auto", new=False, autocommit=False, rules="", agent="claude"):
-        """Ask Claude in a session. A new session gets its id now, so the page can follow it."""
+    def send(self, root, sid, text, mode="auto", new=False, autocommit=False, rules="", agent="claude", acct=None):
+        """Ask Claude in a session. A new session gets its id now, so the page can follow it. A new session
+        starts with the account named (acct), older ones carry on with the one they were made with."""
         if self.busy(sid):
             return sid
         sid = sid or str(uuid.uuid4())
         who = agent if new else agent_of(root, sid)
         if who == "codex":
-            return self.send_codex(root, sid, text, mode, new, autocommit, rules)
+            return self.send_codex(root, sid, text, mode, new, autocommit, rules, acct if new else None)
         if who == "agy":
             return self.send_agy(root, sid, text, mode, autocommit, rules)
-        acct = account() if new else session_file(root, sid)[1]
+        if new:
+            named = accounts.pick(ident=acct) if acct else None
+            acct = named if named and accounts.kind(named) == "claude" and accounts.signed_in(named) else account()
+        else:
+            acct = session_file(root, sid)[1]
         argv = [
             self.claude,
             "-p",
@@ -568,9 +651,11 @@ class Runner:
         self.emit("busy", {"root": root, "sid": sid, "busy": False, "needs": needs, "at": time.time()})
 
     # --- ChatGPT, through Codex ---------------------------------------------------------------
-    def send_codex(self, root, sid, text, mode, new, autocommit, rules):
-        acct = codex_account()
+    def send_codex(self, root, sid, text, mode, new, autocommit, rules, ident=None):
         data = stored(root, sid) or {"agent": "codex", "title": short(text, 60), "blocks": [], "thread": None}
+        acct = codex_account(ident or data.get("acct"))
+        if acct:
+            data["acct"] = acct["id"]
         if not acct:
             data["blocks"] += [
                 {"k": "user", "t": text},

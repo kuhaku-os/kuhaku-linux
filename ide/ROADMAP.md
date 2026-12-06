@@ -22,6 +22,11 @@ Tsukuru and hands it work; it does not run its own agents.
 - **ChatGPT and Gemini beside Claude**: a new session can be with Claude, ChatGPT (OpenAI's Codex
   CLI) or Gemini (Google's Antigravity CLI, `agy`), each on its own subscription, no API keys; the
   chip beside Auto chooses.
+- **Each project builds with its own AI**: Work Claude, Personal Claude, ChatGPT or Gemini, chosen
+  bottom left beside your name. New sessions there use it (the chip beside Auto changes one session),
+  and so does work the home screen hands over with `tsukuru --task FOLDER "what"` (`--ai` to differ).
+- **Files from anywhere**: Add files (in Files) copies them in through Kūhaku's picker; @ File can
+  browse the whole computer to show the AI a file.
 - **One row of views**: Claude, Files, Preview, Changes, Terminal, each the whole page; no strips or
   side panels. Settings (AI, Connections, Rules) is a page too.
 

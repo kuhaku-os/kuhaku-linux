@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import gi
@@ -191,6 +192,7 @@ class Tsukuru:
                 "model": self.state.get("model") or "",
                 "autoCommit": self.state.get("autoCommit", True),
                 "agents": chat.agents_ready(),
+                "builders": chat.builders(),
             },
         )
         self.js("connections", self.conn)
@@ -201,6 +203,7 @@ class Tsukuru:
         folder = self.pending or (self.state.get("recent") or [None])[0]
         if folder and Path(folder).is_dir():
             self.open_project(folder)
+        self.watch_inbox()
         if os.environ.get("TSUKURU_OPEN"):  # for testing: open a file
             GLib.timeout_add(900, lambda: self.read(os.environ["TSUKURU_OPEN"]) or False)
 
@@ -242,7 +245,13 @@ class Tsukuru:
         self.send_projects()
         self.js(
             "project",
-            {"root": str(root), "name": root.name, "sessions": self.sessions(root), "checks": self.checks_cmd(root)},
+            {
+                "root": str(root),
+                "name": root.name,
+                "sessions": self.sessions(root),
+                "checks": self.checks_cmd(root),
+                "builder": chat.builder(self.state, root)["id"],
+            },
         )
         self.refresh_git()
         if self.term_started:
@@ -1017,6 +1026,76 @@ class Tsukuru:
         return False
 
     # --- messages ----------------------------------------------------------------
+    def add_files(self, folder):
+        """Copy files from anywhere into a folder of the project, chosen in Kūhaku's own file picker."""
+        from kuhaku_pick import pick_command
+
+        args = pick_command(("Add files to the project", "Add"))
+
+        def work():
+            if args:
+                out = subprocess.run(args, capture_output=True, text=True).stdout
+                return json.loads(out or "[]")
+            return None  # outside Kūhaku: the desktop's own dialog, on the main loop
+
+        def done(paths):
+            if paths is None:
+                d = Gtk.FileChooserNative.new(
+                    "Add files to the project", self.win, Gtk.FileChooserAction.OPEN, "Add", None
+                )
+                d.set_select_multiple(True)
+                paths = d.get_filenames() if d.run() == Gtk.ResponseType.ACCEPT else []
+            self.copy_in(paths or [], Path(folder))
+
+        self.in_thread(work, done)
+
+    def copy_in(self, paths, folder):
+        added = []
+        for src in map(Path, paths):
+            if not src.exists() or src.parent == folder:
+                continue
+            dest, n = folder / src.name, 2
+            while dest.exists():  # never overwrite: "name 2.ext"
+                dest, n = folder / f"{src.stem} {n}{src.suffix}", n + 1
+            try:
+                (shutil.copytree if src.is_dir() else shutil.copy2)(src, dest)
+                added.append(dest)
+            except OSError as e:
+                self.js("toast", f"Could not add {src.name}: {e.strerror}")
+        if not added:
+            return
+        self.js("listed", {"path": str(folder), "items": self.list_dir(folder)})
+        self.js("toast", f"Added {added[0].name}" if len(added) == 1 else f"Added {len(added)} files")
+        self.refresh_git()
+
+    # --- tasks handed over from the home screen (tsukuru --task) ---------------------------------
+    def watch_inbox(self):
+        INBOX.mkdir(parents=True, exist_ok=True)
+        PIDFILE.write_text(str(os.getpid()))
+        self.inbox_monitor = Gio.File.new_for_path(str(INBOX)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+        self.inbox_monitor.connect("changed", lambda *_: GLib.timeout_add(150, lambda: self.take_tasks() or False))
+        self.take_tasks()
+
+    def take_tasks(self):
+        for f in sorted(INBOX.glob("*.json")):
+            try:
+                task = json.loads(f.read_text())
+                f.unlink()
+            except Exception:
+                report()
+                continue
+            folder = Path(task.get("dir") or "").expanduser()
+            if not folder.is_dir() or not (task.get("text") or "").strip():
+                continue
+            if not self.root or folder.resolve() != self.root:
+                self.open_project(str(folder))
+            b = chat.builder(self.state, self.root, task.get("ai"))
+            self.win.present()
+            self.js(
+                "task",
+                {"root": str(self.root), "text": task["text"], "builder": b["id"], "mode": task.get("mode") or ""},
+            )
+
     def sessions(self, root, limit=14, with_closed=False):
         return chat.sessions(
             root, limit, self.state.get("names"), set(self.state.get("closed", [])), with_closed=with_closed
@@ -1051,6 +1130,7 @@ class Tsukuru:
                 autocommit=self.state.get("autoCommit", True),
                 rules=self.rules_prompt(),
                 agent=msg.get("agent") or "claude",
+                acct=msg.get("acct") or None,
             )
         elif kind == "stop":
             self.runner.stop(msg.get("sid"))
@@ -1065,6 +1145,25 @@ class Tsukuru:
             self.in_thread(
                 lambda: self.sessions(root), lambda lst: self.js("sessions", {"root": str(root), "list": lst})
             )
+        elif kind == "setBuilder" and msg.get("root"):
+            # The project's own default: new sessions in it, and tasks the home screen hands it, use this AI.
+            b = chat.builder(self.state, msg["root"], msg.get("id"))
+            self.state.setdefault("builder", {})[msg["root"]] = b["id"]
+            save_state(self.state)
+            self.js("builderSet", {"root": msg["root"], "id": b["id"]})
+        elif kind == "browse":
+            from kuhaku_pick import pick_command
+
+            args = pick_command(("Show the AI a file", "Choose"))
+
+            def chosen():
+                if not args:
+                    return []
+                return json.loads(subprocess.run(args, capture_output=True, text=True).stdout or "[]")
+
+            self.in_thread(chosen, lambda paths: self.js("browsed", paths))
+        elif kind == "addFiles" and self.root:
+            self.add_files(msg.get("dir") or str(self.root))
         elif kind == "useAccount":
             # The same choice as Settings › AI › dev tools: new sessions start with it, older ones keep theirs.
             accounts.set_for("dev", msg["id"])
@@ -1271,8 +1370,87 @@ def shutil_which(name):
     return shutil.which(name)
 
 
+INBOX = HOME / ".local/state/kuhaku/tsukuru-inbox"
+PIDFILE = HOME / ".local/state/kuhaku/tsukuru.pid"
+
+
+def running():
+    try:
+        pid = int(PIDFILE.read_text())
+        return "tsukuru" in Path(f"/proc/{pid}/cmdline").read_text()
+    except (OSError, ValueError):
+        return False
+
+
+def command_line(argv):
+    """tsukuru --task FOLDER "what to do" [--ai work|personal|chatgpt|gemini] [--mode plan]: hand a task to
+    Tsukuru. It opens the project and starts a new session with the project's default AI, or the one named.
+    tsukuru --which FOLDER: the AI that project builds with. tsukuru --ais: every AI that can build.
+    Returns None when the window should open as usual."""
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="tsukuru", add_help=True)
+    ap.add_argument("folder", nargs="?")
+    ap.add_argument("text", nargs="?")
+    ap.add_argument("--task", action="store_true", help="start a new session in FOLDER with TEXT")
+    ap.add_argument("--ai", help="who builds: work, personal, chatgpt, gemini, or an id from --ais")
+    ap.add_argument("--mode", choices=("auto", "plan", "ask"), help="auto (default), plan, or ask first")
+    ap.add_argument("--which", action="store_true", help="print the AI FOLDER builds with")
+    ap.add_argument("--ais", action="store_true", help="print every AI that can build")
+    ap.add_argument("--set-default", metavar="AI", help="make AI the default for FOLDER")
+    a = ap.parse_args(argv)
+    if a.ais:
+        for b in chat.builders():
+            print(f"{b['id']}\t{b['label']}")
+        return 0
+    if not (a.task or a.which or a.set_default):
+        return None
+    if not a.folder or not Path(a.folder).expanduser().is_dir():
+        print("tsukuru: give a project folder", file=sys.stderr)
+        return 2
+    root = str(Path(a.folder).expanduser().resolve())
+    st = load_state()
+    if a.set_default:
+        b = chat.find_builder(a.set_default)
+        if not b:
+            print(f"tsukuru: no AI called {a.set_default!r}; see tsukuru --ais", file=sys.stderr)
+            return 2
+        st.setdefault("builder", {})[root] = b["id"]
+        save_state(st)
+        print(f"{Path(root).name} now builds with {b['label']}")
+        return 0
+    if a.which:
+        print(chat.builder(st, root)["label"])
+        return 0
+    if not (a.text or "").strip():
+        print("tsukuru: say what to do", file=sys.stderr)
+        return 2
+    b = chat.find_builder(a.ai) if a.ai else None
+    if a.ai and not b:
+        print(f"tsukuru: no AI called {a.ai!r}; see tsukuru --ais", file=sys.stderr)
+        return 2
+    b = b or chat.builder(st, root)
+    INBOX.mkdir(parents=True, exist_ok=True)
+    tmp = INBOX / f".{os.getpid()}.tmp"
+    tmp.write_text(json.dumps({"dir": root, "text": a.text, "ai": b["id"], "mode": a.mode or ""}))
+    tmp.rename(INBOX / f"{time.time():.6f}.json")
+    print(f"Handed to Tsukuru: {Path(root).name}, with {b['label']}")
+    if not running():
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), root],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    return 0
+
+
 if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    if len(sys.argv) > 1 and sys.argv[1].startswith("-") or "--task" in sys.argv or "--which" in sys.argv:
+        said = command_line(sys.argv[1:])
+        if said is not None:
+            sys.exit(said)
     arg = sys.argv[1] if len(sys.argv) > 1 else None
     if arg and arg.startswith("file://"):
         from urllib.parse import unquote, urlparse

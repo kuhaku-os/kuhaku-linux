@@ -97,6 +97,9 @@ body.noside .side { display:none; }
 .acctm { padding:4px 0 6px; } .acctm .o { display:flex; align-items:center; gap:10px; height:30px; padding:0 8px; font-size:13px; color:var(--fg2); cursor:pointer; }
 .acctm .o:hover { color:var(--fg); } .acctm .o .sq { width:12px; height:12px; box-sizing:border-box; box-shadow:inset 0 0 0 1px var(--fg2); flex-shrink:0; } .acctm .o.on .sq { background:var(--fg); box-shadow:none; }
 .acctm .h { padding:0 8px 4px; font-size:11.5px; color:var(--dim); }
+.acctm .o .tag { margin-left:auto; font-size:11.5px; color:var(--dim); } .acctm .note { padding:6px 8px 0; font-size:11.5px; line-height:1.45; color:var(--dim); max-width:240px; }
+.acctm .o.act { color:var(--fg); box-shadow:inset 0 1px 0 var(--line); margin-top:4px; padding-top:2px; }
+.aimenu { position:fixed; z-index:30; min-width:220px; background:var(--card); border-radius:10px; box-shadow:0 0 0 1px var(--line2), 0 12px 32px rgba(0,0,0,.12); padding:8px 6px 8px; }
 .me .av { width:22px; height:22px; border-radius:99px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line2); display:grid; place-items:center; font-size:11px; color:var(--fg2); }
 
 /* now, the meter, checks */
@@ -409,7 +412,7 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
             <div class="pbar">
               <button class="chip mode" id="mode" title="Shift+Tab"></button>
               <button class="chip ai" id="aiChip" hidden title="Which AI this session is with. A new session can be with any AI signed in on this computer."></button>
-              <button class="chip" id="atFile" title="Mention a file">@ File</button>
+              <button class="chip" id="atFile" title="Mention a file of the project, or browse for one anywhere">@ File</button>
               <button class="chip say" id="madoSay" hidden title="Hand the comments you left in Mado to Claude"></button>
               <span style="flex:1"></span>
               <span class="model" id="model"></span>
@@ -425,7 +428,7 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
         <div class="nowv" id="termv" hidden></div>
         <div class="files" id="files" hidden>
           <div class="tree"><div id="tree"></div>
-            <div class="tfoot"><button class="btn ghost" id="nFile">New file</button><button class="btn ghost" id="nFolder">New folder</button></div></div>
+            <div class="tfoot"><button class="btn ghost" id="addFiles" title="Copy files from anywhere on this computer into the project">Add files</button><button class="btn ghost" id="nFile">New file</button><button class="btn ghost" id="nFolder">New folder</button></div></div>
           <div class="ed">
             <div class="fhead" id="fhead" hidden><span class="d" id="fDir"></span><span class="f" id="fName"></span><span class="dot" id="fDirty" title="Unsaved (Cmd+S)" style="background:var(--accent)" hidden></span>
               <span id="fMark" style="font-size:12px;margin-left:6px"></span><span style="flex:1"></span>
@@ -476,6 +479,7 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
 <div class="ptip" id="ptip" hidden></div>
 <div class="ask" id="ask" hidden></div>
 <div class="toast" id="toast"></div>
+<div class="acctm aimenu" id="aiMenu" hidden></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const send = (m) => window.webkit.messageHandlers.ide.postMessage(JSON.stringify(m));
@@ -495,7 +499,7 @@ const MODES = [['auto', 'Auto', 'var(--fg)'], ['plan', 'Plan', 'var(--fg)'], ['a
 let S = {
   home: '', user: '', account: '', model: '',
   projects: [], root: null, name: '', sessions: [], sid: null, titles: {}, names: {}, all: null, board: {}, away: [], checks: {}, checkCmd: {}, audit: {}, rules: [], comments: { list: [], prompt: '' }, limits: null, logs: {}, busy: {}, needs: {}, waiting: {}, want: null, open: {},
-  view: 'chat', side: true, panel: false, term: false, mode: 0, agents: [{ id: 'claude', label: 'Claude' }], agent: 'claude', agentOf: {}, folded: {}, reviewFiles: [], inask: null, showAll: false, renaming: null, setSec: 'ai', back: 'chat',
+  view: 'chat', side: true, panel: false, term: false, mode: 0, agents: [{ id: 'claude', label: 'Claude' }], agent: 'claude', agentOf: {}, builders: [], pick: '', defOf: {}, whoOf: {}, folded: {}, reviewFiles: [], inask: null, showAll: false, renaming: null, setSec: 'ai', back: 'chat',
   git: { repo: false, changes: [] }, conn: {}, repos: null, chOpen: {}, diffs: {},
   pages: [], urls: {}, page: null, device: 'desktop',
 };
@@ -624,7 +628,7 @@ $('setBody').addEventListener('click', (e) => {
 $('bSet').onclick = () => S.view === 'settings' ? setView(S.back || 'chat') : openSettings();
 function aiHtml() {
   const ai = (S.conn.ai || []).filter((a) => a.works);
-  return '<div class="sub">The AIs signed in on this computer (Kūhaku’s Settings › AI). A new session can be with any of them: pick it beside Auto under the message box.</div><div class="grid">' +
+  return '<div class="sub">The AIs signed in on this computer (Kūhaku’s Settings › AI). Each project has a default (bottom left, beside your name): new sessions there, and work the home screen hands to Tsukuru, use it. A new session can be with another: the chip beside Auto.</div><div class="grid">' +
     ai.map((a) => `<div class="svc${a.signedIn ? ' on' : ''}${a.works ? '' : ' off'}"><div style="display:flex;align-items:center;gap:12px"><span class="ic" style="font-size:14px">${esc(a.label.split(' ').pop()[0])}</span><div style="min-width:0"><div class="nm">${esc(a.label)}</div>
       <div class="stt"><span class="dot" style="background:currentColor"></span>${a.signedIn ? (a.works ? 'Signed in · works in projects' : 'Signed in') : 'Not signed in'}</div></div></div>
       <div class="ds">${esc(a.note || (a.kind === 'codex' ? 'ChatGPT, through OpenAI’s Codex: reads, edits and runs commands in the project, like Claude.' : 'Claude Code: the main worker in every project.'))}</div>
@@ -653,15 +657,43 @@ $('logIn').addEventListener('click', (e) => {
 }, true);
 // Accounts: a word and its square per account. New sessions start with the chosen one; older sessions
 // carry on with the account they were made with.
-$('me').onclick = () => {
-  if ((S.accounts || []).length < 2) return;
-  const m = $('acctMenu');
-  if (!m.hidden) { m.hidden = true; return; }
-  m.innerHTML = '<div class="h">New sessions use</div>' + S.accounts.map((a) => `<div class="o${a.id === S.acctId ? ' on' : ''}" data-acct="${esc(a.id)}"><span class="sq"></span>${esc(a.label)}</div>`).join('');
+// Builders: who works in a project (Work Claude, Personal Claude, ChatGPT, Gemini). Each project has
+// its default; a new session can be with another. Older sessions carry on with whom they began.
+const bOf = (id) => S.builders.find((b) => b.id === id);
+const defOf = (root = S.root) => bOf(S.defOf[root]) || S.builders[0];
+function drawMe() {
+  const many = S.builders.length > 1, d = defOf();
+  $('meAcct').textContent = S.root && d ? d.label : (S.account || '');
+  $('me').classList.toggle('can', many && !!S.root);
+  $('me').title = many && S.root ? `The AI ${S.name} builds with: new sessions here, and tasks the home screen hands to Tsukuru. Click to change.` : '';
+}
+function aiMenu(kind, anchor) {
+  const m = $('aiMenu');
+  if (!m.hidden && m.dataset.kind === kind) { m.hidden = true; return; }
+  const d = defOf(), sel = kind === 'default' ? d.id : S.pick;
+  m.dataset.kind = kind;
+  m.innerHTML = `<div class="h">${kind === 'default' ? esc(S.name) + ' builds with' : 'This session is with'}</div>` +
+    S.builders.map((b) => `<div class="o${b.id === sel ? ' on' : ''}" data-b="${esc(b.id)}"><span class="sq"></span>${esc(b.label)}${b.id === d.id && kind !== 'default' ? '<span class="tag">project default</span>' : ''}</div>`).join('') +
+    (kind === 'default' ? '<div class="note">New sessions in this project, and work the home screen hands to Tsukuru, use it unless you choose otherwise.</div>'
+      : S.pick !== d.id ? `<div class="o act" data-def="${esc(S.pick)}">Make ${esc(bOf(S.pick).label)} the default here</div>` : '');
   m.hidden = false;
+  const r = anchor.getBoundingClientRect(), h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, r.top - h - 6) + 'px';
+}
+$('me').onclick = () => { if (S.root && S.builders.length > 1) aiMenu('default', $('me')); };
+$('aiMenu').onclick = (e) => {
+  const m = $('aiMenu'), o = e.target.closest('[data-b]'), def = e.target.closest('[data-def]');
+  if (def) { m.hidden = true; return send({ type: 'setBuilder', root: S.root, id: def.dataset.def }); }
+  if (!o) return;
+  m.hidden = true;
+  if (m.dataset.kind === 'default') { if (S.sid && S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length) pickBuilder(o.dataset.b); return send({ type: 'setBuilder', root: S.root, id: o.dataset.b }); }
+  pickBuilder(o.dataset.b);
 };
-$('acctMenu').onclick = (e) => { const o = e.target.closest('[data-acct]'); if (!o) return; $('acctMenu').hidden = true; if (o.dataset.acct !== S.acctId) send({ type: 'useAccount', id: o.dataset.acct }); };
-window.account = (a) => { S.acctId = a.id; $('meAcct').textContent = a.label; toast(`New sessions use ${a.label}`); };
+document.addEventListener('mousedown', (e) => { if (!$('aiMenu').hidden && !e.target.closest('#aiMenu, #aiChip, #me')) $('aiMenu').hidden = true; }, true);
+function pickBuilder(id) { const b = bOf(id); if (!b) return; S.pick = id; S.agent = b.agent; drawAgent(); drawSend(); }
+window.builderSet = (d) => { S.defOf[d.root] = d.id; drawMe(); drawAgent(); if (d.root === S.root) toast(`${S.name} builds with ${bOf(d.id).label}`); };
+window.account = (a) => { S.acctId = a.id; drawMe(); };
 $('nowRow').onclick = () => setView(S.view === 'now' ? 'chat' : 'now');
 
 // --- now: every session at work, in every project -------------------------------------------------
@@ -862,14 +894,15 @@ function togglePanel(on = !S.panel) { setView(on ? 'changes' : (S.back === 'chan
 window.init = (d) => {
   Object.assign(S, { home: d.home, user: d.user, account: d.account, model: d.model || '', autoCommit: d.autoCommit !== false });
   $('meAv').textContent = (d.user[0] || '?').toUpperCase(); $('meName').textContent = d.user; $('meAcct').textContent = d.account;
-  S.accounts = d.accounts || []; S.acctId = d.acctId; S.agents = d.agents || S.agents; $('me').classList.toggle('can', S.accounts.length > 1);
-  $('me').title = S.accounts.length > 1 ? 'Switch the Claude account new sessions use' : '';
+  S.accounts = d.accounts || []; S.acctId = d.acctId; S.agents = d.agents || S.agents;
+  S.builders = d.builders && d.builders.length ? d.builders : [{ id: 'claude:', agent: 'claude', acct: '', label: 'Claude' }];
+  S.pick = S.builders[0].id; drawMe();
   drawModel();
 };
 window.projects = (list) => { S.projects = list; drawSide(); if (!$('picker').hidden) drawPicker(); };
 window.project = (d) => {
   Object.assign(S, { root: d.root, name: d.name, sessions: d.sessions, sid: null, git: { repo: false, changes: [] }, chOpen: {}, diffs: {}, pages: [], page: null, treeLoaded: false });
-  delete S.needs[d.root]; S.checkCmd[d.root] = d.checks || ''; S.comments = { list: [], prompt: '' }; $('madoSay').hidden = true; askComments();
+  delete S.needs[d.root]; S.checkCmd[d.root] = d.checks || ''; if (d.builder) S.defOf[d.root] = d.builder; pickBuilder(defOf(d.root).id); drawMe(); $('aiMenu').hidden = true; S.comments = { list: [], prompt: '' }; $('madoSay').hidden = true; askComments();
   children = {}; expanded = new Set([d.root]); docs = {}; cur = null; S.reviewFiles = []; endInlineAsk(); showEditor();
   closeModals();
   const want = S.want; S.want = null;
@@ -890,6 +923,7 @@ function newSession(quiet) {
   if (!S.root) return openPicker();
   if (S.busy[S.sid] === undefined && S.sid && S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length) delete S.logs[S.sid];
   S.sid = 'new:' + Date.now(); S.logs[S.sid] = []; $('input').value = '';
+  if (S.builders) pickBuilder(defOf().id);
   drawSide(); drawHead(); drawLog(); setView('chat'); drawAgent();
   if (quiet) return;
   const r = document.querySelector('.srow.on'); if (r) r.classList.add('fresh');
@@ -976,24 +1010,30 @@ window.model = (m) => { S.model = m; drawModel(); };
 function drawSend() {
   const busy = !!S.busy[S.sid], has = $('input').value.trim();
   $('send').innerHTML = busy ? STOP : UP; $('send').className = 'sendb' + (busy || has ? ' go' : ''); $('send').title = busy ? 'Stop' : 'Send (Enter)';
-  const who = agentName(sessionAgent());
+  const who = sessionWho();
   $('input').placeholder = S.root ? (busy ? `${who} is working on this. Ctrl+N starts another session beside it.` : `Ask ${who} to build something in ${S.name}`) : 'Open a project first';
 }
 $('mode').onclick = () => { S.mode = (S.mode + 1) % MODES.length; drawMode(); };
 // The AI a session is with: chosen for a new session, fixed once it has begun.
 function sessionAgent() { if (!S.sid || S.sid.startsWith('new:')) return S.agent; return S.agentOf[S.sid] || (S.sessions.find((x) => x.id === S.sid) || (S.all || []).find((x) => x.id === S.sid) || {}).agent || 'claude'; }
+// Who a session is with, in words: "Work Claude" for a new one or one that says its account.
+function sessionWho() {
+  if (!S.sid || S.sid.startsWith('new:')) return (bOf(S.pick) || {}).label || agentName(S.agent);
+  const x = S.sessions.find((y) => y.id === S.sid) || (S.all || []).find((y) => y.id === S.sid) || {};
+  return S.whoOf[S.sid] || (sessionAgent() === 'claude' && x.acct) || agentName(sessionAgent());
+}
 function drawAgent() {
   const c = $('aiChip'), fresh = !S.sid || S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length;
-  c.hidden = S.agents.length < 2 && sessionAgent() === 'claude';
-  c.textContent = agentName(sessionAgent()); c.style.cursor = fresh ? '' : 'default';
-  c.title = fresh ? 'Which AI this new session is with (click to change)' : 'This session is with ' + agentName(sessionAgent()) + '. A new session (Ctrl N) can be with another.';
+  c.hidden = (S.builders || []).length < 2 && sessionAgent() === 'claude';
+  c.textContent = sessionWho(); c.style.cursor = fresh ? '' : 'default';
+  c.title = fresh ? 'Which AI this new session is with (click to change, or make it this project\'s default)' : 'This session is with ' + sessionWho() + '. A new session (Ctrl N) can be with another.';
   $('model').textContent = sessionAgent() === 'claude' ? modelName() : '';
   if ($('tChat')) $('tChat').textContent = agentName(sessionAgent());
 }
 $('aiChip').onclick = () => {
   const fresh = !S.sid || S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length;
   if (!fresh) return toast('A new session (Ctrl N) can be with another AI');
-  const i = S.agents.findIndex((a) => a.id === S.agent); S.agent = S.agents[(i + 1) % S.agents.length].id; drawAgent(); drawSend();
+  aiMenu('session', $('aiChip'));
 };
 window.sessionModel = (d) => { S.agentOf[d.sid] = d.agent || 'codex'; drawAgent(); drawSide(); };
 $('atFile').onclick = () => { if (S.root) openQuick(true); };
@@ -1014,8 +1054,8 @@ function ask(text, mode) {
   S.logs[S.sid] = log;
   if (text === $('input').value.trim()) { $('input').value = ''; $('input').style.height = ''; }
   pinned = true;
-  const agent = sessionAgent(); if (isNew) S.agentOf[S.sid] = agent;
-  send({ type: 'ask', sid: S.sid, text, mode: mode || MODES[S.mode][0], isNew, agent });
+  const agent = sessionAgent(), b = isNew ? bOf(S.pick) : null; if (isNew) { S.agentOf[S.sid] = agent; if (b) S.whoOf[S.sid] = b.label; }
+  send({ type: 'ask', sid: S.sid, text, mode: mode || MODES[S.mode][0], isNew, agent, acct: b ? b.acct : '' });
   S.busy[S.sid] = S.root; delete S.waiting[S.sid];
   board(S.sid, S.root, { at: Date.now() / 1000, doing: 'Thinking', needs: false });
   if (!S.titles[S.sid]) { const k = S.sessions.find((x) => x.id === S.sid); S.titles[S.sid] = k ? k.title : (text.length > 60 ? text.slice(0, 59) + '…' : text); }
@@ -1023,7 +1063,7 @@ function ask(text, mode) {
 }
 // The backend gives a new session its real id as soon as it starts.
 window.started = (d) => {
-  if (d.old && d.old !== d.sid) { S.logs[d.sid] = S.logs[d.old]; delete S.logs[d.old]; S.titles[d.sid] = S.titles[d.old]; if (S.busy[d.old]) { S.busy[d.sid] = S.busy[d.old]; delete S.busy[d.old]; } if (S.agentOf[d.old]) S.agentOf[d.sid] = S.agentOf[d.old]; if (S.inask && S.inask.sid === d.old) S.inask.sid = d.sid; if (S.board[d.old]) { S.board[d.sid] = { ...S.board[d.old], sid: d.sid }; delete S.board[d.old]; } if (S.waiting[d.old]) { S.waiting[d.sid] = S.waiting[d.old]; delete S.waiting[d.old]; } if (S.sid === d.old) S.sid = d.sid; }
+  if (d.old && d.old !== d.sid) { S.logs[d.sid] = S.logs[d.old]; delete S.logs[d.old]; S.titles[d.sid] = S.titles[d.old]; if (S.busy[d.old]) { S.busy[d.sid] = S.busy[d.old]; delete S.busy[d.old]; } if (S.agentOf[d.old]) S.agentOf[d.sid] = S.agentOf[d.old]; if (S.whoOf[d.old]) S.whoOf[d.sid] = S.whoOf[d.old]; if (S.inask && S.inask.sid === d.old) S.inask.sid = d.sid; if (S.board[d.old]) { S.board[d.sid] = { ...S.board[d.old], sid: d.sid }; delete S.board[d.old]; } if (S.waiting[d.old]) { S.waiting[d.sid] = S.waiting[d.old]; delete S.waiting[d.old]; } if (S.sid === d.old) S.sid = d.sid; }
   drawSide();
 };
 window.chat = (d) => {
@@ -1093,7 +1133,7 @@ function drawTree() {
 $('tree').addEventListener('click', (e) => {
   const n = e.target.closest('.node'); if (!n) return;
   const p = n.dataset.p;
-  if (n.dataset.dir) { if (expanded.has(p)) expanded.delete(p); else { expanded.add(p); if (!children[p]) send({ type: 'list', path: p }); } drawTree(); }
+  if (n.dataset.dir) { S.treeDir = p; if (expanded.has(p)) expanded.delete(p); else { expanded.add(p); if (!children[p]) send({ type: 'list', path: p }); } drawTree(); }
   else openFile(p);
 });
 function openFile(p) {
@@ -1150,6 +1190,7 @@ window.changedOnDisk = (d) => {
 };
 window.deletedOnDisk = (d) => { const t = docs[d.path]; if (t) toast(`${t.name} was deleted on disk`); };
 const curDir = () => (cur ? cur.path.slice(0, cur.path.lastIndexOf('/')) : S.root);
+$('addFiles').onclick = () => S.root && send({ type: 'addFiles', dir: cur ? curDir() : (S.treeDir || S.root) });
 $('nFile').onclick = () => S.root && promptBox('New file', '', (name) => send({ type: 'newFile', dir: curDir(), name }));
 $('nFolder').onclick = () => S.root && promptBox('New folder', '', (name) => send({ type: 'newFolder', dir: curDir(), name }));
 
@@ -1339,14 +1380,30 @@ function score(f, q) { let i = 0, s = 0, last = -1; const lf = f.toLowerCase(); 
 function drawQuick() {
   const q = $('quickIn').value.trim().toLowerCase().replace(/\s+/g, '');
   qres = (q ? allFiles.map((f) => [f, score(f, q)]).filter((x) => x[1] >= 0).sort((a, b) => b[1] - a[1]).map((x) => x[0]) : allFiles).slice(0, 60); qsel = 0;
-  $('quickRes').innerHTML = qres.map((f, i) => `<div class="pkr${i === qsel ? ' sel' : ''}" data-i="${i}"><span class="a">${esc(f.split('/').pop())}</span><span class="b">${esc(f)}</span></div>`).join('');
+  $('quickRes').innerHTML = qres.map((f, i) => `<div class="pkr${i === qsel ? ' sel' : ''}" data-i="${i}"><span class="a">${esc(f.split('/').pop())}</span><span class="b">${esc(f)}</span></div>`).join('') +
+    (quickMention ? '<div class="pkr" data-browse><span class="a">Browse the computer…</span><span class="b">a file from anywhere, not only this project</span></div>' : '');
 }
 $('quickIn').addEventListener('input', drawQuick);
 $('quickIn').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); qsel = Math.max(0, Math.min(qres.length - 1, qsel + (e.key === 'ArrowDown' ? 1 : -1))); [...$('quickRes').children].forEach((r, i) => r.classList.toggle('sel', i === qsel)); $('quickRes').children[qsel]?.scrollIntoView({ block: 'nearest' }); }
   if (e.key === 'Enter' && qres[qsel]) quickPick(qres[qsel]);
 });
-$('quickRes').addEventListener('click', (e) => { const r = e.target.closest('.pkr'); if (r) quickPick(qres[+r.dataset.i]); });
+$('quickRes').addEventListener('click', (e) => {
+  if (e.target.closest('[data-browse]')) { $('quick').hidden = true; return send({ type: 'browse' }); }
+  const r = e.target.closest('.pkr'); if (r) quickPick(qres[+r.dataset.i]);
+});
+window.browsed = (paths) => {
+  if (!paths || !paths.length) return;
+  const i = $('input'); i.value = (i.value && !i.value.endsWith(' ') ? i.value + ' ' : i.value) + paths.map((p) => '@' + relOf(p)).join(' ') + ' ';
+  setView('chat'); i.focus(); drawSend();
+};
+// A task the home screen handed over (tsukuru --task): a new session, with the AI it names or the project's own.
+window.task = (d) => {
+  if (d.root !== S.root) return;
+  newSession(true); if (d.builder) pickBuilder(d.builder);
+  const m = MODES.findIndex((x) => x[0] === d.mode); if (m >= 0) { S.mode = m; drawMode(); }
+  ask(d.text);
+};
 
 // --- preview ------------------------------------------------------------------------------------
 window.pages = (d) => { if (d.root !== S.root) return; S.pages = d.list; drawPreview(); };

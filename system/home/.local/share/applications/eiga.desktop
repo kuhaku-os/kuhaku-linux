@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Eiga
+GenericName=Film
+Comment=映画: your takes into a film, with Claude as the editor
+Exec=$HOME/.local/bin/eiga %f
+Icon=eiga
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+StartupWMClass=eiga.py

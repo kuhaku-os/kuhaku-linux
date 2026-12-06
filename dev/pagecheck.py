@@ -21,6 +21,7 @@ PAGES = [
     "pick/pick.html",
     "kansei/kansei.html",
     "kiroku/kiroku.html",
+    "eiga/eiga.html",
     "mail/tegami.html",
     "ide/tsukuru.html",
     "browser.html",

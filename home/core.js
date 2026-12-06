@@ -314,7 +314,7 @@ document.addEventListener('keydown', (e) => {
 
 // What Claude put on screen during the job (a page, a file, a folder, an app) or made as a file,
 // as quiet links under the answer: one click opens it again, in the same app.
-const APP_NAMES = { mado: 'Mado', miru: 'Miru', tegami: 'Tegami', tsukuru: 'Tsukuru', kansei: 'Kansei', kiroku: 'Kiroku' };
+const APP_NAMES = { mado: 'Mado', miru: 'Miru', tegami: 'Tegami', tsukuru: 'Tsukuru', kansei: 'Kansei', kiroku: 'Kiroku', eiga: 'Eiga' };
 const undo = (u) => { try { return decodeURI(u); } catch (e) { return u; } };
 const appName = (a) => APP_NAMES[a] || (a ? a[0].toUpperCase() + a.slice(1) : '');
 function drawOpened(list) {

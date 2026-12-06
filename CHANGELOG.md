@@ -5,6 +5,9 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 ## Unreleased
 
+### New
+- **Eiga (映画), films from your takes.** Bring in the camera files and the separate mic's recordings: Eiga makes light review copies on the graphics chip, lays each recording under the take it belongs to, measures the sound, hears every word offline and says which takes are ready and why. Claude cuts a first draft from a short brief; you watch it, press N to leave a note at the moment, and send the notes for the next draft, with Claude's reply under each. The final renders in 4K or 1080p at streaming loudness, with captions. Rules from your notes carry over to every film.
+
 ## 0.6.0 — 2026-12-06
 
 ### New

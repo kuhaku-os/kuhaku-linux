@@ -43,6 +43,7 @@ flowchart TB
         Ts["tsukuru.py · Tsukuru<br/>making things with Claude"]
         Ka["kansei.py · Kansei<br/>what the computer is doing"]
         Ki["kiroku.py · Kiroku<br/>every AI job, with its cost"]
+        Ei["eiga.py · Eiga<br/>takes into a film"] --- EC["eiga_core · eiga_media"]
     end
 
     K -->|launches| apps
@@ -101,6 +102,7 @@ Each app keeps its window in one file and its other parts beside it, by subject:
 | Miru (files) | `miru.py` the window · `miru_files.py` kinds, sizes, USB drives, PDF pages, 3D meshes · `kumo.py` Dropbox and Google Drive |
 | Mado (web) | `browser.py` the bar, tabs and modes, run over Chromium · `browser_engine.py` finds and starts Chromium, its profile, the one-time copy of the old sign-ins, the extension · `browser_cdp.py` the DevTools connection · `browser_x.py` Chromium's window under the bar, Mado's keys on it · `browser_web.py` the tracker list, devices, bar scripts · `browser_notes.py` + `browser/notes.js` comments on pages for Claude (Developer mode) · `browser_qt.py` the Qt WebEngine fallback · `browser_webkit.py` the WebKit one |
 | Tsukuru (code) | `tsukuru.py` the window · `tsukuru_tools.py` git, GitHub/GitLab/Railway sign-ins, saved state · `tsukuru_chat.py` the chat with Claude · `tsukuru_work.py` checks after each turn, Mado comments, Now, plan limits |
+| Eiga (film) | `eiga.py` the window and its media server · `eiga_core.py` the `Studio`: films (a folder each, `film.json`), takes, Claude's cut and review rounds, the rules it learned · `eiga_media.py` everything that touches pictures or sound, always in its own process with the venv Python (ffmpeg on VA-API, numpy for sync and levels, faster-whisper for the words); the window reads the status files it leaves · `eiga/` the page |
 | Touch keyboard | `kuhaku-tablet.py` · `tablet_keyboard.py` the keyboard window · `tablet_keys.py` layouts and key drawings · `tablet_ink.py` pen writing · `tablet_x11.py` typing into X11 · `tablet_base.py` |
 | Gestures | `kuhaku-gestures.py` the swipe between screens · `gestures_overview.py` the cards · `gestures_common.py` windows, icons and swipe distances |
 

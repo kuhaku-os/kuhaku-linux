@@ -1053,7 +1053,7 @@ def describe(ev):
 
 
 # Commands that put something on screen: the words after them are what was opened.
-OPENERS = {"mado", "miru", "tegami", "tsukuru", "kansei", "kiroku", "xdg-open"}
+OPENERS = {"mado", "miru", "tegami", "tsukuru", "kansei", "kiroku", "eiga", "xdg-open"}
 
 
 def _target(w):

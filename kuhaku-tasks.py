@@ -93,6 +93,8 @@ NAMES = {
     "terminal.py": "Terminal",
     "kansei.py": "Kansei",
     "kiroku.py": "Kiroku",
+    "eiga.py": "Eiga",
+    "eiga_media.py": "Eiga, rendering",
     "kumo.py": "Kumo",
     "kuhaku-eye.py": "Kūhaku's eye",
     "transcribe.py": "Dictation",

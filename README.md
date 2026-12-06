@@ -12,6 +12,7 @@ Kūhaku replaces the usual desktop with one quiet screen: you say what you want,
 - **Tsukuru** (作る, to make): a code editor for making things with Claude.
 - **Kansei** (管制, mission control): everything the computer is doing, live.
 - **Kiroku** (記録, the record): every job an AI has done here, with model, time, tokens, cost and energy.
+- **Eiga** (映画, film): your takes into a film, with Claude as the editor. Review copies on the graphics chip, the separate mic laid under its camera by itself, every word heard offline; Claude cuts, you leave notes at the moment, it makes the next draft.
 - **Terminal**: a shell in the same design.
 
 It runs as an X11 session on Debian 13 (or Linux Mint) with xfwm4 as its window manager, and is written in Python with GTK/WebKit and Qt WebEngine views.

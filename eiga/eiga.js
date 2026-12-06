@@ -1,0 +1,457 @@
+// Eiga's page: draws what eiga_core.py sends (showFilms, showFilm, progress) and posts what you do.
+'use strict';
+const send = (m) => window.webkit.messageHandlers.eiga.postMessage(JSON.stringify(m));
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const clock = (t) => { t = Math.max(0, t || 0); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`; };
+const len = (t) => { t = Math.round(t || 0); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+if (new URLSearchParams(location.search).get('theme') === 'night') document.body.classList.add('night');
+
+let films = null;          // the Films list, when no film is open
+let F = null;              // the open film, as eiga_core pushes it
+let screen = 'films';
+const ui = { take: null, draft: null, filter: 'open', whole: false, details: false, newFilm: {}, brief: null, quality: '4k', captions: true };
+
+// --- from Python -------------------------------------------------------------------------
+window.showFilms = (d) => { films = d; F = null; screen = 'films'; draw(); };
+window.showFilm = (d) => {
+  const first = !F || F.path !== d.path;
+  F = d;
+  if (first) { ui.take = null; ui.draft = null; ui.brief = null; }
+  if (d.screen) screen = d.screen;
+  else if (first || screen === 'films' || screen === 'new') screen = 'takes';
+  const last = F.drafts[F.drafts.length - 1];
+  if (d.screen === 'review' && last) ui.draft = last.n;
+  draw();
+};
+window.progress = (list) => {
+  for (const p of list) {
+    if (p.take) {
+      const row = document.querySelector(`[data-take="${p.take}"] .stepline`);
+      if (row) row.innerHTML = `${esc(p.step || 'Waiting')}<div class="bar"><i style="width:${Math.round((p.p || 0) * 100)}%"></i></div>`;
+    } else {
+      const el = $(p.final ? 'finalProgress' : `draftProgress${p.draft}`);
+      if (el) el.innerHTML = `<span class="pulse"></span>${esc(p.step || 'Waiting')} · ${Math.round((p.p || 0) * 100)} %`;
+    }
+  }
+};
+window.toast = (d) => {
+  const t = $('toast'); t.textContent = d.text; t.hidden = false;
+  clearTimeout(window._toast); window._toast = setTimeout(() => { t.hidden = true; }, 5200);
+};
+
+// --- drawing -------------------------------------------------------------------------------
+function draw() {
+  const inFilm = !!F && screen !== 'films' && screen !== 'new';
+  document.body.classList.toggle('infilm', inFilm);
+  $('rail').hidden = !inFilm;
+  if (inFilm) {
+    const ready = F.takes.some((t) => t.state === 'done' && !t.used_by);
+    const draft = F.drafts.length > 0;
+    for (const b of document.querySelectorAll('.rail [data-go]')) {
+      const g = b.dataset.go;
+      b.classList.toggle('on', g === screen);
+      b.classList.toggle('off', (g === 'cut' && !ready) || ((g === 'review' || g === 'finish') && !draft));
+    }
+  }
+  if (screen !== 'review') stopReview();
+  ({ films: drawFilms, new: drawNew, takes: drawTakes, cut: drawCut, review: drawReview, finish: drawFinish })[screen]();
+}
+
+function drawFilms() {
+  const rows = (films?.films || []).map((f) => `<div class="row${f.away ? ' away' : ''}" data-open="${esc(f.path)}"><span class="name">${esc(f.name)}</span><span class="state">${esc(f.state)}</span></div>`).join('');
+  $('main').innerHTML = `<div class="films">
+    <div class="head"><h1>Films</h1><span class="grow"></span><button class="act" data-do="newfilm">New film</button></div>
+    ${rows || '<div class="empty">No films yet. A film starts from the takes you filmed.</div>'}
+    <div class="where">Saved in ${esc(films?.root || '')}</div></div>`;
+}
+
+function drawNew() {
+  const n = ui.newFilm;
+  n.length = n.length || { mode: 'between', min: 120, max: 240 };
+  const L = n.length;
+  const opt = (k, v, label) => `<button class="opt${L.mode === v ? ' on' : ''}" data-len="${v}">${label}</button>`;
+  $('main').innerHTML = `<div class="form">
+    <h1>New film</h1><p class="lead">Bring in the takes you filmed; Claude cuts from them and you review.</p>
+    <label class="k">Name</label><input class="field" id="nName" placeholder="What the film is called" value="${esc(n.name || '')}">
+    <label class="k">What it is for, and who it is for</label><textarea class="field" id="nPurpose" rows="2" placeholder="A launch film for people who …">${esc(n.purpose || '')}</textarea>
+    <label class="k">Length of the film</label>
+    <div class="opts">${opt('len', 'any', 'Don’t mind')}${opt('len', 'about', 'About')}${opt('len', 'between', 'Between')}</div>
+    <div class="opts" style="margin-top:16px;${L.mode === 'any' ? 'display:none' : ''}">
+      <span class="num">${len(L.min)}</span><button class="link" data-min="-30">−</button><button class="link" data-min="30">+</button>
+      ${L.mode === 'between' ? `<span class="dim">to</span><span class="num">${len(L.max)}</span><button class="link" data-max="-30">−</button><button class="link" data-max="30">+</button>` : ''}
+      <span class="dim">min</span></div>
+    <div style="margin-top:44px;display:flex;gap:18px"><button class="act" data-do="create">Create and add footage</button><button class="quiet" data-do="cancelnew">Cancel</button></div>
+  </div>`;
+  setTimeout(() => $('nName')?.focus(), 30);
+}
+
+function takeRows() {
+  return F.takes.map((t) => {
+    const sel = ui.take === t.id ? ' sel' : '';
+    if (t.used_by) {
+      return `<tr class="pick mic${sel}" data-take="${t.id}"><td>${esc(t.name)}</td><td class="num">${len(t.duration)}</td><td colspan="2">Sound for ${esc(F.takes.find((x) => x.id === t.used_by)?.name || t.used_by)}</td><td></td></tr>`;
+    }
+    const work = t.state === 'working';
+    const state = work ? `<td colspan="2" class="stepline dim">${esc(t.step || 'Waiting')}<div class="bar"><i style="width:${Math.round((t.p || 0) * 100)}%"></i></div></td>`
+      : t.state === 'failed' ? `<td colspan="2" class="v-Redo">Could not read it: ${esc(t.error)}</td>`
+      : `<td class="v-${esc(t.verdict)}">${esc(t.verdict)}</td><td class="dim">${esc(t.why)}</td>`;
+    return `<tr class="pick${sel}" data-take="${t.id}"><td>${esc(t.name)}</td><td class="num">${len(t.duration)}</td>${state}<td class="dim">${t.mic ? 'own mic' : t.sound_only ? 'sound' : ''}</td></tr>`;
+  }).join('');
+}
+
+function takeSide() {
+  const t = F.takes.find((x) => x.id === ui.take) || F.takes.find((x) => !x.used_by) || F.takes[0];
+  if (!t) return '<div class="dim" style="font-size:13.5px">Add your camera files and, if you had one, the separate mic’s recordings. Eiga lays each recording under its take by itself.</div>';
+  const pic = t.proxy ? `<video class="pic" src="${t.proxy}" poster="${t.thumb}" controls preload="metadata"></video>` : t.thumb ? `<img class="pic" src="${t.thumb}">` : '<div class="pic"></div>';
+  const mic = t.mic ? F.takes.find((x) => x.id === t.mic) : null;
+  const wave = (t.wave || []).filter((_, i) => i % 8 === 0).map((v) => `<i style="height:${Math.max(1, v / 100 * 34)}px"></i>`).join('');
+  return `${pic}<h2>${esc(t.name)}</h2><div class="${t.verdict ? 'v-' + esc(t.verdict) : 'dim'}" style="font-size:13.5px">${esc(t.verdict || t.step || '')}${t.why ? ` <span class="dim">· ${esc(t.why)}</span>` : ''}</div>
+    <dl><dt>File</dt><dd>${esc(t.file)}</dd>
+    ${t.camera ? `<dt>Picture</dt><dd>${esc(t.camera)}</dd>` : ''}
+    <dt>Length</dt><dd class="num">${len(t.duration)}</dd>
+    ${t.made ? `<dt>Made</dt><dd>${esc(t.made)}</dd>` : ''}
+    ${mic ? `<dt>Sound</dt><dd>${esc(mic.name)}, laid under it (${esc(t.sync.split(', ')[1] || '')})</dd>` : ''}
+    ${t.peak != null ? `<dt>Peak</dt><dd class="num">${t.peak} dBFS</dd><dt>Voice over room</dt><dd class="num">${t.gap} dB <span class="dim">· aim 35</span></dd>` : ''}
+    ${t.words ? `<dt>Words</dt><dd class="num">${t.words}</dd>` : ''}</dl>
+    ${wave ? `<div class="wave">${wave}</div>` : ''}
+    ${t.text ? `<p class="said">${esc(t.text)}${t.words > 60 ? ' …' : ''}</p>` : ''}
+    <button class="link" data-remove="${t.id}" style="margin-top:14px">Remove from this film</button>`;
+}
+
+function drawTakes() {
+  const real = F.takes.filter((t) => !t.used_by);
+  const ready = real.filter((t) => t.verdict === 'Ready').length;
+  const working = F.takes.some((t) => t.state === 'working');
+  $('main').innerHTML = `<div class="split"><div class="work"><div class="page">
+    <div class="head"><h1>Takes</h1><span class="sub">${real.length} take${real.length === 1 ? '' : 's'}, ${ready} ready to cut</span><span class="grow"></span><button class="quiet" data-do="add">Add footage</button></div>
+    <p class="lead">${esc(F.name)}${F.purpose ? ' · ' + esc(F.purpose) : ''}</p>
+    ${F.takes.length ? `<table class="list"><tr><th>Take</th><th>Length</th><th>Verdict</th><th>Why</th><th></th></tr>${takeRows()}</table>` : '<div class="empty">No footage yet.<br><br><button class="act" data-do="add">Add footage</button></div>'}
+    <div class="foot"><span class="note">${working ? 'Eiga is reading the footage. You can start the cut once a take is ready.' : 'Redo takes stay in; Claude simply prefers the better ones.'}</span><span class="grow"></span>
+      <button class="act" data-go="cut" ${real.some((t) => t.state === 'done') ? '' : 'disabled'}>${F.drafts.length ? 'Cut again' : 'Start the cut'}</button></div>
+  </div></div><div class="side" id="takeSide">${takeSide()}</div></div>`;
+}
+
+function drawCut() {
+  if (!ui.brief) ui.brief = { length: 'brief', pace: 'calm', music: F.brief.music_file ? 'under' : 'none', ...F.brief };
+  const b = ui.brief;
+  const L = F.length || {};
+  const fromBrief = L.mode === 'between' ? `From the brief, ${len(L.min)}–${len(L.max)}` : L.mode === 'about' ? `From the brief, about ${len(L.min)}` : 'As the material needs';
+  const o = (k, v, label) => `<button class="opt${b[k] === v ? ' on' : ''}" data-brief="${k}" data-v="${v}">${label}</button>`;
+  const ready = F.takes.filter((t) => t.state === 'done' && !t.used_by).length;
+  const rules = F.rules.length;
+  $('main').innerHTML = `<div class="form">
+    <h1>How should the ${F.drafts.length ? 'new' : 'first'} cut feel?</h1>
+    <p class="lead">${ready} take${ready === 1 ? '' : 's'} to cut from. Answer what matters, skip the rest.</p>
+    <label class="k">Length</label><div class="opts">${o('length', 'brief', fromBrief)}${o('length', 'shorter', 'Shorter')}${o('length', 'longer', 'Longer')}</div>
+    <label class="k">Pace</label><div class="opts">${o('pace', 'calm', 'Calm')}${o('pace', 'steady', 'Steady')}${o('pace', 'lively', 'Lively')}</div>
+    <label class="k">Music</label><div class="opts">${o('music', 'under', 'Under the voice')}${o('music', 'none', 'No music')}</div>
+    ${b.music === 'under' ? `<div style="margin-top:12px;font-size:13.5px" class="dim">${F.brief.music_name ? esc(F.brief.music_name) + ' · <button class="link" data-do="music">Change</button> · <button class="link" data-do="nomusic">Remove</button>' : '<button class="link" data-do="music">Choose a music file</button>'}</div>` : ''}
+    <label class="k">Must keep</label><input class="field" data-text="keep" placeholder="A line, a shot, a moment" value="${esc(b.keep || '')}">
+    <label class="k">Leave out</label><input class="field" data-text="leave" placeholder="Anything that must not be in it" value="${esc(b.leave || '')}">
+    <label class="k">Anything else for this cut</label><textarea class="field" data-text="else" rows="2" placeholder="Open on the empty screen, not on my face.">${esc(b.else || '')}</textarea>
+    <div style="margin-top:40px;display:flex;gap:18px;align-items:center">
+      ${F.busy ? `<div class="busyline"><span class="pulse"></span>${esc(F.busy)}… this takes a minute or two.</div>` : `<button class="act" data-do="cut">Cut it</button><button class="quiet" data-do="justcut">Just cut it, use what you know</button>`}
+    </div>
+    <p class="dim" style="font-size:12.5px;margin-top:26px">Uses your ${rules} rule${rules === 1 ? '' : 's'}: ${F.rules.map(esc).join(' · ')}</p>
+  </div>`;
+}
+
+// --- review ----------------------------------------------------------------------------------
+let V = null;  // the review video element, kept across redraws so playback never restarts
+function currentDraft() {
+  return F.drafts.find((d) => d.n === ui.draft) || F.drafts[F.drafts.length - 1];
+}
+function stopReview() { if (V) { V.pause(); V = null; } }
+
+function drawReview() {
+  const d = currentDraft();
+  if (!d) { screen = 'takes'; return draw(); }
+  ui.draft = d.n;
+  const keep = V && V.dataset.src === d.video && document.body.contains(V);
+  if (!keep || !$('reviewStage')) {
+    const opts = F.drafts.map((x) => `<option value="${x.n}"${x.n === d.n ? ' selected' : ''}>Draft ${x.n}</option>`).join('');
+    $('main').innerHTML = `<div class="review"><div class="stage" id="reviewStage">
+      <div class="top"><h1>${esc(F.name)}</h1><select id="draftPick">${opts}</select><span class="grow"></span>
+        <button class="link" data-do="details">Details</button><button class="link" data-do="big" style="margin-left:18px">Big screen</button></div>
+      <div class="screen" id="screen"></div>
+      <div class="controls"><span class="num" id="time">00:00</span><span class="dim num">/ ${clock(d.length)}</span><span class="grow"></span>
+        <button class="step" data-do="prevshot" title="Previous shot (Up)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 5v14M18 5l-9 7 9 7z"/></svg></button>
+        <button class="play" data-do="play" title="Play (Space)" id="playBtn"></button>
+        <button class="step" data-do="nextshot" title="Next shot (Down)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
+        <span class="grow"></span><span class="dim" style="font-size:12.5px">${d.shots.length} shots</span></div>
+      <div class="tl" id="tl"></div>
+    </div><div class="notes" id="notes"></div></div>`;
+    const scr = $('screen');
+    if (d.state === 'done' && d.video) {
+      V = document.createElement('video');
+      V.src = d.video; V.dataset.src = d.video; V.preload = 'auto';
+      V.addEventListener('timeupdate', tickReview);
+      V.addEventListener('play', playIcon); V.addEventListener('pause', playIcon);
+      scr.appendChild(V);
+      $('bigVideo').src = d.video;
+    } else {
+      V = null;
+      scr.innerHTML = d.state === 'failed'
+        ? `<div class="wait">The draft did not render: ${esc(d.error)}<br><br><button class="act" data-do="redraft">Render it again</button></div>`
+        : `<div class="wait"><div class="busyline" id="draftProgress${d.n}" style="justify-content:center"><span class="pulse"></span>Rendering draft ${d.n}</div>
+           ${d.summary ? `<p style="max-width:520px;margin:22px auto 0;font-size:14px;line-height:1.6">${esc(d.summary)}</p>` : ''}</div>`;
+    }
+    playIcon();
+  }
+  drawTimeline(d);
+  drawNotes(d);
+  tickReview();
+}
+
+function playIcon() {
+  const b = $('playBtn'); if (!b) return;
+  b.innerHTML = V && !V.paused
+    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>'
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>';
+}
+
+function drawTimeline(d) {
+  const tl = $('tl'); if (!tl) return;
+  const total = d.length || 1;
+  const shots = d.shots.map((s, i) => `<b data-shot="${i}" class="${s.over ? 'over' : ''}" style="width:${(s.end - s.start) / total * 100}%" title="Shot ${i + 1} · ${esc(s.name)}${s.over_name ? ' with ' + esc(s.over_name) + ' over it' : ''}"><span>${i + 1}</span></b>`).join('');
+  const marks = F.comments.filter((c) => c.draft === d.n && c.shot).map((c) => `<i class="${c.state === 'open' ? 'open' : ''}" style="left:${c.t / total * 100}%"></i>`).join('');
+  const w = d.wave || [];
+  const step = Math.max(1, Math.floor(w.length / 400));
+  const wave = w.filter((_, i) => i % step === 0).map((v) => `<i style="height:${Math.max(1, v / 100 * 34)}px"></i>`).join('');
+  tl.innerHTML = `<div class="marks">${marks}</div><div class="shots">${shots}</div><div class="wave2">${wave}</div><div class="head2" id="head2"></div>
+    <div class="times"><span>00:00</span><span>${clock(total / 2)}</span><span>${clock(total)}</span></div>`;
+}
+
+function shotIndex(d, t) {
+  const i = d.shots.findIndex((s) => t >= s.start && t < s.end);
+  return i < 0 ? d.shots.length - 1 : i;
+}
+
+function tickReview() {
+  const d = currentDraft(); if (!d || !$('tl')) return;
+  const t = V ? V.currentTime : 0;
+  $('time').textContent = clock(t);
+  $('head2').style.left = `${t / (d.length || 1) * 100}%`;
+  const i = shotIndex(d, t);
+  for (const b of document.querySelectorAll('.tl .shots b')) b.classList.toggle('on', +b.dataset.shot === i);
+  const at = $('noteAt');
+  if (at) at.textContent = ui.whole ? 'Whole film' : `${clock(t)} · Shot ${i + 1}`;
+  if (ui.details && ui._shot !== i) { ui._shot = i; drawNotes(d); }
+}
+
+function drawNotes(d) {
+  const box = $('notes'); if (!box) return;
+  if (ui.details) {
+    const t = V ? V.currentTime : 0;
+    const i = shotIndex(d, t); ui._shot = i;
+    const s = d.shots[i];
+    box.innerHTML = `<div class="tabs"><button class="on">Shot ${i + 1}</button><span class="grow"></span><button data-do="details">Comments</button></div>
+      <div class="details"><h2>Shot ${i + 1}</h2><div class="dim num" style="font-size:12.5px">${clock(s.start)} – ${clock(s.end)} · ${(s.end - s.start).toFixed(1)} s</div>
+      <dl><dt>Voice</dt><dd>${esc(s.name)}, ${s.a.toFixed(2)} – ${s.b.toFixed(2)}</dd>
+      <dt>Picture</dt><dd>${s.over ? esc(s.over_name) + ', from ' + s.over.at.toFixed(1) + ' s' : 'the same take'}</dd>
+      ${s.why ? `<dt>Why</dt><dd>${esc(s.why)}</dd>` : ''}</dl>
+      <div class="words">${s.words.map((w) => `<span class="num">${w[0].toFixed(2)}</span>${esc(w[2])}<br>`).join('') || '<span>No words: a picture or a pause.</span>'}</div></div>`;
+    return;
+  }
+  const open = F.comments.filter((c) => c.state === 'open');
+  if (ui.filter === 'open' && !open.length && F.comments.length) ui.filter = 'all';  // a round just ended: show the replies
+  const list = F.comments.filter((c) => ui.filter === 'all' || (ui.filter === 'open' ? c.state === 'open' : c.state !== 'open'));
+  const rounds = {};
+  for (const c of list) (rounds[c.draft] = rounds[c.draft] || []).push(c);
+  const groups = Object.keys(rounds).sort((a, b) => b - a).map((n) => {
+    const cs = rounds[n];
+    const doneIn = cs.find((c) => c.done_in)?.done_in;
+    return `<div class="round"><b>Draft ${n}</b>${doneIn ? `done in draft ${doneIn}` : cs.some((c) => c.state === 'open') ? 'open' : ''}</div>` + cs.map((c) => `
+      <div class="c" data-seek="${c.t}">${c.state === 'open' ? `<button class="x" data-uncomment="${c.id}">Remove</button>` : ''}
+      <div class="at num">${c.shot ? `${clock(c.t)} · Shot ${c.shot}` : 'Whole film'} · You</div><div class="t">${esc(c.text)}</div>
+      ${c.reply ? `<div class="r"><b>Claude</b>${esc(c.reply)}</div>` : ''}</div>`).join('');
+  }).join('');
+  const tab = (k, label) => `<button class="${ui.filter === k ? 'on' : ''}" data-filter="${k}">${label}</button>`;
+  box.innerHTML = `<div class="tabs">${tab('open', `Open ${open.length || ''}`)}${tab('done', 'Done')}${tab('all', 'All')}</div>
+    <div class="add"><div class="at num" id="noteAt"></div><textarea class="field" id="noteText" rows="1" placeholder="Comment on this moment (N)"></textarea>
+      <div class="whole${ui.whole ? ' on' : ''}" data-do="whole"><i></i>About the whole film</div></div>
+    <div class="list">${groups || '<div class="dim" style="font-size:13.5px;margin-top:18px">Watch, and when something is off, press N and say so. Notes wait here until you send them.</div>'}</div>
+    <div class="send">${F.busy ? `<div class="busy"><span class="pulse"></span>${esc(F.busy)}…</div>` : `<button class="act" data-do="send" ${open.length ? '' : 'disabled'}>Send ${open.length || ''} comment${open.length === 1 ? '' : 's'}</button><button class="quiet" data-go="finish">Finish review</button>`}</div>`;
+  const ta = $('noteText');
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); keepNote(ta.value); ta.value = ''; ta.blur(); }
+    if (e.key === 'Escape') { ta.value = ''; ta.blur(); }
+  });
+  ta.addEventListener('focus', () => V && V.pause());
+}
+
+function keepNote(text, t) {
+  if (!text.trim()) return;
+  send({ do: 'comment', t: t ?? (V ? V.currentTime : 0), text, whole: ui.whole });
+  ui.whole = false;
+}
+
+function seek(t) {
+  if (!V) return;
+  V.currentTime = Math.max(0, Math.min(V.duration || t, t));
+  tickReview();
+}
+
+// --- big screen ------------------------------------------------------------------------------
+function openBig() {
+  const d = currentDraft(); if (!d || !V) return;
+  const B = $('bigVideo');
+  B.currentTime = V.currentTime; V.pause();
+  $('big').hidden = false;
+  B.play();
+  B.ontimeupdate = () => { $('bigTime').textContent = clock(B.currentTime); const i = shotIndex(d, B.currentTime); $('bigShot').textContent = `Shot ${i + 1}`; };
+}
+function closeBig() {
+  const B = $('bigVideo'); B.pause();
+  $('big').hidden = true; $('bigNote').hidden = true;
+  if (V) { V.currentTime = B.currentTime; tickReview(); }
+}
+
+// --- finish ----------------------------------------------------------------------------------
+function drawFinish() {
+  const d = F.drafts[F.drafts.length - 1];
+  if (!d) { screen = 'takes'; return draw(); }
+  const f = F.final || {};
+  const open = F.comments.filter((c) => c.state === 'open').length;
+  const q = (v, label) => `<button class="opt${ui.quality === v ? ' on' : ''}" data-quality="${v}">${label}</button>`;
+  let body;
+  if (f.state === 'working') {
+    body = `<div class="busyline" id="finalProgress" style="margin-top:36px"><span class="pulse"></span>Rendering the final</div><p class="dim" style="font-size:13px">It runs on its own; you can close Eiga.</p>`;
+  } else if (f.state === 'done') {
+    body = `<div class="done">${f.video ? `<video src="${f.video}" controls preload="metadata"></video>` : ''}
+      <div style="font-size:14px">${esc(f.path)}</div><p class="dim" style="font-size:13px">Draft ${f.draft}, ${f.quality === '4k' ? '4K' : '1080p'}, loudness set for streaming, captions beside it as a .srt file.</p>
+      <div style="display:flex;gap:18px;margin-top:22px"><button class="act" data-do="folder">Show the file</button><button class="quiet" data-do="render">Render again</button></div></div>`;
+  } else {
+    body = `${f.state === 'failed' ? `<p class="v-Redo" style="font-size:13.5px">The last render failed: ${esc(f.error)}</p>` : ''}
+      <label class="k">Quality</label><div class="opts">${q('4k', '4K')}${q('1080p', '1080p')}</div>
+      <label class="k">Captions</label><div class="opts"><button class="opt${ui.captions ? ' on' : ''}" data-captions="1">As a file beside the film</button><button class="opt${ui.captions ? '' : ' on'}" data-captions="0">None</button></div>
+      <p class="dim" style="font-size:13px;margin-top:30px">Sound is set to streaming loudness; music stays under the voice.${open ? ` ${open} open comment${open === 1 ? ' stays' : 's stay'} open and ${open === 1 ? 'is' : 'are'} not applied.` : ''}</p>
+      <div style="display:flex;gap:18px;margin-top:30px"><button class="act" data-do="render">Render final</button><button class="quiet" data-go="review">Back to review</button></div>`;
+  }
+  $('main').innerHTML = `<div class="form"><h1>Finish</h1><p class="lead">Draft ${d.n} · ${len(d.length)} · ${d.shots.length} shots</p>${body}</div>`;
+}
+
+// --- what you do ------------------------------------------------------------------------------
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-go],[data-do],[data-open],[data-take],[data-len],[data-min],[data-max],[data-brief],[data-remove],[data-filter],[data-seek],[data-uncomment],[data-quality],[data-captions],.tl');
+  if (!el) return;
+  const ds = el.dataset;
+  if (el.classList.contains('tl')) {
+    const d = currentDraft(); const r = el.getBoundingClientRect();
+    return seek((e.clientX - r.left) / r.width * d.length);
+  }
+  if (ds.go) {
+    if (ds.go === 'close') return send({ do: 'films' });
+    screen = ds.go; return draw();
+  }
+  if (ds.open) return send({ do: 'open', path: ds.open });
+  if (ds.remove) { send({ do: 'take_remove', id: ds.remove }); ui.take = null; return; }
+  if (ds.uncomment) { e.stopPropagation(); return send({ do: 'comment_remove', id: ds.uncomment }); }
+  if (ds.take) {
+    ui.take = ds.take;
+    for (const r of document.querySelectorAll('tr[data-take]')) r.classList.toggle('sel', r.dataset.take === ds.take);
+    $('takeSide').innerHTML = takeSide();
+    return;
+  }
+  if (ds.len) { ui.newFilm.length.mode = ds.len; return keepNewFields(); }
+  if (ds.min) { const L = ui.newFilm.length; L.min = Math.max(30, L.min + +ds.min); L.max = Math.max(L.max, L.min + 30); return keepNewFields(); }
+  if (ds.max) { const L = ui.newFilm.length; L.max = Math.max(L.min + 30, L.max + +ds.max); return keepNewFields(); }
+  if (ds.brief) { keepBrief(); ui.brief[ds.brief] = ds.v; return draw(); }
+  if (ds.filter) { ui.filter = ds.filter; return drawNotes(currentDraft()); }
+  if (ds.seek) return seek(+ds.seek);
+  if (ds.quality) { ui.quality = ds.quality; return draw(); }
+  if (ds.captions) { ui.captions = ds.captions === '1'; return draw(); }
+  switch (ds.do) {
+    case 'newfilm': ui.newFilm = {}; screen = 'new'; return draw();
+    case 'cancelnew': screen = 'films'; return draw();
+    case 'create': {
+      keepNewFields(false);
+      const n = ui.newFilm;
+      return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length, footage: true });
+    }
+    case 'add': return send({ do: 'add' });
+    case 'cut': keepBrief(); return send({ do: 'cut', brief: ui.brief });
+    case 'justcut': return send({ do: 'cut', brief: { length: 'brief', pace: 'calm', music: F.brief.music_file ? 'under' : 'none', music_file: F.brief.music_file } });
+    case 'music': keepBrief(); return send({ do: 'music' });
+    case 'nomusic': keepBrief(); ui.brief.music = 'none'; send({ do: 'music', clear: true }); return;
+    case 'play': if (V) { if (V.paused) V.play(); else V.pause(); } return;
+    case 'prevshot': case 'nextshot': return jumpShot(ds.do === 'nextshot' ? 1 : -1);
+    case 'details': ui.details = !ui.details; return drawNotes(currentDraft());
+    case 'whole': ui.whole = !ui.whole; el.classList.toggle('on', ui.whole); return tickReview();
+    case 'big': return openBig();
+    case 'send': return send({ do: 'send' });
+    case 'redraft': return send({ do: 'redraft' });
+    case 'render': return send({ do: 'final', quality: ui.quality, captions: ui.captions });
+    case 'folder': return send({ do: 'folder', which: 'renders' });
+  }
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'draftPick') { ui.draft = +e.target.value; stopReview(); draw(); }
+});
+
+function keepNewFields(redraw = true) {
+  ui.newFilm.name = $('nName')?.value ?? ui.newFilm.name;
+  ui.newFilm.purpose = $('nPurpose')?.value ?? ui.newFilm.purpose;
+  if (redraw) draw();
+}
+function keepBrief() {
+  for (const f of document.querySelectorAll('[data-text]')) ui.brief[f.dataset.text] = f.value;
+}
+function jumpShot(dir) {
+  const d = currentDraft(); if (!d || !V) return;
+  const i = shotIndex(d, V.currentTime);
+  const j = Math.max(0, Math.min(d.shots.length - 1, i + dir));
+  seek(d.shots[j].start + 0.01);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!$('big').hidden) {
+    const B = $('bigVideo');
+    if (!$('bigNote').hidden) {
+      if (e.key === 'Enter') { keepNote($('bigNoteText').value, B.currentTime); $('bigNoteText').value = ''; $('bigNote').hidden = true; B.play(); }
+      if (e.key === 'Escape') { $('bigNote').hidden = true; B.play(); }
+      return;
+    }
+    if (e.key === 'Escape') closeBig();
+    else if (e.key === ' ') { e.preventDefault(); if (B.paused) B.play(); else B.pause(); }
+    else if (e.key === 'ArrowLeft') B.currentTime = Math.max(0, B.currentTime - 5);
+    else if (e.key === 'ArrowRight') B.currentTime += 5;
+    else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); B.pause(); $('bigNote').hidden = false; $('bigNoteText').focus(); }
+    return;
+  }
+  if (typing()) return;
+  if (F && screen !== 'new' && /^[1-4]$/.test(e.key)) {
+    const go = ['takes', 'cut', 'review', 'finish'][+e.key - 1];
+    if (!document.querySelector(`.rail [data-go="${go}"]`)?.classList.contains('off')) { screen = go; draw(); }
+    return;
+  }
+  if (screen === 'review' && V) {
+    if (e.key === ' ' || e.key === 'k') { e.preventDefault(); if (V.paused) V.play(); else V.pause(); }
+    else if (e.key === 'ArrowLeft') seek(V.currentTime - (e.shiftKey ? 10 : 2));
+    else if (e.key === 'ArrowRight') seek(V.currentTime + (e.shiftKey ? 10 : 2));
+    else if (e.key === ',') { V.pause(); seek(V.currentTime - 1 / 24); }
+    else if (e.key === '.') { V.pause(); seek(V.currentTime + 1 / 24); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); jumpShot(-1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); jumpShot(1); }
+    else if (e.key === 'n' || e.key === 'N') { e.preventDefault(); $('noteText')?.focus(); }
+    else if (e.key === 'f' || e.key === 'F') openBig();
+    else if (e.key === 'd' || e.key === 'D') { ui.details = !ui.details; drawNotes(currentDraft()); }
+    return;
+  }
+  if (e.key === 'Escape' && screen === 'new') { screen = 'films'; draw(); }
+});
+
+// Drag a press along the timeline to scrub.
+document.addEventListener('mousedown', (e) => {
+  const tl = e.target.closest('.tl'); if (!tl || !V) return;
+  const d = currentDraft(); const r = tl.getBoundingClientRect();
+  const move = (ev) => seek(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * d.length);
+  const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+  window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+});
+
+draw();
+try { send({ do: 'hello' }); } catch (e) { /* off-screen page check: no app behind it */ }

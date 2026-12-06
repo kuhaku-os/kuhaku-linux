@@ -180,6 +180,8 @@ class Browser:
         self.jobs: dict[str, dict] = {}
         self.quitting = False
         self.emulated: Tab | None = None
+        self.adopted: set[str] = set()  # ... and those already taken over (never twice)
+        self.strays: set[str] = set()  # pages in Chromium's own incognito, on their way to Mado's private tabs
         self.ready = False
         self.pending: list[tuple[str, bool]] = []  # addresses asked for before Chromium was there
         self.save_timer = QTimer()
@@ -373,6 +375,14 @@ class Browser:
         tid = info["targetId"]
         if tid in self.by_id:
             return
+        if tid in self.adopted:
+            return
+        if ctx and self.contexts["normal"] and ctx not in self.contexts.values():
+            # Chromium's own incognito window (its menu's "Open link in incognito window"):
+            # the page opens as one of Mado's private tabs instead.
+            self.strays.add(tid)
+            self.adopt_stray(tid, url)
+            return
         tab = Tab(tid, key, info.get("openerId", ""))
         tab.url, tab.title = url, info.get("title", "")
         self.by_id[tid] = tab
@@ -380,6 +390,14 @@ class Browser:
         self.cdp.call("Browser.getWindowForTarget", {"targetId": tid}, done=lambda r, _e: self.window_of(tab, r))
         if tid in self.placing:
             self.place_tab(tab)
+
+    def adopt_stray(self, tid, url):
+        if tid not in self.strays or not url or url == "about:blank":
+            return
+        self.strays.discard(tid)
+        self.adopted.add(tid)
+        self.cdp.call("Target.closeTarget", {"targetId": tid})
+        self.open([url], private=True)
 
     def window_of(self, tab, result):
         wid = result.get("windowId")
@@ -605,6 +623,9 @@ class Browser:
             self.on_attached(p)
         elif method == "Target.targetInfoChanged":
             info = p.get("targetInfo") or {}
+            if info.get("targetId") in self.strays:
+                self.adopt_stray(info["targetId"], info.get("url", ""))
+                return
             tab = self.by_id.get(info.get("targetId", ""))
             if tab:
                 was = tab.url
@@ -1144,7 +1165,7 @@ class Browser:
         self.set_favourites([f for f in self.favourites() if f["url"] != gone])
 
     # --- modes ------------------------------------------------------------
-    def set_mode(self, mode):
+    def set_mode(self, mode, first=None):
         if mode not in ("normal", "private", "developer") or mode == self.mode:
             return
         old = self.key()
@@ -1162,7 +1183,7 @@ class Browser:
                 self.current = None
                 if self.windows[old]:
                     self.x.unmap(self.windows[old])
-                self.create(NEWTAB, new, focus=True)
+                self.create(first or NEWTAB, new, focus=True)
         if mode == "developer":
             self.developer(True)
         self.sync_notes()
@@ -1520,9 +1541,13 @@ class Browser:
             self.pending += [(u, private) for u in urls] or [("", private)]
             return
         key = "private" if private else "normal"
+        urls = [u for u in urls if u]
         if private and self.mode != "private":
-            self.set_mode("private")
-            urls = [u for u in urls if u]
+            # The first address becomes the first private tab (no empty tab before it).
+            fresh = not self.sets["private"]
+            self.set_mode("private", first=urls[0] if fresh and urls else None)
+            if fresh:
+                urls = urls[1:]
         elif not private and self.mode == "private":
             self.set_mode("normal")
         for u in urls:

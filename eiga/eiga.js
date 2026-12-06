@@ -4,6 +4,7 @@ const send = (m) => window.webkit.messageHandlers.eiga.postMessage(JSON.stringif
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clock = (t) => { t = Math.max(0, t || 0); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`; };
+const ext = (url, text) => url ? `<a class="ext" href="${esc(url)}" title="${esc(url)}">${esc(text)}</a>` : esc(text);
 const len = (t) => { t = Math.round(t || 0); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
 if (new URLSearchParams(location.search).get('theme') === 'night') document.body.classList.add('night');
@@ -60,7 +61,8 @@ function draw() {
     }
   }
   if (screen !== 'review') stopReview();
-  ({ films: drawFilms, new: drawNew, takes: drawTakes, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
+  if (screen !== 'film' && ui.filmOn) { ui.filmOn = false; send({ do: 'film_close' }); }
+  ({ films: drawFilms, new: drawNew, takes: drawTakes, film: drawFilm, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
 }
 
 function drawFilms() {
@@ -151,9 +153,10 @@ function drawCut() {
     <p class="lead">${ready} take${ready === 1 ? '' : 's'} to cut from. Answer what matters, skip the rest.</p>
     <label class="k">Length</label><div class="opts">${o('length', 'brief', fromBrief)}${o('length', 'shorter', 'Shorter')}${o('length', 'longer', 'Longer')}</div>
     <label class="k">Pace</label><div class="opts">${o('pace', 'calm', 'Calm')}${o('pace', 'steady', 'Steady')}${o('pace', 'lively', 'Lively')}</div>
-    <label class="k">Music</label><div class="opts">${o('music', 'auto', 'Choose it for me')}${o('music', 'track', 'One track')}${o('music', 'none', 'No music')}</div>
+    <label class="k">Music</label><div class="opts">${o('music', 'auto', 'Choose it for me')}${o('music', 'compose', 'Compose it')}${o('music', 'track', 'One track')}${o('music', 'none', 'No music')}</div>
     ${b.music === 'track' ? `<div style="margin-top:14px"><select class="pick" id="trackPick">${F.library.map((t) => `<option value="${esc(t.path)}"${t.path === b.track ? ' selected' : ''}>${esc(t.title)}${t.artist ? ' · ' + esc(t.artist) : ''}</option>`).join('')}</select></div>` : ''}
-    ${b.music !== 'none' ? `<div style="margin-top:12px;font-size:12.5px" class="dim">${F.library.length} track${F.library.length === 1 ? '' : 's'} in your library · <button class="link" data-do="musicadd">Add music</button>${b.music === 'auto' ? ' · Claude picks per part, by your taste' : ''}</div>` : ''}
+    ${b.music === 'compose' ? '<div style="margin-top:12px;font-size:12.5px" class="dim">An original score, made on this computer for this cut: nothing to license, nothing to be claimed.</div>' : ''}
+    ${b.music !== 'none' && b.music !== 'compose' ? `<div style="margin-top:12px;font-size:12.5px" class="dim">${F.library.length} track${F.library.length === 1 ? '' : 's'} in your library · <button class="link" data-do="musicadd">Add music</button>${b.music === 'auto' ? ' · Claude picks per part, by your taste' : ''}</div>` : ''}
     <label class="k">Must keep</label><input class="field" data-text="keep" placeholder="A line, a shot, a moment" value="${esc(b.keep || '')}">
     <label class="k">Leave out</label><input class="field" data-text="leave" placeholder="Anything that must not be in it" value="${esc(b.leave || '')}">
     <label class="k">Anything else for this cut</label><textarea class="field" data-text="else" rows="2" placeholder="Open on the empty screen, not on my face.">${esc(b.else || '')}</textarea>
@@ -201,7 +204,7 @@ function drawReview() {
       V = null;
       scr.innerHTML = d.state === 'failed'
         ? `<div class="wait">The draft did not render: ${esc(d.error)}<br><br><button class="act" data-do="redraft">Render it again</button></div>`
-        : `<div class="wait"><div class="busyline" id="draftProgress${d.n}" style="justify-content:center"><span class="pulse"></span>Rendering draft ${d.n}</div>
+        : `<div class="wait"><div class="busyline" id="draftProgress${d.n}" style="justify-content:center"><span class="pulse"></span>${d.state === 'composing' ? 'Composing the music for' : 'Rendering'} draft ${d.n}</div>
            ${d.summary ? `<p style="max-width:520px;margin:22px auto 0;font-size:14px;line-height:1.6">${esc(d.summary)}</p>` : ''}</div>`;
     }
     playIcon();
@@ -259,7 +262,7 @@ function drawNotes(d) {
       <dl><dt>Voice</dt><dd>${esc(s.name)}, ${s.a.toFixed(2)} – ${s.b.toFixed(2)}</dd>
       <dt>Picture</dt><dd>${s.over ? esc(s.over_name) + ', from ' + s.over.at.toFixed(1) + ' s' : 'the same take'}</dd>
       ${s.why ? `<dt>Why</dt><dd>${esc(s.why)}</dd>` : ''}
-      <dt>Music</dt><dd><select class="pick" id="shotMusic" data-shot="${i}">${musicOptions(d, i)}</select></dd></dl>
+      <dt>Music</dt><dd><select class="pick" id="shotMusic" data-shot="${i}">${musicOptions(d, i)}</select>${musicRights(d, i)}</dd></dl>
       <div class="words">${s.words.map((w) => `<i title="${w[0].toFixed(2)} s">${esc(w[2])}</i>`).join(' ') || '<span>No words: a picture or a pause.</span>'}</div></div>`;
     return;
   }
@@ -329,7 +332,7 @@ function drawFinish() {
     body = `<div class="busyline" id="finalProgress" style="margin-top:36px"><span class="pulse"></span>Rendering the final</div><p class="dim" style="font-size:13px">It runs on its own; you can close Eiga.</p>`;
   } else if (f.state === 'done') {
     body = `<div class="done">${f.video ? `<video src="${f.video}" controls preload="metadata"></video>` : ''}
-      <div style="font-size:14px">${esc(f.path)}</div><p class="dim" style="font-size:13px">Draft ${f.draft}, ${f.quality === '4k' ? '4K' : '1080p'}, loudness set for streaming, captions beside it as a .srt file.</p>
+      <div style="font-size:14px">${esc(f.path)}</div><p class="dim" style="font-size:13px">Draft ${f.draft}, ${f.quality === '4k' ? '4K' : '1080p'}, loudness set for streaming, captions beside it as a .srt file${f.record ? ', and “' + esc(f.record) + '”: which music plays where, its source and licence' : ''}.</p>
       <div style="display:flex;gap:18px;margin-top:22px"><button class="act" data-go="publish">Next: publish</button><button class="quiet" data-do="folder">Show the file</button><button class="quiet" data-do="render">Render again</button></div></div>`;
   } else {
     body = `${f.state === 'failed' ? `<p class="v-Redo" style="font-size:13.5px">The last render failed: ${esc(f.error)}</p>` : ''}
@@ -391,6 +394,17 @@ document.addEventListener('click', (e) => {
     case 'musicadd': if (screen === 'cut') keepBrief(); return send({ do: 'music_add' });
     case 'musicfolder': return send({ do: 'music_folder' });
     case 'plan': return send({ do: 'publish_plan' });
+    case 'rec': return send({ do: (F.recording && F.recording.take) ? 'film_stop' : 'film_record' });
+    case 'marker': return send({ do: 'film_marker' });
+    case 'fullview': document.body.classList.toggle('fullview'); return;
+    case 'card': ui.card = ds.path; ui.cardCid = !!(learned.library.find((t) => t.path === ds.path) || {}).content_id; return draw();
+    case 'cardclose': ui.card = null; return draw();
+    case 'cardcid': ui.cardCid = !ui.cardCid; el.classList.toggle('on', ui.cardCid); return;
+    case 'cardsave': {
+      const m = { do: 'music_card', path: ds.path, content_id: ui.cardCid };
+      for (const f of document.querySelectorAll('[data-card]')) m[f.dataset.card] = f.value;
+      ui.card = null; return send(m);
+    }
     case 'stills': return send({ do: 'stills' });
     case 'upload': return upload();
     case 'publishgo': screen = 'publish'; return draw();
@@ -407,7 +421,13 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'shotMusic') { send({ do: 'music_set', shot: +e.target.dataset.shot, track: e.target.value }); return; }
+  if (e.target.id === 'shotMusic') {
+    if (e.target.value === '__compose__') send({ do: 'compose' });
+    else send({ do: 'music_set', shot: +e.target.dataset.shot, track: e.target.value });
+    return;
+  }
+  if (e.target.id === 'camPick') { send({ do: 'film_device', camera: e.target.value }); return; }
+  if (e.target.id === 'micPick') { send({ do: 'film_device', mic: e.target.value }); return; }
   if (e.target.id === 'trackPick') { ui.brief.track = e.target.value; return; }
   if (e.target.id === 'draftPick') { ui.draft = +e.target.value; stopReview(); draw(); }
 });
@@ -445,8 +465,14 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing()) return;
-  if (F && screen !== 'new' && /^[1-5]$/.test(e.key)) {
-    const go = ['takes', 'cut', 'review', 'finish', 'publish'][+e.key - 1];
+  if (screen === 'film') {
+    if (e.key === 'r' || e.key === 'R') { e.preventDefault(); return send({ do: (F.recording && F.recording.take && !ui.stopping) ? 'film_stop' : 'film_record' }); }
+    if (e.key === 'm' || e.key === 'M') return send({ do: 'film_marker' });
+    if (e.key === 'f' || e.key === 'F') { document.body.classList.toggle('fullview'); return; }
+    if (e.key === 'Escape') { document.body.classList.remove('fullview'); return; }
+  }
+  if (F && screen !== 'new' && /^[1-6]$/.test(e.key)) {
+    const go = ['film', 'takes', 'cut', 'review', 'finish', 'publish'][+e.key - 1];
     if (!document.querySelector(`.rail [data-go="${go}"]`)?.classList.contains('off')) { screen = go; draw(); }
     return;
   }
@@ -482,7 +508,14 @@ try { send({ do: 'hello' }); } catch (e) { /* off-screen page check: no app behi
 function musicOptions(d, i) {
   const part = (d.music || []).find((p) => i >= p.from && i <= p.to);
   const now = part ? part.track : '';
-  return `<option value=""${now ? '' : ' selected'}>No music</option>` + F.library.map((t) => `<option value="${esc(t.path)}"${t.path === now ? ' selected' : ''}>${esc(t.title)}</option>`).join('');
+  return `<option value=""${now ? '' : ' selected'}>No music</option><option value="__compose__">Compose a score for this cut…</option>` + F.library.map((t) => `<option value="${esc(t.path)}"${t.path === now ? ' selected' : ''}>${esc(t.title)}</option>`).join('');
+}
+
+function musicRights(d, i) {
+  const part = (d.music || []).find((p) => i >= p.from && i <= p.to);
+  const t = part && F.library.find((x) => x.path === part.track);
+  if (!t) return '';
+  return `<div class="dim" style="font-size:12px;margin-top:6px;line-height:1.5">${t.artist ? esc(t.artist) + ' · ' : ''}${t.source ? ext(t.source, 'source') : '<span class="cid">no source recorded</span>'} · ${t.licence ? esc(t.licence) : '<span class="cid">no licence recorded</span>'}${t.content_id ? ' · <span class="cid">Content ID</span>' : ''}</div>`;
 }
 
 // --- publish -----------------------------------------------------------------------------------
@@ -527,11 +560,10 @@ function drawPublish() {
       <p class="dim" style="font-size:12.5px;margin-top:18px">Eiga fills in YouTube Studio in Mado, where you are signed in. Nothing is public unless you choose Public.</p>`;
   }
   const advice = (plan.advice || []).map((a) => `<li class="${a.kind === 'warn' ? 'warn' : ''}">${esc(a.text)}</li>`).join('');
-  const cid = (F.used_music || []).filter((m) => m.content_id);
   const right = `
     ${plan.when ? `<label class="k" style="margin-top:0">When</label><div style="font-size:14px;line-height:1.5">${esc(plan.when)}</div>` : ''}
     ${advice ? `<label class="k">Before it goes out</label><ul class="advice">${advice}</ul>` : ''}
-    ${cid.length ? `<label class="k">Music</label><p style="font-size:13px;line-height:1.5"><span class="cid">Content ID</span> ${cid.map((m) => esc(m.title)).join(', ')} may draw a claim: ads money can go to the music's owner. The credit is in the description.</p>` : ''}
+    ${(F.used_music || []).length ? `<label class="k">Music and rights</label><ul class="advice">${F.used_music.map((m) => `<li class="${m.content_id || !m.licence ? 'warn' : ''}">${ext(m.source, m.original_title || m.title)}${m.artist ? ' · ' + esc(m.artist) : ''}<br><span class="dim">${m.licence ? ext(m.licence_url, m.licence) : 'licence not recorded'}${m.content_id ? ' · Content ID: may be claimed, ads money can go to the owner' : ''}</span></li>`).join('')}</ul><p class="dim" style="font-size:12px">Credits are in the description; the record is beside the film.</p>` : ''}
     ${(plan.shorts || []).length ? `<label class="k">Shorts from it</label><ul class="advice">${plan.shorts.map((s) => `<li>${esc(s.title)} <span class="dim num">${clock(s.start)}–${clock(s.end)}</span></li>`).join('')}</ul>` : ''}`;
   $('main').innerHTML = `<div class="wide"><div class="head"><h1>Publish</h1><span class="sub">${esc(F.name)} · ${esc(f.quality === '4k' ? '4K' : '1080p')}</span></div>
     <div class="cols" style="margin-top:30px"><div>${left}</div><div>${right}</div></div></div>`;
@@ -545,7 +577,16 @@ function drawLearned() {
   if (!L) { $('main').innerHTML = '<div class="wide dim">Reading…</div>'; return; }
   const list = (rules, kind) => `<ul class="rules">${rules.map((r, i) => `<li><span>${esc(r)}</span><button class="link" data-unrule="${i}" data-kind="${kind}">Forget</button></li>`).join('')}</ul>
     <input class="field" data-addrule="${kind}" placeholder="Add one, Enter to keep">`;
-  const lib = L.library.map((t) => `<tr><td>${esc(t.title)}${t.content_id ? ' <span class="cid">Content ID</span>' : ''}</td><td class="dim">${esc(t.artist)}</td><td class="dim">${esc(t.mood)}</td><td class="num dim">${t.bpm ? t.bpm + ' bpm' : t.heard ? '' : '…'}</td><td class="num dim">${len(t.duration)}</td></tr>`).join('');
+  const lib = L.library.map((t, i) => ui.card === t.path ? `<tr><td colspan="6"><div class="card">
+      <input class="field" data-card="title" value="${esc(t.title)}" placeholder="Title">
+      <input class="field" data-card="artist" value="${esc(t.artist)}" placeholder="By">
+      <input class="field" data-card="source" value="${esc(t.source)}" placeholder="Where it comes from (a link)">
+      <input class="field" data-card="licence" value="${esc(t.licence)}" placeholder="Licence, e.g. Pixabay Content License, CC BY 4.0">
+      <input class="field" data-card="licence_url" value="${esc(t.licence_url)}" placeholder="Link to the licence">
+      <input class="field" data-card="credit" value="${esc(t.credit)}" placeholder="Credit line for the description">
+      <label class="whole${t.content_id ? ' on' : ''}" data-do="cardcid"><i></i>Registered with Content ID (may be claimed)</label>
+      <div style="display:flex;gap:18px;margin-top:14px"><button class="act" data-do="cardsave" data-path="${esc(t.path)}">Keep</button><button class="quiet" data-do="cardclose">Cancel</button></div></div></td></tr>`
+    : `<tr><td>${ext(t.source, t.title)}${t.content_id ? ' <span class="cid">Content ID</span>' : ''}</td><td class="dim">${esc(t.artist)}</td><td class="dim">${t.licence ? ext(t.licence_url, t.licence) : '<span class="cid">licence not recorded</span>'}</td><td class="num dim">${t.bpm ? t.bpm + ' bpm' : t.heard ? '' : '…'}</td><td class="num dim">${len(t.duration)}</td><td><button class="link" data-do="card" data-path="${esc(t.path)}">Edit</button></td></tr>`).join('');
   $('main').innerHTML = `<div class="wide">
     <div class="head"><h1>What Eiga learned</h1><span class="grow"></span><button class="quiet" data-go="back">Back</button></div>
     <p class="lead">From your notes and changes. Claude follows these in every cut; after each finished film it tidies them.</p>
@@ -558,9 +599,66 @@ function drawLearned() {
       <p class="dim" style="font-size:13px;line-height:1.5">${esc(L.folder)}${L.listening ? ' · listening to new tracks…' : ''}</p>
       <div style="display:flex;gap:18px"><button class="link" data-do="musicadd">Add music</button><button class="link" data-do="musicfolder">Open the folder</button></div>
     </div></div>
-    <table class="list" style="margin-top:36px"><tr><th>Track</th><th>By</th><th>Mood</th><th>Tempo</th><th>Length</th></tr>${lib || '<tr><td colspan="5" class="dim">No music yet.</td></tr>'}</table>
+    <table class="list" style="margin-top:36px"><tr><th>Track</th><th>By</th><th>Licence</th><th>Tempo</th><th>Length</th><th></th></tr>${lib || '<tr><td colspan="6" class="dim">No music yet.</td></tr>'}</table>
   </div>`;
   for (const f of document.querySelectorAll('[data-addrule]')) {
     f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && f.value.trim()) { send({ do: 'rule_add', kind: f.dataset.addrule, text: f.value }); f.value = ''; } });
   }
+}
+
+// --- filming -------------------------------------------------------------------------------------
+let devices = null, lastLive = null;
+window.showDevices = (d) => { devices = d; if (screen === 'film') drawFilm(); };
+window.live = (d) => {
+  lastLive = d;
+  if (screen !== 'film' || !$('preview')) return;
+  const cam = d.camera || {};
+  const url = d.port ? `http://127.0.0.1:${d.port}/stream` : '';
+  if (cam.dev && url && $('preview').dataset.src !== url) { $('preview').src = url; $('preview').dataset.src = url; }
+  $('preview').hidden = !cam.dev;
+  $('noCam').hidden = !!cam.dev;
+  $('camMode').textContent = cam.error ? cam.error : cam.mode || '';
+  const rec = d.recording > 0;
+  document.body.classList.toggle('recording', rec);
+  $('recTime').textContent = rec ? clock(d.recording) : '';
+  $('recBtn').textContent = rec ? 'Stop (R)' : 'Record (R)';
+  $('recWhat').textContent = rec ? `${d.take}${d.markers ? ' · ' + d.markers + ' marked' : ''}` : '';
+  const s = d.sound || {};
+  $('soundAdvice').textContent = s.advice || '';
+  $('soundAdvice').className = s.ok === false ? 'v-Redo' : '';
+  $('peak').textContent = s.peak != null ? `${s.peak} dBFS` : '–';
+  $('gap').innerHTML = s.gap != null ? `${s.gap} dB <span class="dim">· aim 35</span>` : '<span class="dim">say something</span>';
+  const lvl = Math.max(0, Math.min(1, ((s.now ?? -80) + 60) / 60));
+  $('meter').style.width = `${lvl * 100}%`;
+  $('meter').classList.toggle('hot', (s.peak ?? -99) > -1.5);
+  const p = d.phone || {};
+  $('phoneState').innerHTML = p.phone ? `Connected${p.state && p.state !== 'idle' ? ' · ' + esc(p.state) : ''}` : `Not connected. On the iPhone, open ${p.address ? `<b>${esc(p.address)}film</b>` : 'the camera page (set it up with Kūhaku’s eye)'} in Safari and turn the camera on.`;
+  if ($('phonePic')) {
+    $('phonePic').hidden = !p.phone;
+    if (p.phone && devices && devices.phone_frame) $('phonePic').src = devices.phone_frame + '&t=' + Date.now();
+  }
+};
+
+function drawFilm() {
+  if (!ui.filmOn) { ui.filmOn = true; send({ do: 'film_open' }); }
+  const filmed = F.takes.filter((t) => t.filmed || t.state === 'working').slice(-6).reverse();
+  const camOpts = devices ? `<option value="">None: the camera records itself</option>` + devices.cameras.map((c) => `<option value="${esc(c.dev)}"${c.dev === devices.camera ? ' selected' : ''}>${esc(c.name)} · ${esc(c.mode)}</option>`).join('') : '<option>Looking…</option>';
+  const micOpts = devices ? devices.mics.map((m) => `<option value="${esc(m.name)}"${m.name === devices.mic ? ' selected' : ''}>${esc(m.label)}</option>`).join('') : '<option>Looking…</option>';
+  $('main').innerHTML = `<div class="filming"><div class="stage2">
+      <div class="top"><h1>${esc(F.name)}</h1><span class="dim num" id="camMode"></span><span class="grow"></span><span class="rectime num" id="recTime"></span></div>
+      <div class="viewer"><img id="preview" alt="" hidden><div class="dim" id="noCam" style="font-size:14px;text-align:center;max-width:420px;line-height:1.6">No camera here. Record on the camera (or the phone) and bring the files in with Add footage; Eiga still checks the sound and counts the takes.</div>
+        <img id="phonePic" class="phonepic" alt="" hidden></div>
+      <div class="controls"><button class="act rec" id="recBtn" data-do="rec">Record (R)</button><button class="quiet" data-do="marker">Mark a moment (M)</button><span id="recWhat" class="dim"></span><span class="grow"></span><button class="link" data-do="fullview">Full view (F)</button></div>
+    </div><div class="side">
+      <label class="k" style="margin-top:0">Camera</label><select class="pick" id="camPick">${camOpts}</select>
+      <label class="k">Microphone</label><select class="pick" id="micPick">${micOpts}</select>
+      <label class="k">iPhone, a second angle</label><div id="phoneState" style="font-size:13px;line-height:1.5" class="dim">…</div>
+      <label class="k">Sound</label><div class="meter"><i id="meter"></i></div>
+      <dl><dt>Peak</dt><dd class="num" id="peak">–</dd><dt>Voice over room</dt><dd class="num" id="gap">–</dd></dl>
+      <div id="soundAdvice" style="font-size:13.5px;line-height:1.5"></div>
+      <label class="k">Takes</label>
+      <table class="list">${filmed.map((t) => `<tr><td>${esc(t.name)}</td><td class="num dim">${len(t.duration)}</td><td class="${t.verdict ? 'v-' + esc(t.verdict) : 'dim'}">${esc(t.verdict || t.step || 'Reading')}</td></tr>`).join('') || '<tr><td class="dim">None yet.</td></tr>'}</table>
+      <div style="margin-top:24px"><button class="act" data-go="cut" ${F.takes.some((t) => t.state === 'done' && !t.used_by) ? '' : 'disabled'}>Next: cut</button></div>
+    </div></div>`;
+  if (lastLive) window.live(lastLive);
 }

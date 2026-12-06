@@ -35,6 +35,8 @@ FILMS = HOME / "Videos" / "Films"
 MODEL = "opus"  # cutting is judgement: the most capable model
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".avi", ".mts", ".webm", ".mxf"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff"}
+EYE = "http://127.0.0.1:8770"  # Kūhaku's eye: the phone's camera page
+EYE_PASS = HOME / ".local/state/kuhaku/eye/ask.pass"
 MUSIC_DIR = HOME / "Music" / "Eiga"
 MUSIC_CACHE = HOME / ".cache" / "kuhaku" / "eiga-music.json"
 MUSIC_DB = -23.0  # music under the voice: well below it, still felt
@@ -197,11 +199,42 @@ def music_cues(parts, shots, skips=None, db=MUSIC_DB):
     return cues
 
 
+def score_plan(answer, shots):
+    """Claude's score (sections ending at shots) as the builder's plan, in whole bars that land on
+    the cut: each section ends on the bar nearest its last shot's end."""
+    bpm = min(140.0, max(60.0, float(answer.get("bpm") or 96)))
+    bar = 4 * 60 / bpm
+    tl = timeline(shots)
+    total = tl[-1][1] if tl else 0
+    sections, done = [], 0
+    for sec in answer.get("sections") or []:
+        to = min(len(tl), max(1, int(sec.get("to_shot", len(tl)))))
+        upto = max(done + 1, round(tl[to - 1][1] / bar))
+        sections.append(
+            {
+                "bars": upto - done,
+                "level": max(-1, min(4, int(sec.get("level", 0)))),
+                "melody": bool(sec.get("melody", True)),
+                "riser": bool(sec.get("riser", False)),
+            }
+        )
+        done = upto
+    if done * bar < total - bar / 2:  # the film goes on: the last mood carries to the end
+        sections.append(
+            {
+                **(sections[-1] if sections else {"level": 0, "melody": True, "riser": False}),
+                "bars": round(total / bar) - done or 1,
+            }
+        )
+    hits = [tl[int(h) - 1][0] for h in answer.get("hits") or [] if 1 <= int(h) <= len(tl)]
+    return {"bpm": bpm, "style": "b" if answer.get("style") == "b" else "a", "sections": sections, "hits": hits}
+
+
 def take_name(path):
     """What a take is called: the file's name, or its folder's when the file is only "audio" or "take"
     (recorders name every file alike and the folder says which one it is)."""
     p = Path(path)
-    if re.fullmatch(r"(audio|sound|take|recording|track|rec|clip|video)[ _-]?\d*", p.stem, re.I) and p.parent.name:
+    if re.fullmatch(r"(audio|sound|take|recording|track|rec|clip|video)", p.stem, re.I) and p.parent.name:
         return p.parent.name
     return p.stem
 
@@ -220,6 +253,10 @@ class Studio:
         self.jobs: dict[str, dict] = {}  # what runs: key -> {"status": path, …}
         self.busy = ""  # Claude at work: one line for the page
         self.ticking = False
+        self.capture: subprocess.Popen | None = None  # the filming worker, while the Film screen is open
+        self.cap: dict = {}  # what it was told: camera, mic, seq, do, take
+        self.live_seen = 0  # finished recordings already taken in
+        self.phone: dict = {}  # the phone camera page, as the eye last said
 
     # config -----------------------------------------------------------------------------------
     def load_cfg(self):
@@ -390,6 +427,214 @@ class Studio:
         nd["music"] = music_parts(per)
         self.add_draft(nd, f"You changed the music under shot {i + 1}.")
 
+    def on_music_card(self, m):
+        """The owner fills in where a track comes from and on what terms (kept beside the file)."""
+        path = Path(m.get("path", ""))
+        if not path.exists() or path.suffix.lower() not in AUDIO_EXT:
+            return
+        card_path = Path(str(path) + ".json")
+        card = self.read(card_path) or {}
+        for k in ("title", "artist", "mood", "source", "licence", "licence_url", "attribution", "credit"):
+            if k in m:
+                card[k] = str(m[k]).strip()
+        if "content_id" in m:
+            card["content_id"] = bool(m["content_id"])
+        if card.get("source") and not card.get("credit"):
+            card["credit"] = (
+                f'"{card.get("title") or path.stem}" by {card.get("artist") or "unknown"} ({card["source"]})'
+            )
+        card_path.write_text(json.dumps(card, indent=1, ensure_ascii=False))
+        self.push_learned()
+        if self.film:
+            self.push()
+
+    # filming ------------------------------------------------------------------------------------
+    def on_film_open(self, _m):
+        """The Film screen: devices listed, the worker started with the last choices."""
+        if not self.film:
+            return
+
+        def listed():
+            try:
+                out = subprocess.run(
+                    ["python3", str(HERE / "eiga_capture.py"), "devices"], capture_output=True, text=True, timeout=20
+                ).stdout
+                dev = json.loads(out or "{}")
+            except Exception:
+                report()
+                dev = {}
+            self.host.later(self.devices_found, dev)
+
+        threading.Thread(target=listed, daemon=True).start()
+
+    def devices_found(self, dev):
+        if not self.film:
+            return
+        cams, mics = dev.get("cameras") or [], dev.get("mics") or []
+        cam = (
+            self.cfg.get("camera")
+            if any(c["dev"] == self.cfg.get("camera") for c in cams)
+            else (cams[0]["dev"] if cams else "")
+        )
+        if self.cfg.get("camera") == "":
+            cam = ""  # the owner chose no camera here (the camera records itself)
+        mic = (
+            self.cfg.get("mic")
+            if any(m["name"] == self.cfg.get("mic") for m in mics)
+            else (mics[0]["name"] if mics else "")
+        )
+        self.cap = {"camera": cam, "mic": mic, "seq": self.cap.get("seq", 0)}
+        self.start_capture()
+        try:
+            pw = EYE_PASS.read_text().strip()
+        except OSError:
+            pw = ""
+        self.host.js(
+            "showDevices",
+            {
+                "cameras": cams,
+                "mics": mics,
+                "camera": cam,
+                "mic": mic,
+                "phone_frame": f"{EYE}/film/frame.jpg?pass={pw}" if pw else "",
+            },
+        )
+
+    def start_capture(self):
+        assert self.film is not None
+        (self.film / "edit").mkdir(exist_ok=True)
+        (self.film / "edit" / "capture.json").write_text(json.dumps(self.cap))
+        if not self.capture or self.capture.poll() is not None:
+            (self.film / "edit" / "live.json").unlink(missing_ok=True)
+            log = open(self.film / "edit" / "worker.log", "ab")  # noqa: SIM115 (the worker keeps it)
+            self.capture = subprocess.Popen(
+                ["python3", str(HERE / "eiga_capture.py"), str(self.film), str(os.getpid())],
+                stdout=log,
+                stderr=log,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self.live_seen = 0
+        self.jobs["live"] = {"status": self.film / "edit" / "live.json", "live": True}
+        self.tick_soon()
+
+    def on_film_device(self, m):
+        if not self.film or self.cap.get("do") == "record":
+            return
+        if "camera" in m:
+            self.cap["camera"] = self.cfg["camera"] = m["camera"]
+        if "mic" in m:
+            self.cap["mic"] = self.cfg["mic"] = m["mic"]
+        self.save_cfg()
+        self.start_capture()
+
+    def on_film_close(self, _m):
+        self.stop_capture()
+
+    def stop_capture(self):
+        if self.capture and self.film:
+            if self.cap.get("do") == "record":
+                self.on_film_stop({})
+            (self.film / "edit" / "capture.json").write_text(json.dumps({"do": "quit"}))
+        self.capture = None
+        self.jobs.pop("live", None)
+
+    def eye(self, path, body=None):
+        """Ask Kūhaku's eye (the phone page's server) something; {} when it is not there."""
+        import urllib.request
+
+        try:
+            req = urllib.request.Request(
+                EYE + path,
+                data=json.dumps(body).encode() if body is not None else None,
+                headers={"X-Eye-Pass": EYE_PASS.read_text().strip()},
+            )
+            with urllib.request.urlopen(req, timeout=2) as r:
+                return json.loads(r.read() or b"{}")
+        except (OSError, ValueError):  # the eye is not running, or not on this Kūhaku yet
+            return {}
+
+    def on_film_record(self, _m):
+        if not self.film or self.cap.get("do") == "record":
+            return
+        n = 1 + sum(1 for t in self.meta["takes"] if t.get("filmed"))
+        take = f"Take {n}"
+        while (self.film / "footage" / f"{take}.mp4").exists():
+            n += 1
+            take = f"Take {n}"
+        phone = self.eye("/film/status")
+        self.cap.update(seq=self.cap.get("seq", 0) + 1, do="record", take=take)
+        self.start_capture()
+        self.meta["recording"] = {
+            "take": take,
+            "since": time.time(),
+            "markers": [],
+            "phone": bool(phone.get("phone")),
+            "phone_last": phone.get("last_clip", ""),
+        }
+        if phone.get("phone"):
+            self.eye("/film/do", {"do": "record"})
+        self.push()
+
+    def on_film_stop(self, _m):
+        if not self.film or self.cap.get("do") != "record":
+            return
+        self.cap.update(seq=self.cap["seq"] + 1, do="stop")
+        self.start_capture()
+        rec = self.meta.get("recording") or {}
+        if rec.get("phone"):
+            self.eye("/film/do", {"do": "stop"})
+            rec["waiting_phone"] = time.time()
+        self.save()
+
+    def on_film_marker(self, _m):
+        rec = self.meta.get("recording")
+        if rec and self.cap.get("do") == "record":
+            rec["markers"].append(round(time.time() - rec["since"], 1))
+            self.host.js("toast", {"text": f"Marked {clock(rec['markers'][-1])}"})
+
+    def live_tick(self, live):
+        """What the filming worker and the phone say; finished recordings become takes."""
+        rec = self.meta.get("recording") or {}
+        done = live.get("done") or []
+        for d in done:
+            if d["seq"] <= self.live_seen:
+                continue
+            self.live_seen = d["seq"]
+            if d.get("file") and Path(d["file"]).exists():
+                self.add_takes([Path(d["file"])], filmed=True, markers=rec.get("markers") or [])
+            if not rec.get("phone"):
+                self.meta.pop("recording", None)
+                self.save()
+        if rec.get("waiting_phone"):
+            st = self.eye("/film/status")
+            clip = st.get("last_clip", "")
+            if clip and clip != rec.get("phone_last") and Path(clip).exists():
+                main = next(
+                    (t for t in reversed(self.meta["takes"]) if t.get("filmed") and t.get("name") == rec["take"]), None
+                )
+                self.add_takes(
+                    [Path(clip)], filmed=True, angle_of=main["id"] if main else "", name=f"{rec['take']}, iPhone"
+                )
+                self.meta.pop("recording", None)
+                self.save()
+            elif time.time() - rec["waiting_phone"] > 900:
+                self.meta.pop("recording", None)
+                self.save()
+                self.host.js("toast", {"text": "The phone's clip did not arrive."})
+        now = time.time()
+        if now - self.phone.get("_at", 0) > 1.5:
+            self.phone = {**self.eye("/film/status"), "_at": now}
+        self.host.js(
+            "live",
+            {
+                **live,
+                "phone": {k: v for k, v in self.phone.items() if k != "_at"},
+                "take": rec.get("take", ""),
+                "markers": len(rec.get("markers") or []),
+            },
+        )
+
     def on_rule_remove(self, m):
         key = "music_rules" if m.get("kind") == "music" else "rules"
         i = int(m.get("i", -1))
@@ -492,7 +737,16 @@ class Studio:
             "srt": srt(edit["shots"], self.words) if m.get("captions", True) else None,
         }
         (self.film / "edit" / "final.json").write_text(json.dumps(job, indent=1))
-        self.meta["final"] = {"draft": d["n"], "quality": quality, "name": name, "state": "working"}
+        record = self.music_record(d)
+        (self.film / "renders" / f"{Path(name).stem} - music and rights.txt").write_text(self.record_text(record, name))
+        self.meta["final"] = {
+            "draft": d["n"],
+            "quality": quality,
+            "name": name,
+            "state": "working",
+            "music": record,
+            "record": f"{Path(name).stem} - music and rights.txt",
+        }
         self.save()
         (self.film / "edit" / "final.status.json").unlink(missing_ok=True)
         self.push(screen="finish")
@@ -556,6 +810,9 @@ class Studio:
             if t.get("state") == "working":
                 self.watch_take(t)
         for d in self.meta["drafts"]:
+            if d.get("state") == "composing":
+                out = path / "music" / f"Score for draft {d['n']}.wav"
+                self.jobs[f"score-{d['n']}"] = {"status": out.with_suffix(".status.json"), "score": d["n"]}
             if d.get("state") == "working":
                 self.jobs[f"draft-{d['n']}"] = {
                     "status": path / "edit" / f"draft-{d['n']}.status.json",
@@ -578,6 +835,7 @@ class Studio:
         return "takes"
 
     def close_film(self):
+        self.stop_capture()
         self.film, self.meta, self.jobs, self.busy = None, {}, {}, ""
 
     def save(self):
@@ -589,7 +847,7 @@ class Studio:
         os.replace(tmp, path)
 
     # takes ------------------------------------------------------------------------------------
-    def add_takes(self, paths):
+    def add_takes(self, paths, filmed=False, markers=None, angle_of="", name=""):
         if not self.film or not paths:
             return
         files: list[Path] = []
@@ -608,11 +866,17 @@ class Studio:
             t = {
                 "id": f"t{n}",
                 "src": str(f),
-                "name": take_name(f),
+                "name": name or take_name(f),
                 "added": time.strftime("%Y-%m-%d %H:%M"),
                 "state": "working",
                 "sound_only": f.suffix.lower() in AUDIO_EXT,
             }
+            if filmed:
+                t["filmed"] = True
+                if markers:
+                    t["markers"] = markers
+                if angle_of:
+                    t["angle_of"] = angle_of
             self.meta["takes"].append(t)
             new.append(t)
         if not new:
@@ -623,7 +887,7 @@ class Studio:
         self.run(f"takes-{ids[0]}", ["takes", str(self.film), *ids], None, takes=ids)
         for t in new:
             self.watch_take(t)
-        self.push(screen="takes")
+        self.push(screen=None if filmed else "takes")
 
     def watch_take(self, t):
         assert self.film is not None
@@ -697,7 +961,7 @@ class Studio:
     def run(self, key, args, status, script="eiga_media.py", **more):
         """Start a worker (eiga_media.py with the venv's numpy and Whisper; eiga_youtube.py with the
         system Python, which drives Mado) in its own capped process."""
-        if script == "eiga_media.py":
+        if script in ("eiga_media.py", "eiga_score.py"):
             py = str(VENV_PY) if VENV_PY.exists() else sys.executable
             argv = [py, str(HERE / script), *args]
         else:
@@ -777,6 +1041,22 @@ class Studio:
                     y["error"] = st.get("error", "")
                     del self.jobs[key]
                     changed = True
+            elif "live" in job:
+                if self.capture and self.capture.poll() is None:
+                    self.live_tick(st)
+                else:
+                    del self.jobs[key]
+            elif "score" in job:
+                progress.append({"draft": job["score"], "step": st.get("step", "Composing"), "p": st.get("p", 0)})
+                if st.get("done"):
+                    del self.jobs[key]
+                    d = next((d for d in self.meta["drafts"] if d["n"] == job["score"]), None)
+                    if d and st.get("error"):
+                        d.update(state="failed", error="The music could not be composed: " + st["error"])
+                        changed = True
+                    elif d:
+                        self.render_draft(d["n"])
+                        changed = True
             elif "stills" in job and st.get("done"):
                 del self.jobs[key]
                 changed = True
@@ -809,7 +1089,8 @@ class Studio:
             def back():
                 if self.film != film:
                     return
-                self.busy = ""
+                if self.busy == line:  # a job it started (composing) may have taken the line over
+                    self.busy = ""
                 self.push()
                 if err:
                     self.host.js("toast", {"text": f"Claude could not do it: {err[:160]}"})
@@ -865,6 +1146,10 @@ class Studio:
             kind = "sound only" if not info.get("video") else "picture and voice"
             said = self.words(t["id"])
             head = f"## Take {t['id']} ({t.get('name')}), {info.get('duration', 0):.1f} s, {kind}; verdict: {vd.get('verdict', '?')} ({vd.get('why', '')})"
+            if t.get("angle_of"):
+                head += f"; a second angle (the phone) of take {t['angle_of']}, started together with it"
+            if t.get("markers"):
+                head += "; the owner marked moments at " + ", ".join(clock(x) for x in t["markers"])
             if not said:
                 parts.append(head + "\n(no words: use it as a picture over voice)")
                 continue
@@ -891,6 +1176,8 @@ class Studio:
         music = b.get("music") or "auto"
         if music == "none":
             lines.append("Music: none")
+        elif music == "compose":
+            lines.append("Music: an original score is composed for this cut (you only cut; the score is planned after)")
         elif music == "track" and b.get("track"):
             lines.append(f"Music: only {Path(b['track']).stem}, under the whole film (silence where it fits better)")
         else:
@@ -938,7 +1225,7 @@ class Studio:
     def music_text(self):
         """The library and the owner's music taste, as Claude reads them."""
         b = self.meta.get("brief") or {}
-        if (b.get("music") or "auto") == "none":
+        if (b.get("music") or "auto") in ("none", "compose"):
             return ""
         lib = self.library()
         if b.get("music") == "track" and b.get("track"):
@@ -1085,7 +1372,126 @@ class Studio:
                     why[i] = p.get("why", "")
             if b.get("music") == "track" and b.get("track") and not any(per):
                 per = [b["track"]] * len(clean)
+        if b.get("music") == "compose":
+            self.compose(clean, summary)
+            return
         self.add_draft({"shots": clean, "music": music_parts(per, why)}, summary)
+
+    def on_compose(self, _m):
+        """Compose a score for the last draft's cut (from Review)."""
+        d = self.last_draft()
+        if d:
+            self.meta.setdefault("brief", {})["music"] = "compose"
+            self.save()
+            self.compose(d["shots"], "An original score, composed for this cut.")
+
+    def compose(self, shots, summary):
+        """Claude plans a score for this cut; the builder renders it; then the draft renders."""
+        film = self.film
+
+        def work():
+            plan = score_plan(self.plan_score(shots), shots)
+            self.host.later(self.composed, film, shots, plan, summary)
+
+        if self.busy:  # called from inside a Claude job (the cut): plan right there
+            self.busy = "Composing the music"
+            threading.Thread(target=self._compose_now, args=(film, shots, summary), daemon=True).start()
+        else:
+            self.ask_claude("Composing the music", work)
+
+    def _compose_now(self, film, shots, summary):
+        try:
+            plan = score_plan(self.plan_score(shots), shots)
+        except Exception as e:
+            report()
+            why = str(e)[:120]
+            self.host.later(lambda: self.host.js("toast", {"text": f"Could not plan the music: {why}"}))
+            self.host.later(self.add_draft, {"shots": shots, "music": []}, summary)
+            self.host.later(lambda: setattr(self, "busy", ""))
+            return
+        self.host.later(self.composed, film, shots, plan, summary)
+
+    def plan_score(self, shots):
+        rows = []
+        for i, (sh, (t0, t1)) in enumerate(zip(shots, timeline(shots), strict=True), 1):
+            said = " ".join(w[2] for w in self.words(sh["take"]) if w[0] >= sh["a"] - 0.02 and w[1] <= sh["b"] + 0.05)
+            rows.append(
+                f"Shot {i} {clock(t0)}-{clock(t1)} ({t1 - t0:.1f} s): {said[:160] or '(no words: picture only)'}"
+            )
+        prompt = (
+            f"Film: {self.meta.get('name')} ({self.meta.get('purpose') or 'no purpose given'})\n\n# The cut\n"
+            + "\n".join(rows)
+            + "\n\n# The owner's music taste\n"
+            + "\n".join(f"- {r}" for r in self.cfg["music_rules"])
+            + "\n\nPlan an original score for this cut, in sections that each end at a shot (`to_shot`, 1-based, "
+            "increasing, the last one the last shot). Levels: -1 silence, 0 piano alone, 1 piano and warm pad, "
+            "2 pulsing arpeggio and soft kick, 3 steady groove, 4 upbeat lift. Under talk stay at 0-2; 3-4 only where "
+            "nobody speaks (a montage, the end). `riser` builds into the next section; `hits` are shots (1-based) "
+            "that start with an impact. Style a: B minor, straight and easy to follow; b: D major, brighter, marimba. "
+            "Tempo 70-130 bpm."
+        )
+        schema = {
+            "type": "object",
+            "properties": {
+                "bpm": {"type": "number"},
+                "style": {"type": "string", "enum": ["a", "b"]},
+                "sections": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "to_shot": {"type": "integer"},
+                            "level": {"type": "integer"},
+                            "melody": {"type": "boolean"},
+                            "riser": {"type": "boolean"},
+                        },
+                        "required": ["to_shot", "level"],
+                    },
+                },
+                "hits": {"type": "array", "items": {"type": "integer"}},
+                "why": {"type": "string"},
+            },
+            "required": ["bpm", "style", "sections"],
+        }
+        return self.claude(prompt, "You are a film composer working with a small synthesiser.", schema, timeout=300)
+
+    def composed(self, film, shots, plan, summary):
+        if self.busy == "Composing the music":
+            self.busy = ""
+        if self.film != film or not self.film:
+            return
+        n = (self.meta["drafts"][-1]["n"] + 1) if self.meta["drafts"] else 1
+        music_dir = self.film / "music"
+        music_dir.mkdir(exist_ok=True)
+        out = music_dir / f"Score for draft {n}.wav"
+        (self.film / "edit" / f"score-{n}.json").write_text(json.dumps(plan, indent=1))
+        card = {
+            "title": f"{self.meta.get('name')}, score (draft {n})",
+            "artist": "Eiga, composed for this film",
+            "mood": f"original score, {plan['bpm']:.0f} bpm, style {plan['style']}",
+            "licence": "Yours: composed on this computer from scratch, no samples",
+            "attribution": "none needed",
+            "credit": "",
+            "content_id": False,
+        }
+        Path(str(out) + ".json").write_text(json.dumps(card, indent=1, ensure_ascii=False))
+        self.meta["drafts"].append(
+            {
+                "n": n,
+                "shots": shots,
+                "music": music_parts([str(out)] * len(shots)),
+                "summary": summary,
+                "made": time.strftime("%Y-%m-%d %H:%M"),
+                "state": "composing",
+            }
+        )
+        self.save()
+        st = out.with_suffix(".status.json")
+        st.unlink(missing_ok=True)
+        self.run(
+            f"score-{n}", [str(self.film / "edit" / f"score-{n}.json"), str(out)], st, script="eiga_score.py", score=n
+        )
+        self.push(screen="review")
 
     def add_draft(self, d, summary):
         assert self.film is not None
@@ -1128,7 +1534,7 @@ class Studio:
         (a `<file>.json` beside it: title, artist, mood, credit, content_id, skip)."""
         heard = self.read(MUSIC_CACHE) or {}
         files = []
-        for f in self.cfg["music_folders"]:
+        for f in self.cfg["music_folders"] + ([str(self.film / "music")] if self.film else []):
             p = Path(f).expanduser()
             if p.is_dir():
                 files += sorted(q for q in p.rglob("*") if q.suffix.lower() in AUDIO_EXT and not q.name.startswith("."))
@@ -1144,6 +1550,11 @@ class Studio:
                     "artist": card.get("artist") or h.get("artist") or "",
                     "mood": card.get("mood", ""),
                     "credit": card.get("credit", ""),
+                    "source": card.get("source", ""),
+                    "licence": card.get("licence", ""),
+                    "licence_url": card.get("licence_url", ""),
+                    "attribution": card.get("attribution", ""),
+                    "original_title": card.get("original_title", ""),
                     "content_id": bool(card.get("content_id")),
                     "skip": float(card.get("skip") or 0),
                     "duration": h.get("duration", 0),
@@ -1250,6 +1661,46 @@ class Studio:
             except OSError:
                 continue
         return ""
+
+    def music_record(self, d):
+        """Which music plays where in the film, from where, on what terms: kept with the film."""
+        lib = {t["path"]: t for t in self.library()}
+        tl = timeline(d["shots"])
+        out = []
+        keys = ("title", "original_title", "artist", "source", "licence", "licence_url", "attribution", "credit")
+        for p in d.get("music") or []:
+            t = lib.get(p["track"]) or {"title": Path(p["track"]).stem}
+            out.append(
+                {
+                    "start": tl[p["from"]][0],
+                    "end": tl[p["to"]][1],
+                    "file": p["track"],
+                    **{k: t.get(k, "") for k in keys},
+                    "content_id": bool(t.get("content_id")),
+                }
+            )
+        return out
+
+    @staticmethod
+    def record_text(record, name):
+        lines = [f"Music in {name}", ""]
+        for r in record:
+            by = f" by {r['artist']}" if r.get("artist") else ""
+            lic = r.get("licence") or "not recorded"
+            if r.get("licence_url"):
+                lic += f" ({r['licence_url']})"
+            lines += [
+                f"{clock(r['start'])}-{clock(r['end'])}  {r.get('original_title') or r['title']}{by}",
+                f"  Source:  {r.get('source') or 'not recorded'}",
+                f"  Licence: {lic}",
+                f"  Credit:  {r.get('credit') or '-'}",
+                f"  Content ID: {'yes, it may be claimed' if r.get('content_id') else 'not known to be registered'}",
+                f"  File:    {r['file']}",
+                "",
+            ]
+        if not record:
+            lines.append("No music.")
+        return "\n".join(lines) + "\n"
 
     def used_music(self, d):
         lib = {t["path"]: t for t in self.library()}
@@ -1428,15 +1879,31 @@ class Studio:
                 "busy": self.busy,
                 "rules": self.cfg["rules"],
                 "music_rules": self.cfg["music_rules"],
-                "library": [{k: t[k] for k in ("path", "title", "artist", "mood", "content_id")} for t in lib],
+                "library": [
+                    {k: t[k] for k in ("path", "title", "artist", "mood", "content_id", "source", "licence")}
+                    for t in lib
+                ],
                 "publish": self.meta.get("publish") or {},
                 "youtube": self.meta.get("youtube") or {},
                 "stills": stills,
                 "stills_busy": "stills" in self.jobs,
                 "used_music": [
-                    {"title": m["title"], "credit": m.get("credit", ""), "content_id": m.get("content_id")}
+                    {
+                        k: m.get(k, "")
+                        for k in (
+                            "title",
+                            "original_title",
+                            "artist",
+                            "credit",
+                            "content_id",
+                            "source",
+                            "licence",
+                            "licence_url",
+                        )
+                    }
                     for m in used
                 ],
                 "knowledge": bool(self.knowledge()),
+                "recording": self.meta.get("recording") or {},
             },
         )

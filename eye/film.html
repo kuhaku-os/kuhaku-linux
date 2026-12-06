@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#121212">
+<title>Eiga camera</title>
+<style>
+  :root { --bg:#121212; --fg:#ececec; --muted:#9a9a9a; --accent:#f0705a; }
+  html, body { margin:0; height:100%; background:#000; color:var(--fg);
+    font-family:'Inter',system-ui,-apple-system,sans-serif; font-weight:300; -webkit-user-select:none; user-select:none; }
+  video { position:fixed; inset:0; width:100%; height:100%; object-fit:contain; background:#000; }
+  .bar { position:fixed; left:0; right:0; bottom:0; padding:20px 24px calc(20px + env(safe-area-inset-bottom));
+    background:linear-gradient(transparent, rgba(0,0,0,.7)); display:flex; align-items:center; gap:12px; font-size:17px; }
+  .dot { width:10px; height:10px; border-radius:10px; background:var(--muted); flex:none; }
+  .dot.rec { background:var(--accent); animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.3; } }
+  .start { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:26px;
+    text-align:center; padding:32px; font-size:19px; line-height:1.5; background:var(--bg); }
+  .start p { margin:0; max-width:22em; color:var(--muted); }
+  .opts { display:flex; gap:10px; }
+  button { font:inherit; font-size:17px; color:var(--bg); background:var(--fg); border:0; border-radius:99px; padding:13px 26px; }
+  button.quiet { background:none; color:var(--muted); border:1px solid #333; }
+  button.on { color:var(--fg); border-color:var(--fg); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<div class="start" id="start">
+  <p>Use this phone as a camera for Eiga. It records only while you press Record in Eiga, then sends the clip to your computer.</p>
+  <div class="opts"><button class="quiet on" data-facing="environment">Back camera</button><button class="quiet" data-facing="user">Front camera</button></div>
+  <button id="go">Turn on the camera</button>
+</div>
+<div class="bar" id="bar" hidden><span class="dot" id="dot"></span><span id="words">Connecting…</span></div>
+<script>
+'use strict';
+const video = document.getElementById('video');
+const words = document.getElementById('words');
+const dot = document.getElementById('dot');
+let stream = null, recorder = null, chunks = [], seq = 0, lock = null, facing = 'environment';
+
+function say(text, rec) { words.textContent = text; dot.classList.toggle('rec', !!rec); }
+const said = (state) => fetch('film/said', { method: 'POST', body: JSON.stringify({ state }) }).catch(() => {});
+
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); }
+  catch (e) { console.log('wake lock', e); }
+}
+
+async function start() {
+  document.getElementById('start').hidden = true;
+  document.getElementById('bar').hidden = false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) {
+    say('The camera was not allowed. Allow camera and microphone in Safari, then reload.');
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  keepAwake();
+  sendFrames();
+  listen();
+}
+
+// A small picture every half second, so Eiga can show what this camera sees.
+async function sendFrames() {
+  const canvas = document.createElement('canvas');
+  for (;;) {
+    if (video.videoWidth && document.visibilityState === 'visible') {
+      const scale = 480 / Math.max(video.videoWidth, video.videoHeight);
+      canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.7));
+      try { await fetch('film/frame', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob }); } catch (e) { /* the computer is away; keep trying */ }
+    }
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+function kind() {
+  for (const k of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(k)) return k;
+  }
+  return '';
+}
+
+function record() {
+  if (recorder) return;
+  chunks = [];
+  const type = kind();
+  recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 25_000_000, audioBitsPerSecond: 192_000 });
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = send;
+  recorder.start(1000);
+  said('recording');
+  say('Recording', true);
+}
+
+async function send() {
+  const type = (recorder.mimeType || 'video/mp4').split(';')[0];
+  recorder = null;
+  const blob = new Blob(chunks, { type });
+  chunks = [];
+  said('sending');
+  say('Sending the clip to the computer…');
+  for (let i = 0; i < 5; i++) {
+    try {
+      const r = await fetch('film/clip', { method: 'POST', headers: { 'Content-Type': type }, body: blob });
+      if (r.ok) { say('Sent. Waiting for Eiga'); return; }
+    } catch (e) { console.log('send', e); }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  say('The clip could not be sent. Keep this page open; record again.');
+}
+
+async function listen() {
+  for (;;) {
+    try {
+      if (!recorder) say('Ready. Eiga starts and stops the recording');
+      const r = await fetch('film/wait?have=' + seq, { cache: 'no-store' });
+      const got = await r.json();
+      if (got.seq > seq) {
+        seq = got.seq;
+        if (got.do === 'record') record();
+        else if (got.do === 'stop' && recorder) recorder.stop();
+      }
+    } catch (e) {
+      say('Cannot reach the computer. Trying again…');
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+}
+
+for (const b of document.querySelectorAll('[data-facing]')) {
+  b.addEventListener('click', () => { facing = b.dataset.facing; for (const x of document.querySelectorAll('[data-facing]')) x.classList.toggle('on', x === b); });
+}
+document.getElementById('go').addEventListener('click', start);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+</script>
+</body>
+</html>

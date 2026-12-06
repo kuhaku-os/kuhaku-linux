@@ -7,6 +7,10 @@ Opened in the phone's browser with the camera allowed, the page shows what the c
 and waits. When Claude asks to look, the page takes one picture and sends it here. Nothing is
 streamed or recorded; only the last picture is kept.
 
+Eiga (the film app) can also use the phone as a camera, on a second page (/film) that says so:
+there the phone shows Eiga a small live picture, and records only between Record and Stop pressed
+in Eiga, then sends that clip here (~/.local/state/kuhaku/eye/clips). The first page never records.
+
     kuhaku-eye.py serve     the page (kuhaku-session keeps it running)
     kuhaku-eye.py look      ask the phone for a picture; prints its path, or why there is none
     kuhaku-eye.py setup     share the page on Tailscale; prints the address to open on the phone
@@ -28,6 +32,7 @@ from kuhaku_log import report
 PORT = 8770
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "eye" / "index.html"
+FILM_PAGE = HERE / "eye" / "film.html"
 STATE = Path.home() / ".local/state/kuhaku/eye"
 PICTURE = STATE / "latest.jpg"
 PASS = STATE / "ask.pass"  # lets only this computer's user ask for a picture
@@ -35,6 +40,9 @@ WAIT = 20  # seconds the phone's request is held open, waiting for a question
 ANSWER = 10  # seconds Claude waits for the picture
 PHONE_GONE = WAIT + 10  # no word from the phone for this long: the page is not open
 MAX_PICTURE = 20 * 1024 * 1024
+MAX_CLIP = 16 * 1024**3
+CLIPS = STATE / "clips"
+FRAME = STATE / "film-frame.jpg"
 DESKTOP = Path.home() / ".config/kuhaku/desktop.json"
 
 
@@ -46,6 +54,15 @@ class Eye:
         self.asked = 0
         self.answered = 0
         self.phone_seen = 0.0
+        # filming for Eiga: commands numbered in order, what the phone said last
+        self.film_seq = 0
+        self.film_do = ""
+        self.film_seen = 0.0
+        self.film_state = "idle"  # idle, recording, sending
+        self.last_clip = ""
+
+    def film_open(self) -> bool:
+        return time.time() - self.film_seen < PHONE_GONE
 
     def phone_open(self) -> bool:
         return time.time() - self.phone_seen < PHONE_GONE
@@ -77,6 +94,17 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif path == "/wait":
             self.wait()
+        elif path == "/film":
+            self.reply(200, FILM_PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/film/wait":
+            self.film_wait()
+        elif path == "/film/status":
+            self.film_status()
+        elif path == "/film/frame.jpg":
+            if self.local() and FRAME.exists():
+                self.reply(200, FRAME.read_bytes(), "image/jpeg")
+            else:
+                self.json(404, {"error": "no picture"})
         else:
             self.json(404, {"error": "not here"})
 
@@ -86,6 +114,14 @@ class Handler(BaseHTTPRequestHandler):
             self.picture()
         elif path == "/ask":
             self.ask()
+        elif path == "/film/frame":
+            self.film_frame()
+        elif path == "/film/clip":
+            self.film_clip()
+        elif path == "/film/said":
+            self.film_said()
+        elif path == "/film/do":
+            self.film_command()
         else:
             self.json(404, {"error": "not here"})
 
@@ -142,6 +178,109 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.json(200, {"error": "The phone did not send a picture (its screen may be off)."})
 
+    # --- filming for Eiga ------------------------------------------------------------------------
+    def local(self) -> bool:
+        """Asked by this computer's user (Eiga), not through Tailscale: the pass proves it."""
+        given = self.headers.get("X-Eye-Pass", "") or self.path.partition("pass=")[2].split("&")[0]
+        try:
+            return secrets.compare_digest(given, PASS.read_text().strip())
+        except OSError:
+            return False
+
+    def film_wait(self) -> None:
+        """The filming page, holding a request open until Eiga says record or stop."""
+        have = int(self.path.partition("have=")[2].split("&")[0] or 0)
+        end = time.time() + WAIT
+        with EYE.changed:
+            EYE.film_seen = time.time()
+            while EYE.film_seq <= have and time.time() < end:
+                EYE.changed.wait(end - time.time())
+            EYE.film_seen = time.time()
+            seq, do = EYE.film_seq, EYE.film_do
+        self.json(200, {"seq": seq, "do": do if seq > have else ""})
+
+    def film_command(self) -> None:
+        if not self.local():
+            self.json(403, {"error": "not allowed"})
+            return
+        if not allowed():
+            self.json(200, {"error": "The phone camera is off in Settings, under Privacy."})
+            return
+        size = int(self.headers.get("Content-Length") or 0)
+        try:
+            do = json.loads(self.rfile.read(size) or b"{}").get("do", "")
+        except ValueError:
+            do = ""
+        if do not in ("record", "stop"):
+            self.json(400, {"error": "record or stop"})
+            return
+        with EYE.changed:
+            EYE.film_seq += 1
+            EYE.film_do = do
+            EYE.changed.notify_all()
+        self.json(200, {"seq": EYE.film_seq, "phone": EYE.film_open()})
+
+    def film_frame(self) -> None:
+        """A small live picture from the filming page, for Eiga's screen (only the last one is kept)."""
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 < size <= MAX_PICTURE:
+            self.json(400, {"error": "too big"})
+            return
+        data = self.rfile.read(size)
+        part = FRAME.with_suffix(".part")
+        part.write_bytes(data)
+        part.replace(FRAME)
+        EYE.film_seen = time.time()
+        self.json(200, {"ok": True})
+
+    def film_said(self) -> None:
+        size = int(self.headers.get("Content-Length") or 0)
+        try:
+            EYE.film_state = str(json.loads(self.rfile.read(size) or b"{}").get("state", "idle"))[:20]
+        except ValueError:
+            pass
+        EYE.film_seen = time.time()
+        self.json(200, {"ok": True})
+
+    def film_clip(self) -> None:
+        """A clip the phone recorded between Record and Stop, streamed to disk."""
+        size = int(self.headers.get("Content-Length") or 0)
+        kind = self.headers.get("Content-Type", "")
+        if not 0 < size <= MAX_CLIP or not kind.startswith("video/"):
+            self.json(400, {"error": "a video, please"})
+            return
+        CLIPS.mkdir(parents=True, exist_ok=True)
+        ext = ".mp4" if "mp4" in kind else ".mov" if "quicktime" in kind else ".webm"
+        name = time.strftime("iPhone %Y-%m-%d %H%M%S") + ext
+        part = CLIPS / (name + ".part")
+        left = size
+        with open(part, "wb") as f:
+            while left > 0:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            part.unlink(missing_ok=True)
+            self.json(400, {"error": "the clip did not arrive whole"})
+            return
+        part.replace(CLIPS / name)
+        EYE.last_clip = str(CLIPS / name)
+        EYE.film_state = "idle"
+        self.json(200, {"ok": True})
+
+    def film_status(self) -> None:
+        if not self.local():
+            self.json(403, {"error": "not allowed"})
+            return
+        self.json(
+            200, {"phone": EYE.film_open(), "state": EYE.film_state, "last_clip": EYE.last_clip, "address": ADDRESS[0]}
+        )
+
+
+ADDRESS = [""]  # the Tailscale address, found once at the start
+
 
 def allowed() -> bool:
     """Settings, Privacy: the person may turn the eye off ("privacy": {"eye": 0} in desktop.json)."""
@@ -160,6 +299,7 @@ def serve() -> None:
     if not PASS.exists():
         PASS.write_text(secrets.token_urlsafe(24))
         os.chmod(PASS, 0o600)
+    threading.Thread(target=lambda: ADDRESS.__setitem__(0, address()), daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
 

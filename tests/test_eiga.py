@@ -120,6 +120,33 @@ class Music(unittest.TestCase):
         self.assertEqual(len(media.music_cues({"src": here, "db": -20}, 12)), 1)  # an old single-track plan
 
 
+class Score(unittest.TestCase):
+    shots = [{"take": "t1", "a": 0, "b": 10}, {"take": "t1", "a": 10, "b": 25}, {"take": "t2", "a": 0, "b": 5}]
+
+    def test_sections_land_on_the_cut(self):
+        plan = core.score_plan(
+            {
+                "bpm": 120,
+                "style": "b",
+                "sections": [{"to_shot": 1, "level": 0}, {"to_shot": 3, "level": 9}],
+                "hits": [2, 7],
+            },
+            self.shots,
+        )
+        self.assertEqual([s["bars"] for s in plan["sections"]], [5, 10])  # 2 s bars: 10 s, then to 30 s
+        self.assertEqual(plan["sections"][1]["level"], 4)  # kept inside the builder's range
+        self.assertEqual(plan["hits"], [10.0])  # shot 2 starts at 10 s; shot 7 does not exist
+        self.assertEqual(plan["style"], "b")
+
+    def test_a_short_plan_carries_to_the_end(self):
+        plan = core.score_plan({"bpm": 60, "sections": [{"to_shot": 1, "level": 1}]}, self.shots)
+        self.assertEqual(sum(s["bars"] for s in plan["sections"]) * 4, 32)  # 4 s bars, about 30 s
+
+    def test_take_names(self):
+        self.assertEqual(core.take_name("/x/2026-12-04 180346 Take/audio.wav"), "2026-12-04 180346 Take")
+        self.assertEqual(core.take_name("/film/footage/Take 9.mp4"), "Take 9")
+
+
 class Sync(unittest.TestCase):
     def test_finds_where_a_recording_sits(self):
         try:

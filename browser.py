@@ -92,6 +92,7 @@ from browser_web import (
     Watch,
     host,
     load_json,
+    newer_chrome_script,
     save_json,
     site,
     theme,
@@ -172,21 +173,29 @@ class Browser:
             p.setCachePath(str(CACHE))
             p.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
             p.setHttpCacheType(QWebEngineProfile.HttpCacheType.DiskHttpCache)
-        # An ordinary, current Chrome on Linux, without the "QtWebEngine" word some sites frown at.
-        # Qt's Chromium lags Chrome by many versions, and sites such as Slack's sign-in refuse
-        # an old Chrome outright, so Mado gives the version Chrome has reached by today.
+        # An ordinary Chrome on Linux, without the "QtWebEngine" word some sites frown at, and
+        # with the version the engine really is: Cloudflare's check never passes a browser that
+        # claims a newer Chrome than it is. Sites that refuse an older Chrome (Slack's sign-in)
+        # alone are told today's version (browser_web.NEWER_CHROME).
         ua = re.sub(r"QtWebEngine/\S+ ", "", p.httpUserAgent())
+        p.setHttpUserAgent(ua)
+        newer = b""
         try:
             found = re.search(r"Chrome/(\d+)\S*", ua)
             if not found:
                 raise ValueError("no Chrome version in the user agent")
             chrome = f"{max(int(found.group(1)), current_chrome())}.0.0.0"
-            ua = ua.replace(found.group(0), f"Chrome/{chrome}")
-            p.clientHints().setFullVersionList({"Chromium": chrome, "Not(A:Brand": "24.0.0.0"})
+            newer = ua.replace(found.group(0), f"Chrome/{chrome}").encode()
+            script = QWebEngineScript()
+            script.setName("kuhaku-newer-chrome")
+            script.setSourceCode(newer_chrome_script(chrome))
+            script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
+            script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+            script.setRunsOnSubFrames(True)
+            p.scripts().insert(script)
         except Exception:
             report()
-        p.setHttpUserAgent(ua)
-        p.quiet = Quiet(self.stopped["private" if private else "normal"])
+        p.quiet = Quiet(self.stopped["private" if private else "normal"], newer)
         p.setUrlRequestInterceptor(p.quiet)
         p.downloadRequested.connect(self.on_download)
         s = p.settings()

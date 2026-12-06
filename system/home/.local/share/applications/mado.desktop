@@ -3,7 +3,7 @@ Type=Application
 Name=Mado
 GenericName=Web Browser
 Comment=The web, quietly. Kūhaku's browser.
-Exec=mado %u
+Exec=$HOME/.local/bin/mado %u
 Icon=mado
 Terminal=false
 Categories=Network;WebBrowser;
@@ -13,4 +13,4 @@ Actions=private;
 
 [Desktop Action private]
 Name=New private window
-Exec=mado --private
+Exec=$HOME/.local/bin/mado --private

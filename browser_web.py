@@ -184,6 +184,36 @@ def save_json(p, data):
 GOOGLE_SIGNIN = ("accounts.google.com",)
 FIREFOX_UA = b"Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0"
 
+# Everywhere else Mado says the Chrome version it really is. Cloudflare's check ("Just a
+# moment...", on Alza, Heureka's shops, Claude's checkout) compares that number with what
+# the engine can do, and a newer claimed Chrome never passes. Only sites that refuse an
+# older Chrome outright, and are not behind that check, are told today's Chrome.
+NEWER_CHROME = ("slack.com",)
+
+
+def newer_chrome_site(h):
+    return any(h == d or h.endswith("." + d) for d in NEWER_CHROME)
+
+
+def newer_chrome_script(chrome):
+    """The same newer Chrome for the page's own scripts on those sites, so they agree with the header."""
+    matches = "".join(f"// @match https://*.{d}/*\n// @match https://{d}/*\n" for d in NEWER_CHROME)
+    return (
+        "// ==UserScript==\n" + matches + "// @run-at document-start\n// ==/UserScript==\n"
+        "(() => {\n"
+        f"  const v = '{chrome}', major = v.split('.')[0];\n"
+        "  const ua = navigator.userAgent.replace(/Chrome\\/[\\d.]+/, 'Chrome/' + v);\n"
+        "  const get = (o, k, f) => { try { Object.defineProperty(o, k, { get: f, configurable: true }); } catch (e) {} };\n"
+        "  get(Navigator.prototype, 'userAgent', () => ua);\n"
+        "  get(Navigator.prototype, 'appVersion', () => ua.replace(/^Mozilla\\//, ''));\n"
+        "  const d = navigator.userAgentData;\n"
+        "  if (d) {\n"
+        "    const brands = d.brands.map((b) => /Chromium/.test(b.brand) ? { brand: b.brand, version: major } : b);\n"
+        "    get(Object.getPrototypeOf(d), 'brands', () => brands);\n"
+        "  }\n"
+        "})();\n"
+    )
+
 
 IPHONE_UA = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -288,9 +318,10 @@ class Quiet(QWebEngineUrlRequestInterceptor):
     """Third-party requests to ad and tracking hosts never leave the computer.
     What was stopped is noted per site, so the private mode can show it."""
 
-    def __init__(self, stopped):
+    def __init__(self, stopped, newer_ua=b""):
         super().__init__()
         self.stopped = stopped
+        self.newer_ua = newer_ua
 
     def interceptRequest(self, info):
         h = info.requestUrl().host().lower()
@@ -298,6 +329,9 @@ class Quiet(QWebEngineUrlRequestInterceptor):
             # Only the agent line changes. Emptying the Sec-CH-UA hints as well looks forged:
             # Google then answers "Couldn't sign you in" and its popup ends in a 400 (gis_transform).
             info.setHttpHeader(b"User-Agent", FIREFOX_UA)
+            return
+        if self.newer_ua and newer_chrome_site(h):
+            info.setHttpHeader(b"User-Agent", self.newer_ua)
             return
         if not any(h == d or h.endswith("." + d) for d in BLOCKED):
             return

@@ -243,7 +243,14 @@ def safe_name(name):
     return re.sub(r"[/\\:\0]", "-", name).strip(" .") or "Film"
 
 
+def on_drive(p):
+    """True when the film lives on a removable drive, so missing means unplugged."""
+    return str(p).startswith(("/media/", "/run/media/", "/mnt/"))
+
+
 # --- the studio -------------------------------------------------------------------------------
+
+
 class Studio:
     def __init__(self, host):
         self.host = host
@@ -301,7 +308,11 @@ class Studio:
         self.films()
 
     def on_open(self, m):
-        self.open_film(Path(m["path"]))
+        path = Path(m["path"])
+        if not (path / "film.json").exists():
+            self.films()  # unplugged or gone: stay on the list
+            return
+        self.open_film(path)
 
     def on_new(self, m):
         root = Path(self.cfg["root"]).expanduser()
@@ -776,6 +787,10 @@ class Studio:
             try:
                 meta = json.loads((p / "film.json").read_text())
             except (OSError, ValueError):
+                if not on_drive(p):  # gone for good, not just unplugged: forget it
+                    self.cfg["recent"] = [r for r in self.cfg["recent"] if r != str(p)]
+                    self.save_cfg()
+                    continue
                 rows.append({"path": str(p), "name": p.name, "state": "Connect the drive to open", "away": True})
                 continue
             rows.append(

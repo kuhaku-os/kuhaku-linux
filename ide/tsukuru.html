@@ -234,7 +234,7 @@ body.noside main .head { padding-left:14px; }
 .node.open .cv { transform:rotate(90deg); }
 .node .nm { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .node .mk { margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--warn); } .node .mk.a { color:var(--ok); }
-.tfoot { display:flex; gap:2px; padding:12px 4px 0; }
+.tfoot { display:flex; flex-wrap:wrap; gap:2px; padding:12px 4px 0; }
 .ed { flex:1; min-width:0; display:flex; flex-direction:column; }
 .fhead { height:44px; flex-shrink:0; display:flex; align-items:center; gap:8px; padding:0 12px 0 20px; box-shadow:inset 0 -1px 0 var(--line); font-size:13px; }
 .fhead .d { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; } .fhead .f { color:var(--fg); white-space:nowrap; }
@@ -412,7 +412,8 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
             <div class="pbar">
               <button class="chip mode" id="mode" title="Shift+Tab"></button>
               <button class="chip ai" id="aiChip" hidden title="Which AI this session is with. A new session can be with any AI signed in on this computer."></button>
-              <button class="chip" id="atFile" title="Mention a file of the project, or browse for one anywhere">@ File</button>
+              <button class="chip" id="attach" title="Choose files from anywhere on this computer for the AI to look at"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>Files from computer</button>
+              <button class="chip" id="atFile" title="Mention a file of this project">@ Project file</button>
               <button class="chip say" id="madoSay" hidden title="Hand the comments you left in Mado to Claude"></button>
               <span style="flex:1"></span>
               <span class="model" id="model"></span>
@@ -428,14 +429,14 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
         <div class="nowv" id="termv" hidden></div>
         <div class="files" id="files" hidden>
           <div class="tree"><div id="tree"></div>
-            <div class="tfoot"><button class="btn ghost" id="addFiles" title="Copy files from anywhere on this computer into the project">Add files</button><button class="btn ghost" id="nFile">New file</button><button class="btn ghost" id="nFolder">New folder</button></div></div>
+            <div class="tfoot"><button class="btn" id="addFiles" title="Copy files from anywhere on this computer into the project">Add files from computer</button><button class="btn ghost" id="nFile">New file</button><button class="btn ghost" id="nFolder">New folder</button></div></div>
           <div class="ed">
             <div class="fhead" id="fhead" hidden><span class="d" id="fDir"></span><span class="f" id="fName"></span><span class="dot" id="fDirty" title="Unsaved (Cmd+S)" style="background:var(--accent)" hidden></span>
               <span id="fMark" style="font-size:12px;margin-left:6px"></span><span style="flex:1"></span>
               <span id="fReview" style="display:flex;align-items:center"></span><button class="fbtn" id="fProb" hidden title="Go to the next problem (F8)"></button>
               <button class="askf" id="askAbout"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v16M4 12h16M6.34 17.66L17.66 6.34"/><path class="hot" d="M6.34 6.34l11.32 11.32"/></svg>Ask Claude about this file</button></div>
             <div class="editor" id="editor"><div class="find" id="find" hidden><input id="findIn" placeholder="Find in this file" spellcheck="false"><span id="findN"></span></div></div>
-            <div class="nofile" id="nofile">Select a file.</div>
+            <div class="nofile" id="nofile">Select a file, or <a href="#" onclick="$('addFiles').click();return false" style="color:var(--fg)">add files from your computer</a>.</div>
           </div>
         </div>
         <div class="preview" id="preview" hidden>
@@ -1036,6 +1037,7 @@ $('aiChip').onclick = () => {
   aiMenu('session', $('aiChip'));
 };
 window.sessionModel = (d) => { S.agentOf[d.sid] = d.agent || 'codex'; drawAgent(); drawSide(); };
+$('attach').onclick = () => send({ type: 'browse' });
 $('atFile').onclick = () => { if (S.root) openQuick(true); };
 $('input').addEventListener('input', () => { const i = $('input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, innerHeight * 0.4) + 'px'; drawSend(); });
 $('input').addEventListener('keydown', (e) => {

@@ -229,6 +229,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
                 # What Claude put on screen, one click away under its answer: in the same app, or as the system opens it.
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(uri).query)
                 url, app = (q.get("u") or [""])[0], (q.get("app") or [""])[0]
+                if url.startswith(("~/", "/")):  # a picture or file named in a question
+                    url = "file://" + urllib.parse.quote(str(Path(url).expanduser()))
                 url = url if url.startswith(("https://", "http://", "file://")) else ""
                 if app and (app in OPENERS or can_launch(app)) and app != "xdg-open":
                     spawn(

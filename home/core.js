@@ -132,7 +132,7 @@ function show(next, question) {
   $('stopRow').hidden = next !== 'working' || !showActivity;
   drawTabs();
   if (next === 'working') { $('activity').textContent = ''; $('tokens').textContent = ''; tok = null; }
-  if (question !== undefined) { $('askedWorking').textContent = question; $('askedAnswer').textContent = question; }
+  if (question !== undefined) { $('askedWorking').textContent = question; linkifyAsked($('askedAnswer'), question); }
   clearTimeout(hintTimer);
   $('hint').classList.remove('show');
   if (next !== 'working') focusInput();
@@ -183,6 +183,24 @@ function linkify(el, text) {
     last = m.index + m[0].length;
   }
   el.append(text.slice(last));
+}
+// A question shows its pictures and files ("Picture: ~/Pictures/…") as links: one click opens each, as the system opens it.
+function linkifyAsked(el, text) {
+  el.textContent = '';
+  (text || '').split('\n').forEach((line, n) => {
+    if (n) el.append('\n');
+    const m = /^((?:Pictures?|Files?): )(.+)$/.exec(line);
+    if (!m) { el.append(line); return; }
+    el.append(m[1]);
+    m[2].split(/, (?=~\/|\/)/).forEach((path, k) => {
+      if (k) el.append(', ');
+      if (!/^(~\/|\/)/.test(path)) { el.append(path); return; }
+      const a = document.createElement('a');
+      a.href = 'kuhaku://open?app=&u=' + encodeURIComponent(path);
+      a.textContent = path; a.title = 'Open ' + path.split('/').pop();
+      el.append(a);
+    });
+  });
 }
 
 // Every answer is kept; the arrows above an answer step through them.
@@ -267,7 +285,7 @@ function chatAnswers(on, quiet) {
   for (const e of tabAnswers()) {
     const day = e.time ? new Date(e.time * 1000).toDateString() : '';
     const m = document.createElement('div'); m.className = 'msg' + (e === cur ? ' here' : '');
-    const q = document.createElement('p'); q.className = 'cq'; q.textContent = e.question || '';
+    const q = document.createElement('p'); q.className = 'cq'; linkifyAsked(q, e.question);
     const t = document.createElement('span'); t.className = 't'; t.textContent = day === last ? when(e.time).slice(-5) : when(e.time);
     last = day;
     const a = document.createElement('p'); a.className = 'ca'; linkify(a, plain(e.answer || ''));

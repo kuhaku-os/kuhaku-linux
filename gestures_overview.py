@@ -40,7 +40,8 @@ class Overview:
     card carries its app's icon and name; a small dot marks the one you came from.
     Swipe sideways, point, or use the arrow keys to move between them; click,
     press Enter or swipe up again to go to one. The cross on a card (or Delete)
-    closes that app. Swipe down, press Esc or click the empty screen to stay."""
+    closes that app; "Close all" above them (or Shift+Delete) closes every app and leaves
+    Kūhaku. Swipe down, press Esc or click the empty screen to stay."""
 
     def __init__(self, deck):
         self.deck = deck
@@ -55,6 +56,7 @@ class Overview:
         self.cards = []
         self.sel = 0
         self.close_hot = False
+        self.all_hot = False
         self.bg = self.soft = None
         self.origin = "kuhaku"
         self.left_closed = False  # the app you came from was closed here
@@ -175,7 +177,7 @@ class Overview:
             c["x"] = x
         self.p = self.target = self.q = 0.0
         self.picking = None
-        self.open = self.close_hot = False
+        self.open = self.close_hot = self.all_hot = False
         self.visible = True
         self.win.show_all()
         self.win.get_window().raise_()
@@ -329,9 +331,25 @@ class Overview:
         cx, cy = self.cards[self.sel]["x"], self.top
         return (x - cx) ** 2 + (y - cy) ** 2 <= (16 * self.s) ** 2
 
+    def all_rect(self):
+        """Where "Close all" sits: centred above the cards, once more than one app is open."""
+        if len(self.cards) < 3:
+            return None
+        s = self.s
+        w, h = 104 * s, 30 * s
+        return (self.w - w) / 2, self.top - 64 * s, w, h
+
+    def on_close_all(self, x, y):
+        r = self.all_rect()
+        return bool(r) and r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3]
+
     def on_motion(self, _w, ev):
         if not self.open:
             return
+        all_hot = self.on_close_all(ev.x, ev.y)
+        if all_hot != self.all_hot:
+            self.all_hot = all_hot
+            self.win.queue_draw()
         hot = self.on_close_button(ev.x, ev.y)
         if not hot:
             i = self.hit(ev.x, ev.y)
@@ -343,6 +361,9 @@ class Overview:
 
     def on_click(self, _w, ev):
         if not self.open:
+            return True
+        if self.on_close_all(ev.x, ev.y):
+            self.close_all()
             return True
         if self.on_close_button(ev.x, ev.y):
             self.close(self.sel)
@@ -368,6 +389,8 @@ class Overview:
             self.select(len(self.cards) - 1)
         elif k in ("Return", "KP_Enter", "space", "Up"):
             self.pick(self.sel)
+        elif k == "Delete" and ev.state & Gdk.ModifierType.SHIFT_MASK:
+            self.close_all()
         elif k in ("Delete", "BackSpace", "w", "q"):
             self.close(self.sel)
         elif k in ("Escape", "Down"):
@@ -390,6 +413,17 @@ class Overview:
         self.sel = min(i, len(self.cards) - 1)
         self.close_hot = False
         self.animate()
+
+    def close_all(self):
+        """Every app closes (each asks first if it has unsaved work); Kūhaku stays."""
+        for card in self.cards[1:]:
+            subprocess.Popen(["wmctrl", "-i", "-c", card["key"]])
+            self.deck.shots.pop(card["key"], None)
+        del self.cards[1:]
+        self.origin, self.left_closed = "kuhaku", True
+        self.all_hot = self.close_hot = False
+        self.sel = 0
+        self.pick(0)
 
     def pick(self, i):
         if not 0 <= i < len(self.cards):
@@ -551,6 +585,24 @@ class Overview:
                 cr.stroke()
             cr.pop_group_to_source()
             cr.paint_with_alpha(alpha if chosen else alpha * 0.9)
+        r = self.all_rect()
+        if r and self.picking is None:
+            bx, by, bw, bh = r
+            by += y - self.top
+            rounded(cr, bx, by, bw, bh, bh / 2)
+            cr.set_source_rgba(*(accent if self.all_hot else (0.14, 0.14, 0.14)), 0.9 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(1, 1, 1, 0.3 * alpha)
+            cr.set_line_width(1)
+            cr.stroke()
+            layout = PangoCairo.create_layout(cr)
+            fd = Pango.FontDescription.from_string(f"Inter {10.5 * s:.1f}")
+            layout.set_font_description(fd)
+            layout.set_text("Close all", -1)
+            lw, lh = layout.get_pixel_size()
+            cr.set_source_rgba(1, 1, 1, alpha)
+            cr.move_to(round(bx + (bw - lw) / 2), round(by + (bh - lh) / 2))
+            PangoCairo.show_layout(cr, layout)
         if self.picking is not None:
             card = self.cards[self.picking]
             e = 1 - (1 - q) ** 2

@@ -1112,6 +1112,8 @@ class Browser:
             self.close_tab(self.tabs[i] if i is not None and 0 <= i < len(self.tabs) else None)
         elif kind == "newTab":
             self.new_tab()
+        elif kind == "closeAll":
+            self.close_all()
         elif kind == "mode":
             self.set_mode(msg.get("mode", "normal"))
         elif kind == "device":

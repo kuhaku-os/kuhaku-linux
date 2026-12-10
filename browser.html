@@ -66,8 +66,13 @@
             transition:opacity .15s; flex-shrink:0; }
   .tab:hover .x { opacity:.6; }
   .tab .x:hover { opacity:1; }
-  .plus { width:30px; opacity:0; }
-  .tabrow:hover .plus { opacity:.8; }
+  /* New tab: always there, one + beside the address with one tab, at the end of the tabs with more. */
+  .plus { width:30px; opacity:.55; }
+  .plus:hover { opacity:1; }
+  .bar .plus { height:30px; }
+  /* Close all: quiet at the far end of the tab row until the pointer comes near. */
+  .closeall { margin-left:auto; padding:0 6px; font-size:12.5px; font-weight:300; opacity:0; white-space:nowrap; }
+  .tabrow:hover .closeall { opacity:1; }
 
   .rule { position:absolute; left:0; right:0; bottom:0; height:1px; background:var(--faint); }
   [hidden] { display:none !important; }
@@ -133,6 +138,7 @@
       <span class="count" id="count" hidden></span>
     </div>
     <button class="fav" id="fav" hidden title="Add to favourites (Ctrl+D)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter"><path d="M12 4l2.5 5.2 5.5.7-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.7z"/></svg></button>
+    <button class="plus" id="plus1" title="New tab (Ctrl+T)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
     <div class="note" id="note" hidden></div>
     <button class="tool" id="stopped" hidden title="What this site tried to track"></button>
     <button class="tool" id="device" hidden title="Simulate a device"></button>
@@ -152,6 +158,7 @@
   <div class="tabrow" id="tabrow" hidden>
     <div class="tabs" id="tabs" style="display:flex;align-items:stretch;gap:2px;min-width:0"></div>
     <button class="plus" id="plus" title="New tab (Ctrl+T)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="closeall" id="closeAll" title="Close every tab (Ctrl+Shift+W)">Close all</button>
   </div>
   <div class="panel" id="panel" hidden></div>
   <div class="rule"></div>
@@ -215,6 +222,7 @@
     // The tab row only exists when there is more than one tab.
     const many = s.tabs.length > 1;
     $('tabrow').hidden = !many;
+    $('plus1').hidden = many;
     const m = s.mode || 'normal';
     document.body.classList.toggle('private', m === 'private');
     document.body.classList.toggle('developer', m === 'developer');
@@ -306,6 +314,8 @@
     if (b) { panel = null; send({ type: 'device', name: b.dataset.dev }); }
   });
   $('plus').addEventListener('click', () => send({ type: 'newTab' }));
+  $('plus1').addEventListener('click', () => send({ type: 'newTab' }));
+  $('closeAll').addEventListener('click', () => send({ type: 'closeAll' }));
   $('quit').addEventListener('click', () => send({ type: 'quit' }));
   $('minimize').addEventListener('click', () => send({ type: 'minimize' }));
   $('note').addEventListener('click', (e) => {

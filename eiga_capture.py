@@ -79,6 +79,20 @@ def cameras():
     return out
 
 
+def mic_label(s):
+    """Say where the sound comes from, not what the chip is called."""
+    desc = s.get("description") or s["name"]
+    port = str(s.get("active_port") or "")
+    if s["name"].startswith("alsa_input.pci"):  # the computer's own sound chip
+        if "Digital Microphone" in desc or port.endswith("Mic1") and "Digital" in desc:
+            return "The laptop’s own microphones"
+        if "Headset" in desc or "Stereo Microphone" in desc or port.endswith("Mic2"):
+            return "Headphone socket: a mic plugged into the laptop"
+    if s["name"].startswith("bluez_"):
+        return f"{desc} (Bluetooth: phone-call quality while it records)"
+    return desc
+
+
 def mics():
     """Sound inputs (not the speakers' monitors), the chosen default first."""
     try:
@@ -91,11 +105,7 @@ def mics():
         ).stdout.strip()
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
-    out = [
-        {"name": s["name"], "label": s.get("description") or s["name"]}
-        for s in data
-        if not s["name"].endswith(".monitor")
-    ]
+    out = [{"name": s["name"], "label": mic_label(s)} for s in data if not s["name"].endswith(".monitor")]
     return sorted(out, key=lambda m: m["name"] != default)
 
 

@@ -20,10 +20,10 @@ window.showFilms = (d) => { films = d; F = null; screen = 'films'; draw(); };
 window.showFilm = (d) => {
   const first = !F || F.path !== d.path;
   F = d;
-  if (first) { ui.take = null; ui.draft = null; ui.brief = null; ui.pub = null; ui.thumb = ''; }
+  if (first) { ui.scriptDrawn = false; ui.take = null; ui.draft = null; ui.brief = null; ui.pub = null; ui.thumb = ''; }
   if (d.screen === 'publish' && d.publish && d.publish.title && !(d.youtube && d.youtube.state)) ui.pub = null;
   if (d.screen) screen = d.screen;
-  else if (first || screen === 'films' || screen === 'new') screen = 'takes';
+  else if (first || screen === 'films' || screen === 'new') screen = d.takes.length ? 'takes' : 'script';
   const last = F.drafts[F.drafts.length - 1];
   if (d.screen === 'review' && last) ui.draft = last.n;
   draw();
@@ -61,12 +61,13 @@ function draw() {
     }
   }
   if (screen !== 'review') stopReview();
+  if (screen !== 'script') ui.scriptDrawn = false;
   if (screen !== 'film' && ui.filmOn) { ui.filmOn = false; send({ do: 'film_close' }); }
-  ({ films: drawFilms, new: drawNew, takes: drawTakes, film: drawFilm, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
+  ({ films: drawFilms, new: drawNew, script: drawScript, takes: drawTakes, film: drawFilm, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
 }
 
 function drawFilms() {
-  const rows = (films?.films || []).map((f) => `<div class="row${f.away ? ' away' : ''}" data-open="${esc(f.path)}"><span class="name">${esc(f.name)}</span><span class="state">${esc(f.state)}</span></div>`).join('');
+  const rows = (films?.films || []).map((f) => `<div class="row${f.away ? ' away' : ''}" data-open="${esc(f.path)}"><span class="name">${esc(f.name)}</span><span class="state">${esc(f.state)}</span><span class="grow"></span>${f.away ? '' : `<button class="link" data-trashfilm="${esc(f.path)}">${ui.sure === 'film:' + f.path ? 'Click again to delete it' : 'Delete'}</button>`}</div>`).join('');
   $('main').innerHTML = `<div class="films">
     <div class="head"><h1>Films</h1><span class="grow"></span><button class="act" data-do="newfilm">New film</button></div>
     ${rows || '<div class="empty">No films yet. A film starts from the takes you filmed.</div>'}
@@ -88,7 +89,7 @@ function drawNew() {
       <span class="num">${len(L.min)}</span><button class="link" data-min="-30">−</button><button class="link" data-min="30">+</button>
       ${L.mode === 'between' ? `<span class="dim">to</span><span class="num">${len(L.max)}</span><button class="link" data-max="-30">−</button><button class="link" data-max="30">+</button>` : ''}
       <span class="dim">min</span></div>
-    <div style="margin-top:44px;display:flex;gap:18px"><button class="act" data-do="create">Create and add footage</button><button class="quiet" data-do="cancelnew">Cancel</button></div>
+    <div style="margin-top:44px;display:flex;gap:18px"><button class="act" data-do="createscript">Create and write the script</button><button class="quiet" data-do="create">Create and add footage</button><button class="quiet" data-do="cancelnew">Cancel</button></div>
   </div>`;
   setTimeout(() => $('nName')?.focus(), 30);
 }
@@ -123,7 +124,8 @@ function takeSide() {
     ${t.words ? `<dt>Words</dt><dd class="num">${t.words}</dd>` : ''}</dl>
     ${wave ? `<div class="wave">${wave}</div>` : ''}
     ${t.text ? `<p class="said">${esc(t.text)}${t.words > 60 ? ' …' : ''}</p>` : ''}
-    <button class="link" data-remove="${t.id}" style="margin-top:14px">Remove from this film</button>`;
+    <div style="display:flex;gap:22px;margin-top:14px"><button class="link" data-remove="${t.id}">Remove from this film</button>
+    <button class="link" data-deltake="${t.id}" style="${ui.sure === 'take:' + t.id ? 'color:var(--accent)' : ''}">${ui.sure === 'take:' + t.id ? 'Click again: to the trash' : 'Delete the recording'}</button></div>`;
 }
 
 function drawTakes() {
@@ -346,9 +348,20 @@ function drawFinish() {
 
 // --- what you do ------------------------------------------------------------------------------
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-still],[data-title],[data-vis],[data-unrule],[data-go],[data-do],[data-open],[data-take],[data-len],[data-min],[data-max],[data-brief],[data-remove],[data-filter],[data-seek],[data-uncomment],[data-quality],[data-captions],.tl');
+  const el = e.target.closest('[data-trashfilm],[data-deltake],[data-still],[data-title],[data-vis],[data-unrule],[data-go],[data-do],[data-open],[data-take],[data-len],[data-min],[data-max],[data-brief],[data-remove],[data-filter],[data-seek],[data-uncomment],[data-quality],[data-captions],.tl');
   if (!el) return;
   const ds = el.dataset;
+  const was = ui.sure; ui.sure = '';
+  if (ds.trashfilm) {
+    e.stopPropagation();
+    if (was === 'film:' + ds.trashfilm) return send({ do: 'film_trash', path: ds.trashfilm });
+    ui.sure = 'film:' + ds.trashfilm; return draw();
+  }
+  if (ds.deltake) {
+    if (was === 'take:' + ds.deltake) { ui.take = null; return send({ do: 'take_delete', id: ds.deltake }); }
+    ui.sure = 'take:' + ds.deltake; $('takeSide').innerHTML = takeSide(); return;
+  }
+  if (was && screen === 'films') draw();
   if (ds.still) { keepPub(); ui.thumb = ds.still; return draw(); }
   if (ds.title) { keepPub(); ui.pub.title = ds.title; return draw(); }
   if (ds.vis) { keepPub(); ui.pub.visibility = ds.vis; return draw(); }
@@ -388,6 +401,15 @@ document.addEventListener('click', (e) => {
       const n = ui.newFilm;
       return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length, footage: true });
     }
+    case 'createscript': {
+      keepNewFields(false);
+      const n = ui.newFilm;
+      return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length });
+    }
+    case 'prompter': return openPrompter();
+    case 'scriptask': return askClaude();
+    case 'scriptundo': return send({ do: 'script_undo' });
+    case 'scriptforget': return send({ do: 'script_forget' });
     case 'add': return send({ do: 'add' });
     case 'cut': keepBrief(); return send({ do: 'cut', brief: ui.brief });
     case 'justcut': return send({ do: 'cut', brief: { length: 'brief', pace: 'calm', music: 'auto' } });
@@ -450,6 +472,7 @@ function jumpShot(dir) {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (!$('prompter').hidden) return prompterKey(e);
   if (!$('big').hidden) {
     const B = $('bigVideo');
     if (!$('bigNote').hidden) {
@@ -469,10 +492,11 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'r' || e.key === 'R') { e.preventDefault(); return send({ do: (F.recording && F.recording.take && !ui.stopping) ? 'film_stop' : 'film_record' }); }
     if (e.key === 'm' || e.key === 'M') return send({ do: 'film_marker' });
     if (e.key === 'f' || e.key === 'F') { document.body.classList.toggle('fullview'); return; }
+    if ((e.key === 'p' || e.key === 'P') && (F.script || '').trim()) { e.preventDefault(); return openPrompter(); }
     if (e.key === 'Escape') { document.body.classList.remove('fullview'); return; }
   }
-  if (F && screen !== 'new' && /^[1-6]$/.test(e.key)) {
-    const go = ['film', 'takes', 'cut', 'review', 'finish', 'publish'][+e.key - 1];
+  if (F && screen !== 'new' && /^[1-7]$/.test(e.key)) {
+    const go = ['script', 'film', 'takes', 'cut', 'review', 'finish', 'publish'][+e.key - 1];
     if (!document.querySelector(`.rail [data-go="${go}"]`)?.classList.contains('off')) { screen = go; draw(); }
     return;
   }
@@ -648,7 +672,7 @@ function drawFilm() {
       <div class="top"><h1>${esc(F.name)}</h1><span class="dim num" id="camMode"></span><span class="grow"></span><span class="rectime num" id="recTime"></span></div>
       <div class="viewer"><img id="preview" alt="" hidden><div class="dim" id="noCam" style="font-size:14px;text-align:center;max-width:420px;line-height:1.6">No camera here. Record on the camera (or the phone) and bring the files in with Add footage; Eiga still checks the sound and counts the takes.</div>
         <img id="phonePic" class="phonepic" alt="" hidden></div>
-      <div class="controls"><button class="act rec" id="recBtn" data-do="rec">Record (R)</button><button class="quiet" data-do="marker">Mark a moment (M)</button><span id="recWhat" class="dim"></span><span class="grow"></span><button class="link" data-do="fullview">Full view (F)</button></div>
+      <div class="controls"><button class="act rec" id="recBtn" data-do="rec">Record (R)</button><button class="quiet" data-do="marker">Mark a moment (M)</button>${(F.script || '').trim() ? '<button class="quiet" data-do="prompter">Prompter (P)</button>' : ''}<span id="recWhat" class="dim"></span><span class="grow"></span><button class="link" data-do="fullview">Full view (F)</button></div>
     </div><div class="side">
       <label class="k" style="margin-top:0">Camera</label><select class="pick" id="camPick">${camOpts}</select>
       <label class="k">Microphone</label><select class="pick" id="micPick">${micOpts}</select>
@@ -661,4 +685,98 @@ function drawFilm() {
       <div style="margin-top:24px"><button class="act" data-go="cut" ${F.takes.some((t) => t.state === 'done' && !t.used_by) ? '' : 'disabled'}>Next: cut</button></div>
     </div></div>`;
   if (lastLive) window.live(lastLive);
+}
+
+// --- script --------------------------------------------------------------------------------------
+const words = (t) => (t.match(/\S+/g) || []).length;
+function scriptCount(t) {
+  const n = words(t);
+  return n ? `${n} words · about ${len(n / 140 * 60)} spoken` : '';
+}
+function chatHtml() {
+  const msgs = (F.script_chat || []).map((c) => `<div class="m ${c.who === 'claude' ? 'claude' : ''}"><b>${c.who === 'claude' ? 'Claude' : 'You'}</b>${esc(c.text)}</div>`).join('')
+    || '<div class="dim">Ask Claude to write it with you: “Write a first draft from the purpose”, “Make the opening shorter”, “Say it more like I talk”. Claude sees the script as it is now.</div>';
+  return `<div class="msgs" id="msgs">${msgs}${F.busy ? `<div class="busy"><span class="pulse"></span>${esc(F.busy)}…</div>` : ''}</div>
+    <div class="ask"><textarea class="field" id="askText" rows="2" placeholder="Ask Claude, Enter to send"${F.busy ? ' disabled' : ''}></textarea>
+    <div style="display:flex;gap:18px;margin-top:8px">${F.script_undo ? '<button class="link" data-do="scriptundo">Undo Claude’s change</button>' : ''}<span class="grow"></span>${(F.script_chat || []).length ? '<button class="link" data-do="scriptforget">Start the talk again</button>' : ''}</div></div>`;
+}
+function drawScript() {
+  const ta = $('scriptText');
+  if (ui.scriptDrawn && ta) {
+    if (ui.scriptV !== F.script_v) { ta.value = F.script || ''; ui.scriptV = F.script_v; $('scriptCount').textContent = scriptCount(ta.value); }
+    const draft = $('askText')?.value || '';
+    $('chat').innerHTML = chatHtml();
+    if ($('askText')) { $('askText').value = draft; }
+    $('msgs').scrollTop = 1e9;
+    return;
+  }
+  ui.scriptDrawn = true; ui.scriptV = F.script_v;
+  $('main').innerHTML = `<div class="scriptpage"><div class="work">
+      <div class="head"><h1>Script</h1><span class="sub">${esc(F.name)}</span><span class="grow"></span><button class="quiet" data-do="prompter">Prompter</button></div>
+      <p class="lead" style="margin-bottom:14px">What you will say. It is kept as you type; Claude uses it for the cut too.</p>
+      <textarea class="script" id="scriptText" placeholder="Write here, or ask Claude on the right for a first draft."></textarea>
+      <div class="foot"><span class="note num" id="scriptCount"></span><span class="grow"></span><button class="act" data-go="film">Next: film it</button></div>
+    </div><div class="chat" id="chat"></div></div>`;
+  const t = $('scriptText');
+  t.value = F.script || '';
+  $('scriptCount').textContent = scriptCount(t.value);
+  t.addEventListener('input', () => {
+    F.script = t.value; $('scriptCount').textContent = scriptCount(t.value);
+    clearTimeout(ui.scriptSave); ui.scriptSave = setTimeout(() => send({ do: 'script_save', text: t.value }), 600);
+  });
+  $('chat').innerHTML = chatHtml();
+  $('msgs').scrollTop = 1e9;
+}
+function askClaude() {
+  const a = $('askText'); if (!a || !a.value.trim() || F.busy) return;
+  clearTimeout(ui.scriptSave);
+  send({ do: 'script_ask', text: a.value, script: $('scriptText') ? $('scriptText').value : F.script });
+  a.value = '';
+}
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'askText' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askClaude(); }
+}, true);
+
+// --- prompter --------------------------------------------------------------------------------------
+const P = { on: false, speed: 40, size: 46, last: 0, y: 0 };
+function openPrompter() {
+  const text = ($('scriptText') ? $('scriptText').value : F.script) || '';
+  if (!text.trim()) return window.toast({ text: 'Write the script first.' });
+  $('ptext').textContent = text;
+  $('prompter').hidden = false;
+  P.on = false; P.y = 0; $('ptext').scrollTop = 0;
+  document.documentElement.style.setProperty('--psize', P.size + 'px');
+  promptBar();
+  requestAnimationFrame(promptRun);
+}
+function closePrompter() { P.on = false; $('prompter').hidden = true; }
+function promptBar() {
+  $('pSpeed').textContent = P.speed;
+  $('pRec').textContent = (lastLive && lastLive.recording > 0) ? clock(lastLive.recording) : '';
+}
+function promptRun(now) {
+  if ($('prompter').hidden) return;
+  const dt = P.last ? Math.min(0.1, (now - P.last) / 1000) : 0; P.last = now;
+  const box = $('ptext');
+  if (P.on) { P.y += P.speed * dt; box.scrollTop = P.y; if (box.scrollTop + 1 < Math.floor(P.y) - 2) P.on = false; }
+  else P.y = box.scrollTop;
+  promptBar();
+  requestAnimationFrame(promptRun);
+}
+function prompterKey(e) {
+  const k = e.key;
+  if (k === 'Escape') closePrompter();
+  else if (k === ' ') P.on = !P.on;
+  else if (k === 'ArrowUp') P.speed = Math.min(200, P.speed + 5);
+  else if (k === 'ArrowDown') P.speed = Math.max(5, P.speed - 5);
+  else if (k === '+' || k === '=') P.size = Math.min(96, P.size + 4);
+  else if (k === '-') P.size = Math.max(24, P.size - 4);
+  else if (k === 'PageUp' || k === 'ArrowLeft') { $('ptext').scrollTop -= 120; }
+  else if (k === 'PageDown' || k === 'ArrowRight') { $('ptext').scrollTop += 120; }
+  else if ((k === 'r' || k === 'R') && F && screen === 'film') send({ do: (F.recording && F.recording.take) ? 'film_stop' : 'film_record' });
+  else if ((k === 'm' || k === 'M') && F && screen === 'film') send({ do: 'film_marker' });
+  else return;
+  e.preventDefault();
+  document.documentElement.style.setProperty('--psize', P.size + 'px');
+  promptBar();
 }

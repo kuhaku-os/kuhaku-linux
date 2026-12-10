@@ -46,6 +46,19 @@ FIRST_MUSIC_RULES = [
     "Music stays under the voice, never over it.",
     "Silence is allowed: no music is better than the wrong music.",
 ]
+SCRIPT_SYSTEM = (
+    "You help one person write what they will say to the camera in a short film: the script, read from a "
+    "prompter while filming. Write words for speaking, not for reading: short sentences, plain words, one "
+    "thought per line, a blank line between parts. It must sound like the person talking, never like a text "
+    "read aloud. About 140 spoken words make a minute; keep inside the film's length. Answer in the language "
+    "the person writes in. When you change the script, return the whole new script in `script`; when you only "
+    "answer or ask, leave `script` empty. Keep `reply` short: what you did, or your question."
+)
+SCRIPT_SCHEMA = {
+    "type": "object",
+    "properties": {"reply": {"type": "string"}, "script": {"type": "string"}},
+    "required": ["reply", "script"],
+}
 FIRST_RULES = [
     "Cut after a word ends, never inside a word; keep the breath before a line.",
     "Let shots breathe: about half a second after the last word before the next shot.",
@@ -239,6 +252,13 @@ def take_name(path):
     return p.stem
 
 
+def trash(path):
+    """To the desktop's trash, so a mistake can be undone; deleted only where there is no trash."""
+    r = subprocess.run(["gio", "trash", str(path)], capture_output=True, text=True)
+    if r.returncode:
+        raise OSError(r.stderr.strip() or "could not move it to the trash")
+
+
 def safe_name(name):
     return re.sub(r"[/\\:\0]", "-", name).strip(" .") or "Film"
 
@@ -350,6 +370,92 @@ class Studio:
         self.meta["takes"] = [t for t in self.meta["takes"] if t["id"] != m["id"]]
         self.save()
         self.push()
+
+    def on_take_delete(self, m):
+        """Delete a recording: out of the film, and its file to the trash when the film holds it."""
+        assert self.film is not None
+        t = next((t for t in self.meta["takes"] if t["id"] == m.get("id")), None)
+        if not t:
+            return
+        src = Path(t["src"])
+        if src.is_relative_to(self.film) and src.exists():
+            trash(src)
+        else:
+            self.host.js("toast", {"text": "Removed from the film; the file outside it stays where it is."})
+        self.meta["takes"] = [x for x in self.meta["takes"] if x["id"] != t["id"]]
+        self.save()
+        self.push()
+
+    def on_film_trash(self, m):
+        path = Path(m.get("path") or "")
+        if not (path / "film.json").exists():
+            return
+        if self.film == path:
+            self.close_film()
+        trash(path)
+        self.cfg["recent"] = [p for p in self.cfg["recent"] if p != str(path)]
+        self.save_cfg()
+        self.films()
+        self.host.js("toast", {"text": f"{path.name} is in the trash."})
+
+    # script -----------------------------------------------------------------------------------
+    def on_script_save(self, m):
+        if self.film:
+            self.meta["script"] = m.get("text") or ""
+            self.save()
+
+    def on_script_ask(self, m):
+        text = (m.get("text") or "").strip()
+        if not self.film or not text or self.busy:
+            return
+        if "script" in m:
+            self.meta["script"] = m["script"] or ""
+        self.meta.setdefault("script_chat", []).append({"who": "you", "text": text})
+        self.save()
+        self.ask_claude("Claude is writing", self.script_answer)
+
+    def on_script_undo(self, _m):
+        if self.film and "script_before" in self.meta:
+            self.meta["script"], self.meta["script_before"] = self.meta["script_before"], self.meta.get("script", "")
+            self.meta["script_v"] = self.meta.get("script_v", 0) + 1
+            self.save()
+            self.push()
+
+    def on_script_forget(self, _m):
+        if self.film:
+            self.meta["script_chat"] = []
+            self.save()
+            self.push()
+
+    def script_answer(self):
+        film, meta = self.film, self.meta
+        L = meta.get("length") or {}
+        length = {
+            "between": f"between {L.get('min', 0) // 60}:{L.get('min', 0) % 60:02d} and {L.get('max', 0) // 60}:{L.get('max', 0) % 60:02d}",
+            "about": f"about {L.get('min', 0) // 60}:{L.get('min', 0) % 60:02d}",
+        }.get(str(L.get("mode")), "not fixed")
+        talk = "\n\n".join(
+            f"{'Me' if c['who'] == 'you' else 'You'}: {c['text']}" for c in (meta.get("script_chat") or [])[-30:]
+        )
+        prompt = (
+            f"The film: {meta.get('name')}\nWhat it is for: {meta.get('purpose') or 'not said'}\n"
+            f"Length: {length}\n\nThe script as it stands:\n<<<\n{meta.get('script') or '(empty)'}\n>>>\n\n"
+            f"What we said so far; the last line is what I ask now:\n\n{talk}"
+        )
+        out = self.claude(prompt, SCRIPT_SYSTEM, SCRIPT_SCHEMA, timeout=600)
+
+        def back():
+            if self.film != film:
+                return
+            new = (out.get("script") or "").strip()
+            if new and new != (self.meta.get("script") or "").strip():
+                self.meta["script_before"] = self.meta.get("script", "")
+                self.meta["script"] = new
+                self.meta["script_v"] = self.meta.get("script_v", 0) + 1
+            self.meta.setdefault("script_chat", []).append({"who": "claude", "text": out.get("reply") or "Done."})
+            self.save()
+
+        self.host.later(back)
 
     def on_cut(self, m):
         self.meta["brief"] = m.get("brief") or {}
@@ -847,7 +953,7 @@ class Studio:
             return "finish"
         if self.meta["drafts"]:
             return "review"
-        return "takes"
+        return "takes" if self.meta["takes"] else "script"
 
     def close_film(self):
         self.stop_capture()
@@ -1200,6 +1306,11 @@ class Studio:
         for k, label in (("keep", "Must keep"), ("leave", "Leave out"), ("else", "Also")):
             if b.get(k):
                 lines.append(f"{label}: {b[k]}")
+        if (self.meta.get("script") or "").strip():
+            lines.append(
+                "The script the takes were filmed from (the order and the intent; what was really said wins):\n"
+                + self.meta["script"].strip()
+            )
         return "\n".join(lines)
 
     SHOTS = {
@@ -1920,5 +2031,9 @@ class Studio:
                 ],
                 "knowledge": bool(self.knowledge()),
                 "recording": self.meta.get("recording") or {},
+                "script": self.meta.get("script", ""),
+                "script_v": self.meta.get("script_v", 0),
+                "script_undo": "script_before" in self.meta,
+                "script_chat": self.meta.get("script_chat") or [],
             },
         )

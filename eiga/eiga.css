@@ -230,3 +230,28 @@ body.recording .act.rec::before { border-radius:0; }
 body.fullview .rail, body.fullview .filming .side { display:none; }
 body.fullview main { left:0 !important; }
 body.fullview .filming { grid-template-columns:1fr; }
+
+/* script: the words on the left, Claude on the right */
+.scriptpage { display:grid; grid-template-columns:minmax(0,1fr) 380px; height:100%; }
+.scriptpage .work { display:flex; flex-direction:column; padding:40px 48px 24px; min-height:0; }
+.scriptpage textarea.script { flex:1; min-height:0; border:0; outline:none; resize:none; background:none; font-size:17px;
+                              line-height:1.75; max-width:760px; padding:8px 0; }
+.scriptpage textarea.script::placeholder { color:var(--muted); }
+.scriptpage .foot { padding:16px 0 0; }
+.chat { display:flex; flex-direction:column; min-height:0; box-shadow:-1px 0 0 var(--faint); background:var(--panel); }
+.chat .msgs { flex:1; overflow:auto; padding:32px 28px 12px; font-size:13.5px; line-height:1.6; }
+.chat .m { margin-bottom:18px; white-space:pre-wrap; }
+.chat .m b { display:block; font-weight:400; font-size:12px; color:var(--muted); margin-bottom:3px; }
+.chat .m.claude b { color:var(--accent); }
+.chat .ask { padding:14px 28px 22px; box-shadow:0 -1px 0 var(--faint); }
+.chat .busy { font-size:13px; color:var(--muted); display:flex; gap:10px; align-items:center; padding:6px 0; }
+
+/* the prompter: big words near the camera, moving up by themselves */
+.prompter { position:fixed; inset:0; background:#000; color:#f4f2ee; z-index:20; }
+.prompter .ptext { position:absolute; inset:0 0 44px; overflow:hidden; padding:28vh 8vw 80vh; box-sizing:border-box;
+                   font-size:var(--psize, 46px); line-height:1.45; font-weight:400; white-space:pre-wrap; }
+.prompter .pline { position:absolute; left:0; right:0; top:calc(28vh + .7em); height:0; border-top:1px solid rgba(240,112,90,.55); font-size:var(--psize, 46px); }
+.prompter .pbar { position:absolute; left:0; right:0; bottom:0; height:44px; display:flex; align-items:center; gap:14px;
+                  padding:0 24px; font-size:12.5px; color:#8b8a86; }
+.prompter .recdot { width:9px; height:9px; border-radius:50%; background:#333; }
+body.recording .prompter .recdot { background:#e0301e; }

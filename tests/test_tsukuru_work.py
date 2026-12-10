@@ -67,6 +67,21 @@ class Limits(unittest.TestCase):
             self.assertEqual(out["session"]["percent"], 25)
             self.assertEqual(work.limits(f)["session"]["percent"], 25)
 
+    def test_each_account_keeps_its_own(self):
+        with tempfile.TemporaryDirectory() as d:
+            shared = Path(d) / "plan-limits.json"
+            old = work.LIMITS
+            work.LIMITS = shared
+            try:
+                work.note_limits({"unifiedWindows": {"five_hour": {"utilization": 0.9}}}, work.limits_file("work"))
+                work.note_limits({"unifiedWindows": {"five_hour": {"utilization": 0.1}}}, shared)
+                got = work.all_limits(["work", "personal", "other"], home="personal")
+            finally:
+                work.LIMITS = old
+            self.assertEqual(got["work"]["session"]["percent"], 90)
+            self.assertEqual(got["personal"]["session"]["percent"], 10)
+            self.assertNotIn("other", got)
+
     def test_sessions_written_elsewhere_just_now(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "s1.jsonl").write_text("{}")

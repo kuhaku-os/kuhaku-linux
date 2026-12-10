@@ -218,8 +218,13 @@ body.noside main .head { padding-left:14px; }
 .prow.on .pi { display:grid; } .prow .pi:hover { color:var(--fg); background:var(--line); }
 .prow .pi.first { margin-left:4px; }
 .prow.on .st:empty { display:none; } .prow.on .st:empty + .pi { margin-left:auto; }
-.hday { font-size:11.5px; color:var(--dim); margin:26px 0 6px; letter-spacing:.02em; }
-.hrow { display:flex; align-items:center; gap:14px; height:40px; padding:0 12px; margin:0 -12px; border-radius:9px; cursor:pointer; }
+.hday { display:flex; align-items:baseline; font-size:11.5px; color:var(--dim); margin:26px 0 6px; letter-spacing:.02em; }
+.hday .sum { margin-left:auto; font-variant-numeric:tabular-nums; }
+.hsum { font-size:13px; color:var(--muted); margin:-6px 0 18px; line-height:1.5; }
+.hrow { display:flex; align-items:center; gap:14px; min-height:40px; padding:0 12px; margin:0 -12px; border-radius:9px; cursor:pointer; }
+.hrow.two { padding:9px 12px; } .hrow .tx { display:flex; flex-direction:column; gap:3px; min-width:0; flex:1; }
+.hrow .did { font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hrow .cost { font-size:12.5px; color:var(--fg2); flex-shrink:0; font-variant-numeric:tabular-nums; }
 .hrow:hover { background:var(--hover); }
 .hrow .t { font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .hrow .w { font-size:12.5px; color:var(--dim); flex-shrink:0; } .hrow .tm { margin-left:auto; font-size:12.5px; color:var(--muted); flex-shrink:0; font-variant-numeric:tabular-nums; }
@@ -441,6 +446,7 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
           <div id="setBody"></div></div></div>
         <div class="nowv" id="histv" hidden><div class="nowin" style="max-width:820px">
           <div class="big" id="histBig">History</div>
+          <div class="hsum" id="histSum" hidden></div>
           <input class="hfind" id="histFind" spellcheck="false">
           <div id="histList"></div></div></div>
         <div class="nowv" id="termv" hidden></div>
@@ -515,7 +521,7 @@ const MODES = [['auto', 'Auto', 'var(--fg)'], ['plan', 'Plan', 'var(--fg)'], ['a
 
 let S = {
   home: '', user: '', account: '', model: '',
-  projects: [], root: null, name: '', sessions: [], sid: null, titles: {}, names: {}, all: null, board: {}, away: [], checks: {}, checkCmd: {}, audit: {}, rules: [], comments: { list: [], prompt: '' }, limits: null, logs: {}, busy: {}, needs: {}, waiting: {}, want: null, open: {},
+  projects: [], root: null, name: '', sessions: [], sid: null, titles: {}, names: {}, all: null, board: {}, away: [], checks: {}, checkCmd: {}, audit: {}, rules: [], comments: { list: [], prompt: '' }, limits: {}, logs: {}, busy: {}, needs: {}, waiting: {}, want: null, open: {},
   view: 'chat', side: true, panel: false, term: false, mode: 0, agents: [{ id: 'claude', label: 'Claude' }], agent: 'claude', agentOf: {}, builders: [], pick: '', defOf: {}, modelOf: {}, whoOf: {}, folded: {}, reviewFiles: [], inask: null, showAll: false, renaming: null, setSec: 'ai', back: 'chat',
   git: { repo: false, changes: [] }, conn: {}, repos: null, chOpen: {}, diffs: {},
   pages: [], urls: {}, page: null, device: 'desktop',
@@ -680,6 +686,7 @@ function drawMe() {
   const many = S.builders.length > 1, d = defOf();
   $('meAcct').textContent = S.root && d ? d.label : (S.account || '');
   $('me').classList.toggle('can', many && !!S.root);
+  drawMeter();
   $('me').title = many && S.root ? `The AI ${S.name} builds with: new sessions here, and tasks the home screen hands to Tsukuru. Click to change.` : '';
 }
 function aiMenu(kind, anchor) {
@@ -776,15 +783,24 @@ setInterval(() => { if (S.view === 'now') send({ type: 'now' }); }, 5000);
 setInterval(() => { if (S.view === 'now') drawNow(); }, 30000);
 
 // --- the plan's limits: a level per window, the number beside it, red only near the end --------------
+// Each Claude account has its own plan: show the one the session in view is with (a new session: the
+// account chosen for it; another AI: the project's default Claude, else the first).
+function meterAcct() {
+  const claudeOf = (b) => b && b.agent === 'claude' ? b.acct : '';
+  if (!S.sid || S.sid.startsWith('new:')) { const a = claudeOf(bOf(S.pick)); if (a) return a; }
+  else { const x = S.sessions.find((y) => y.id === S.sid) || (S.all || []).find((y) => y.id === S.sid) || {}; if (x.acctId && sessionAgent() === 'claude') return x.acctId; }
+  return claudeOf(defOf()) || S.acctId || Object.keys(S.limits)[0];
+}
 function drawMeter() {
-  const L = S.limits, el = $('meter'); if (!el) return;
+  const L = S.limits[meterAcct()], el = $('meter'); if (!el) return;
   if (!L || (!L.session && !L.week)) { el.innerHTML = ''; return; }
   const when = (iso) => { if (!iso) return ''; const d = new Date(iso), h = (d - Date.now()) / 3600000; return h < 20 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'long' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
   const lv = (name, w) => { if (!w) return ''; const v = Math.max(0, Math.min(100, Math.round(w.percent)));
     return `<span class="lv" title="${name}: ${v}% of the plan used${w.resets ? ', starts again ' + when(w.resets) : ''}">${name}<span class="bar"><i class="${v >= 90 ? 'hot' : ''}" style="width:${v}%"></i></span><span class="num">${v}%</span></span>`; };
   el.innerHTML = `<div class="meter">${lv('Session', L.session)}${lv('Week', L.week)}</div>`;
 }
-window.limits = (l) => { S.limits = l; drawMeter(); };
+window.limits = (all) => { S.limits = all || {}; drawMeter(); };
+window.limitsOf = (d) => { S.limits[d.acct] = d.limits; drawMeter(); };
 
 // --- checks after each turn ---------------------------------------------------------------------------
 window.checks = (d) => {
@@ -866,25 +882,60 @@ function closeSession(sid) {
 // History: every session in this project, closed ones too, a page of its own, by day.
 function openHist() { if (!S.root) return openPicker(); closeModals(); S.all = null; $('histFind').value = ''; setView('history'); send({ type: 'allSessions' }); setTimeout(() => $('histFind').focus(), 30); }
 window.allSessions = (d) => { if (d.root !== S.root) return; S.all = d.list; drawHist(); };
-function dayWord(t) {
+// The last week day by day; further back a month at a time, easier to follow than a long run of dates.
+function dayGroup(t) {
   const d = new Date(t * 1000), today = new Date(); today.setHours(0, 0, 0, 0);
   const days = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
-  if (days <= 0) return 'Today'; if (days === 1) return 'Yesterday';
-  if (days < 7) return d.toLocaleDateString([], { weekday: 'long' });
-  return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
+  if (days <= 0) return { name: 'Today', recent: true };
+  if (days === 1) return { name: 'Yesterday', recent: true };
+  if (days < 7) return { name: d.toLocaleDateString([], { weekday: 'long' }), recent: true };
+  if (d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear()) return { name: `Earlier in ${d.toLocaleDateString([], { month: 'long' })}` };
+  return { name: d.toLocaleDateString([], { month: 'long', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) }) };
+}
+function money(c) { return !c ? '' : c < 0.01 ? 'under 1¢' : c < 10 ? `$${c.toFixed(2)}` : `$${Math.round(c)}`; }
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+// What a session did, in a few words: what was asked, what changed, what ran.
+function didWords(d) {
+  if (!d) return [];
+  const w = [];
+  if (d.asks) w.push(plural(d.asks, 'ask', 'asks'));
+  if (d.files) w.push(`${plural(d.files, 'file', 'files')} changed`);
+  if (d.runs) w.push(plural(d.runs, 'command', 'commands'));
+  if (d.helpers) w.push(plural(d.helpers, 'helper', 'helpers'));
+  if (d.web) w.push(plural(d.web, 'web look', 'web looks'));
+  return w;
 }
 function drawHist() {
   if (S.view !== 'history') return;
   $('histBig').textContent = `History of ${S.name || ''}`;
   $('histFind').placeholder = 'Find a session';
-  if (!S.all) { $('histList').innerHTML = '<div class="hday" style="animation:pulse 2.4s ease-in-out infinite">Reading the sessions</div>'; return; }
+  if (!S.all) { $('histSum').hidden = true; $('histList').innerHTML = '<div class="hday" style="animation:pulse 2.4s ease-in-out infinite">Reading the sessions</div>'; return; }
+  const now = new Date(), cost = (x) => (x.d && x.d.cost) || 0, sum = (l) => l.reduce((a, x) => a + cost(x), 0);
+  const mc = sum(S.all.filter((x) => { const d = new Date(x.at * 1000); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); }));
+  const wc = sum(S.all.filter((x) => x.at > Date.now() / 1000 - 7 * 86400));
+  $('histSum').hidden = !mc && !wc;
+  $('histSum').textContent = `About ${money(wc) || '$0'} in the last seven days and ${money(mc) || '$0'} this month, at API prices. The subscription covers it; the figures show how much each piece of work weighs.`;
   const q = $('histFind').value.trim().toLowerCase();
   const list = S.all.filter((x) => !q || (S.names[x.id] || x.title).toLowerCase().includes(q)).sort((a, b) => b.at - a.at);
-  let h = '', last = '';
+  const groups = [];
   for (const x of list) {
-    const day = dayWord(x.at); if (day !== last) { h += `<div class="hday">${esc(day)}</div>`; last = day; }
-    const who = x.acct || (x.agent && x.agent !== 'claude' ? agentName(x.agent) : '');
-    h += `<div class="hrow${x.closed ? ' closed' : ''}" data-h="${esc(x.id)}"><span class="t">${esc(S.names[x.id] || x.title)}</span>${who ? `<span class="w">${esc(who)}</span>` : ''}${x.closed ? '<span class="w">Closed</span>' : ''}<span class="tm">${new Date(x.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>`;
+    const g = dayGroup(x.at);
+    if (!groups.length || groups[groups.length - 1].name !== g.name) groups.push({ ...g, items: [] });
+    groups[groups.length - 1].items.push(x);
+  }
+  let h = '';
+  for (const g of groups) {
+    const gs = sum(g.items);
+    h += `<div class="hday"><span>${esc(g.name)}</span>${gs ? `<span class="sum" title="At API prices">${money(gs)}</span>` : ''}</div>`;
+    for (const x of g.items) {
+      const d = new Date(x.at * 1000);
+      const when = g.recent ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+      const who = x.acct || (x.agent && x.agent !== 'claude' ? agentName(x.agent) : '');
+      const did = [when].concat(didWords(x.d), who ? [who] : [], x.closed ? ['Closed'] : []).join(' · ');
+      const c = cost(x);
+      const tip = c ? `About ${money(c)} at API prices, ${Math.round((x.d.tokens || 0) / 1000).toLocaleString()}k tokens${x.d.model ? ', ' + x.d.model.replace(/^claude-/, '') : ''}` : '';
+      h += `<div class="hrow two${x.closed ? ' closed' : ''}" data-h="${esc(x.id)}"><div class="tx"><span class="t">${esc(S.names[x.id] || x.title)}</span><span class="did">${esc(did)}</span></div>${c ? `<span class="cost" title="${esc(tip)}">${money(c)}</span>` : ''}</div>`;
+    }
   }
   $('histList').innerHTML = h || `<div class="hday">${q ? 'Nothing found.' : 'No sessions yet.'}</div>`;
 }
@@ -1080,6 +1131,7 @@ function drawAgent() {
   $('model').textContent = sessionAgent() === 'claude' ? modelName() : '';
   $('model').title = 'The Claude model this project builds with. Click to change.';
   if ($('tChat')) $('tChat').textContent = agentName(sessionAgent());
+  drawMeter();
 }
 $('aiChip').onclick = () => {
   const fresh = !S.sid || S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length;

@@ -134,6 +134,22 @@ def comments_prompt(notes, path=COMMENTS):
     return "\n\n".join(parts)
 
 
+def limits_file(acct):
+    """Where one Claude account's limits are kept: each account has its own plan, so its own numbers."""
+    return LIMITS.with_name(f"plan-limits-{re.sub(r'[^A-Za-z0-9_-]', '-', acct)}.json")
+
+
+def all_limits(accts, home=None):
+    """{account id: its limits} for the Claude accounts given. The home screen's account falls back to the
+    shared file, which the home screen keeps for its own account."""
+    out = {}
+    for a in accts:
+        lim = limits(limits_file(a)) or (limits(LIMITS) if a == home else None)
+        if lim:
+            out[a] = lim
+    return out
+
+
 def limits(path=LIMITS):
     """The plan's session and weekly use, as Claude Code last reported it."""
     try:

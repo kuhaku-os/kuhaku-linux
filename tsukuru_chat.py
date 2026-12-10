@@ -16,6 +16,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -294,6 +295,7 @@ def sessions(root, limit=14, names=None, closed=(), with_closed=False):
                 "at": f.stat().st_mtime,
                 "closed": f.stem in closed,
                 "acct": accounts.label(a) if len(accts) > 1 else "",
+                "acctId": a["id"],
             }
         )
         if len(out) >= limit:
@@ -321,6 +323,34 @@ def sessions(root, limit=14, names=None, closed=(), with_closed=False):
         out.sort(key=lambda x: x["at"], reverse=True)
         out = out[:limit]
     return out
+
+
+def with_digests(root, lst):
+    """History's sessions with what each did and its cost at API prices. Transcripts are read in
+    their own process (tsukuru_cost.py), cached, so Tsukuru never stalls on them."""
+    files = {}
+    for x in lst:
+        if x.get("agent"):
+            data = stored(root, x["id"]) or {}
+            x["d"] = {"asks": sum(1 for b in data.get("blocks") or [] if b.get("k") == "user")}
+            continue
+        f, _ = session_file(root, x["id"])
+        if f:
+            files[str(f)] = x
+    if files:
+        try:
+            r = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("tsukuru_cost.py")), *files],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            for f, d in json.loads(r.stdout or "{}").items():
+                if f in files:
+                    files[f]["d"] = d
+        except Exception:
+            report()
+    return lst
 
 
 def rename(root, sid, title):
@@ -577,10 +607,10 @@ class Runner:
         self.asked[sid] = text
         env = accounts.env(ident=acct["id"])
         self.roots[sid] = str(root)
-        threading.Thread(target=self._run, args=(root, sid, argv, env), daemon=True).start()
+        threading.Thread(target=self._run, args=(root, sid, argv, env, acct["id"]), daemon=True).start()
         return sid
 
-    def _run(self, root, sid, argv, env):
+    def _run(self, root, sid, argv, env, acct_id=""):
         root = str(root)
         tools, denied, error, last_text = {}, [], None, ""
         self.emit("busy", {"root": root, "sid": sid, "busy": True})
@@ -608,9 +638,12 @@ class Runner:
                 continue
             t = ev.get("type")
             if t == "rate_limit_event":
-                lim = work.note_limits(ev.get("rate_limit_info"))
+                info = ev.get("rate_limit_info")
+                lim = work.note_limits(info, work.limits_file(acct_id)) if acct_id else None
+                if acct_id and acct_id == accounts.active()["id"]:
+                    work.note_limits(info)  # the home screen shows its own account's numbers
                 if lim:
-                    self.emit("limits", lim)
+                    self.emit("limits", {"acct": acct_id, "limits": lim})
                 continue
             if ev.get("subtype") == "init" and ev.get("model"):
                 self.model = ev["model"]

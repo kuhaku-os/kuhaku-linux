@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""What a Claude session did and what it would cost at API prices, for Tsukuru's History.
+
+Reading transcripts is slow pure-Python work, so Tsukuru runs this file as its own process:
+
+    tsukuru_cost.py <transcript.jsonl> ...   prints {path: digest} as JSON
+
+A digest is kept in a small cache keyed by the transcript's size and time, so only new or
+grown sessions are read again. Subagents' transcripts (<session>/subagents/*.jsonl) count
+towards their session's cost.
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+CACHE = Path.home() / ".cache" / "kuhaku" / "tsukuru-digests.json"
+VERSION = 1
+
+# Dollars per million tokens: (input, output, cache read). Cache writes cost 1.25x input
+# (five minutes) or 2x input (an hour). The first matching name wins, so longer names come first.
+PRICES = (
+    ("fable-5-2", 8.0, 40.0, 0.20),
+    ("mythos-5-2", 8.0, 40.0, 0.20),
+    ("fable", 10.0, 50.0, 1.00),
+    ("mythos", 10.0, 50.0, 1.00),
+    ("opus-5-5", 4.0, 20.0, 0.20),
+    ("opus-4-1", 15.0, 75.0, 1.50),
+    ("opus-4-2", 15.0, 75.0, 1.50),
+    ("opus-4-0", 15.0, 75.0, 1.50),
+    ("opus", 5.0, 25.0, 0.50),
+    ("sonnet-5-5", 2.0, 10.0, 0.10),
+    ("sonnet-5", 2.0, 10.0, 0.20),
+    ("sonnet", 3.0, 15.0, 0.30),
+    ("haiku-5-5", 0.10, 0.50, 0.01),
+    ("haiku-4", 1.0, 5.0, 0.10),
+    ("haiku", 0.80, 4.0, 0.08),
+)
+EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+NOT_ASKS = ("<command-", "<local-command", "Caveat:", "[Request interrupted", "<task-notification")
+
+
+def price(model, usage):
+    """The API price of one reply, in dollars."""
+    p = next((x for x in PRICES if x[0] in (model or "")), None)
+    if not p:
+        return 0.0
+    _, i, o, r = p
+    cc = usage.get("cache_creation") or {}
+    w1h = cc.get("ephemeral_1h_input_tokens") or 0
+    w5m = cc.get("ephemeral_5m_input_tokens")
+    if w5m is None:
+        w5m = (usage.get("cache_creation_input_tokens") or 0) - w1h
+    cost = (
+        (usage.get("input_tokens") or 0) * i
+        + (usage.get("output_tokens") or 0) * o
+        + (usage.get("cache_read_input_tokens") or 0) * r
+        + w5m * i * 1.25
+        + w1h * i * 2
+    ) / 1e6
+    searches = (usage.get("server_tool_use") or {}).get("web_search_requests") or 0
+    return cost * (2 if usage.get("speed") == "fast" else 1) + searches * 0.01
+
+
+def is_ask(e):
+    """A message the person typed (not a tool result, a command echo or a reminder)."""
+    if e.get("isMeta") or e.get("isSidechain"):
+        return False
+    content = (e.get("message") or {}).get("content")
+    if isinstance(content, str):
+        parts = [content]
+    else:
+        if any(isinstance(c, dict) and c.get("type") == "tool_result" for c in content or []):
+            return False
+        parts = [c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
+    text = re.sub(r"<system-reminder>.*?</system-reminder>", "", "\n".join(parts), flags=re.S).strip()
+    return bool(text) and not text.startswith(NOT_ASKS)
+
+
+def read(f, d, replies):
+    """Add one transcript's replies and work to the digest `d`."""
+    with open(f, errors="ignore") as fh:
+        for line in fh:
+            if '"assistant"' not in line and '"user"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            kind = e.get("type")
+            if kind == "user" and not d["sub"] and is_ask(e):
+                d["asks"] += 1
+            if kind != "assistant":
+                continue
+            msg = e.get("message") or {}
+            usage = msg.get("usage")
+            if usage and msg.get("model") != "<synthetic>":
+                # A reply is written once per content block, each with the same usage: count it once.
+                replies[msg.get("id") or id(e)] = (msg.get("model"), usage)
+            if d["sub"]:
+                continue
+            for b in msg.get("content") or []:
+                if not isinstance(b, dict) or b.get("type") != "tool_use":
+                    continue
+                name, inp = b.get("name"), b.get("input") or {}
+                if name in EDITS and (inp.get("file_path") or inp.get("notebook_path")):
+                    d["_files"].add(inp.get("file_path") or inp.get("notebook_path"))
+                elif name == "Bash":
+                    d["runs"] += 1
+                elif name in ("Agent", "Task"):
+                    d["helpers"] += 1
+                elif name in ("WebSearch", "WebFetch"):
+                    d["web"] += 1
+
+
+def digest(f):
+    f = Path(f)
+    d: dict = {"asks": 0, "runs": 0, "helpers": 0, "web": 0, "_files": set(), "sub": False}
+    replies: dict = {}
+    read(f, d, replies)
+    d["sub"] = True
+    for s in sorted((f.parent / f.stem / "subagents").glob("*.jsonl")):
+        read(s, d, replies)
+    cost, tokens = 0.0, 0
+    models: dict = {}
+    for model, usage in replies.values():
+        c = price(model, usage)
+        cost += c
+        tokens += sum(usage.get(k) or 0 for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
+        models[model] = models.get(model, 0) + c
+    return {
+        "asks": d["asks"],
+        "files": len(d["_files"]),
+        "runs": d["runs"],
+        "helpers": d["helpers"],
+        "web": d["web"],
+        "cost": round(cost, 4),
+        "tokens": tokens,
+        "model": max(models, key=lambda m: models[m]) if models else "",
+    }
+
+
+def stamp(f):
+    """Changes whenever the session or one of its helpers is written to."""
+    f = Path(f)
+    parts = [f] + sorted((f.parent / f.stem / "subagents").glob("*.jsonl"))
+    return ";".join(f"{p.stat().st_size}:{int(p.stat().st_mtime)}" for p in parts)
+
+
+def digests(files):
+    try:
+        cache = json.loads(CACHE.read_text())
+        if cache.get("v") != VERSION:
+            cache = {}
+    except (OSError, ValueError):
+        cache = {}
+    cache["v"] = VERSION
+    seen = cache.setdefault("files", {})
+    out, changed = {}, False
+    for f in files:
+        try:
+            s = stamp(f)
+        except OSError:
+            continue
+        hit = seen.get(f)
+        if not hit or hit.get("stamp") != s:
+            try:
+                hit = {"stamp": s, "d": digest(f)}
+            except OSError:
+                continue
+            seen[f] = hit
+            changed = True
+        out[f] = hit["d"]
+    if changed:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache))
+        tmp.replace(CACHE)
+    return out
+
+
+if __name__ == "__main__":
+    json.dump(digests(sys.argv[1:]), sys.stdout)

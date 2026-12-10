@@ -199,7 +199,7 @@ class Tsukuru:
             },
         )
         self.js("connections", self.conn)
-        self.js("limits", work.limits())
+        self.send_limits()
         self.send_rules()
         self.watch_state()
         self.send_projects()
@@ -263,7 +263,7 @@ class Tsukuru:
 
     def on_chat(self, kind, d):
         if kind == "limits":
-            return self.js("limits", d)
+            return self.js("limitsOf", d)
         if kind == "model" and d.get("sid"):
             return self.js("sessionModel", d)  # another AI's session: its name, not Claude's model
         if kind == "model":
@@ -434,6 +434,11 @@ class Tsukuru:
     def rules_prompt(self):
         return work.rules_text(work.rules_on(self.state))
 
+    def send_limits(self):
+        """Each Claude account's plan limits: the meter shows the account of the session in view."""
+        ids = [a["id"] for a in accounts.ready("claude") or [chat.account()]]
+        self.js("limits", work.all_limits(ids, accounts.active()["id"]))
+
     def send_rules(self):
         on = work.rules_on(self.state)
         self.js("rules", [dict(r, on=on[r["key"]]) for r in work.RULES])
@@ -441,7 +446,7 @@ class Tsukuru:
     def watch_state(self):
         """The plan's limits and Mado's comments change outside Tsukuru; the page follows them."""
         for path, fn in (
-            (work.LIMITS, lambda: self.js("limits", work.limits())),
+            (work.LIMITS, self.send_limits),
             (work.COMMENTS, lambda: self.js("commentsChanged")),
         ):
             try:
@@ -1224,7 +1229,7 @@ class Tsukuru:
         elif kind == "allSessions" and self.root:
             root = self.root
             self.in_thread(
-                lambda: self.sessions(root, limit=400, with_closed=True),
+                lambda: chat.with_digests(root, self.sessions(root, limit=400, with_closed=True)),
                 lambda lst: self.js("allSessions", {"root": str(root), "list": lst}),
             )
         elif kind == "renameSession" and self.root and (msg.get("title") or "").strip():

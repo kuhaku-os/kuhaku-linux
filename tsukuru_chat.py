@@ -251,6 +251,7 @@ def sessions(root, limit=14, names=None, closed=(), with_closed=False):
     """A project's sessions, newest first: id, title and when. `names` are the person's own titles
     (renames), `closed` the ones put away from the sidebar; History asks for them too."""
     names = names or {}
+    named = ai_titles()
     out = []
     accts = claude_accounts()
     files = []
@@ -291,7 +292,7 @@ def sessions(root, limit=14, names=None, closed=(), with_closed=False):
         out.append(
             {
                 "id": f.stem,
-                "title": names.get(f.stem) or title,
+                "title": names.get(f.stem) or named.get(f.stem) or title,
                 "at": f.stat().st_mtime,
                 "closed": f.stem in closed,
                 "acct": accounts.label(a) if len(accts) > 1 else "",
@@ -351,6 +352,67 @@ def with_digests(root, lst):
         except Exception:
             report()
     return lst
+
+
+TITLES = HOME / ".cache" / "kuhaku" / "tsukuru-titles.json"
+
+
+def ai_titles():
+    """Short names Claude gave past sessions, by session id."""
+    try:
+        return json.loads(TITLES.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        report()
+        return {}
+
+
+def name_sessions(lst, most=80):
+    """Give sessions without a name a short one (3 to 6 words) from what was asked in them, with one
+    small call to a fast model for all of them; kept, so each session is named once. {id: title}."""
+    have = ai_titles()
+    todo = [x for x in lst if x["id"] not in have and (x.get("d") or {}).get("brief")][:most]
+    if not todo:
+        return {}
+    lines = "\n".join(json.dumps({"id": x["id"], "asked": x["d"]["brief"]}, ensure_ascii=False) for x in todo)
+    prompt = (
+        "Each line below is a work session with a coding assistant and what the person asked in it. "
+        "Name each session the way a person would label a folder: 2 to 6 words, plain, sentence case, "
+        "no quotes, no trailing period, naming the subject and the job (for example 'Guru homepage redesign', "
+        "'Event revenue by year', 'Fix access rights for events'). Keep the language the person wrote in. "
+        'Reply with JSON only: {"<id>": "<name>", ...}.\n\n' + lines
+    )
+    try:
+        import tempfile
+
+        a = accounts.pick(purpose="dev")
+        if accounts.kind(a) != "claude":
+            return {}
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(
+                ["claude", "-p", "--model", "haiku", "--tools", "", "--no-session-persistence"],
+                input=prompt,
+                capture_output=True,
+                text=True,
+                timeout=180,
+                cwd=tmp,
+                env=accounts.env(ident=a["id"]),
+            )
+        m = re.search(r"\{.*\}", r.stdout, re.S)
+        got = json.loads(m.group(0)) if m else {}
+    except Exception:
+        report()
+        return {}
+    ids = {x["id"] for x in todo}
+    got = {k: " ".join(str(v).split())[:70].rstrip(".") for k, v in got.items() if k in ids and str(v).strip()}
+    if got:
+        have.update(got)
+        TITLES.parent.mkdir(parents=True, exist_ok=True)
+        part = TITLES.with_suffix(".tmp")
+        part.write_text(json.dumps(have, ensure_ascii=False))
+        part.replace(TITLES)
+    return got
 
 
 def rename(root, sid, title):

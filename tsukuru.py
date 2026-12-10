@@ -1228,10 +1228,16 @@ class Tsukuru:
             self.after_turn(self.root, msg.get("sid"), force=True)
         elif kind == "allSessions" and self.root:
             root = self.root
-            self.in_thread(
-                lambda: chat.with_digests(root, self.sessions(root, limit=400, with_closed=True)),
-                lambda lst: self.js("allSessions", {"root": str(root), "list": lst}),
-            )
+
+            def shown(lst):
+                self.js("allSessions", {"root": str(root), "list": lst})
+                # Then the unnamed ones get a short name, and History redraws with it.
+                self.in_thread(
+                    lambda: chat.name_sessions(lst),
+                    lambda got: got and self.js("histNames", {"root": str(root), "names": got}),
+                )
+
+            self.in_thread(lambda: chat.with_digests(root, self.sessions(root, limit=400, with_closed=True)), shown)
         elif kind == "renameSession" and self.root and (msg.get("title") or "").strip():
             title = " ".join(msg["title"].split())[:120]
             self.state.setdefault("names", {})[msg["sid"]] = title

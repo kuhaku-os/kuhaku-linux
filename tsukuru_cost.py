@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 CACHE = Path.home() / ".cache" / "kuhaku" / "tsukuru-digests.json"
-VERSION = 3
+VERSION = 4
 
 # Dollars per million tokens: (input, output, cache read). Cache writes cost 1.25x input
 # (five minutes) or 2x input (an hour). The first matching name wins, so longer names come first.
@@ -105,6 +105,8 @@ def read(f, d, replies):
             if ask:
                 d["asks"] += 1
                 d["topic"] = d["topic"] or topic(ask)
+                if len(d["brief"]) < 3:
+                    d["brief"].append(" ".join(ask.split())[:300])
             if kind != "assistant":
                 continue
             msg = e.get("message") or {}
@@ -130,7 +132,7 @@ def read(f, d, replies):
 
 def digest(f):
     f = Path(f)
-    d: dict = {"asks": 0, "runs": 0, "helpers": 0, "web": 0, "_files": set(), "sub": False, "topic": ""}
+    d: dict = {"asks": 0, "runs": 0, "helpers": 0, "web": 0, "_files": set(), "sub": False, "topic": "", "brief": []}
     replies: dict = {}
     read(f, d, replies)
     d["sub"] = True
@@ -146,6 +148,7 @@ def digest(f):
     return {
         "asks": d["asks"],
         "topic": d["topic"],
+        "brief": d["brief"],
         "files": len(d["_files"]),
         "runs": d["runs"],
         "helpers": d["helpers"],

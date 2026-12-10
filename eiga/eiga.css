@@ -305,3 +305,15 @@ ul.kit li { display:flex; justify-content:space-between; gap:14px; padding:10px 
 ul.kit li.cur { box-shadow:inset 2px 0 0 var(--accent), 0 1px 0 var(--faint); padding-left:12px; }
 .gainrow { display:flex; gap:14px; align-items:center; }
 .gainrow input[type=range] { flex:1; accent-color:var(--fg); }
+
+/* pictures of a place, and Claude's check */
+.phs { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:16px; }
+.ph { margin:0; position:relative; }
+.ph img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; background:var(--screen); }
+.ph .n { position:absolute; top:6px; left:6px; font-size:11px; background:var(--bg); padding:1px 6px; }
+.ph .field { font-size:12.5px; padding:6px 0 8px; }
+.ph .link { font-size:11.5px; margin-top:4px; }
+.check { font-size:13.5px; line-height:1.6; margin-top:18px; }
+.check ul.kit li { font-size:13.5px; }
+.check b { font-weight:400; }
+.check .st-looks_different b, .check .st-not_listed b { color:var(--accent); }

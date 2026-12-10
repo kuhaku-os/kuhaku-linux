@@ -90,7 +90,8 @@ class Eiga:
         return self.media.url_for(Path(path))
 
     def pick(self, done, single=False, accept=("video/*", "audio/*")):
-        args = pick_command(("Add footage", "Add"), single=single, accept=list(accept))
+        title = ("Add pictures", "Add") if list(accept) == ["image/*"] else ("Add footage", "Add")
+        args = pick_command(title, single=single, accept=list(accept))
         if not args:
             self.js("toast", {"text": "No file picker here."})
             return

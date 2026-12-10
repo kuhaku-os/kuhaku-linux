@@ -425,6 +425,12 @@ document.addEventListener('click', (e) => {
     case 'placeuse': return send({ do: 'place_use', name: ds.name });
     case 'placeremove': return send({ do: 'place_remove', name: ds.name });
     case 'gainauto': return send({ do: 'gain_auto' });
+    case 'phadd': return send({ do: 'place_photo_add', place: ds.place });
+    case 'phcam': return send({ do: 'place_photo_camera', place: ds.place });
+    case 'phphone': window.toast({ text: 'Asking the iPhone for a picture…' }); return send({ do: 'place_photo_phone', place: ds.place });
+    case 'phremove': return send({ do: 'place_photo_remove', place: ds.place, file: ds.file });
+    case 'placecheck': { const f = document.activeElement; if (f?.dataset?.phnote !== undefined) f.blur(); return send({ do: 'place_check', place: ds.place }); }
+    case 'kitfix': return send({ do: 'kit_fix', kind: ds.kind, name: ds.name, old: ds.old || '' });
     case 'setupnext': ui.step = Math.min(SETUP_STEPS.length - 1, ui.step + 1); ui.setupDrawn = false; return draw();
     case 'setupback': ui.step = Math.max(0, ui.step - 1); ui.setupDrawn = false; return draw();
     case 'setupskip': return send({ do: 'setup_close' });
@@ -949,12 +955,41 @@ function drawKitLists() {
     kl.innerHTML = groups || '<div class="dim" style="font-size:14px;line-height:1.6">Nothing yet. Only the laptop’s camera and microphones are known.</div>';
   }
   const pl = $('placeList');
-  if (pl) {
+  if (pl && !(pl.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) {
     pl.innerHTML = K.places.length ? `<ul class="kit">${K.places.map((p) => `<li class="${p.name === K.place ? 'cur' : ''}"><span>${esc(p.name)}${p.name === K.place ? ' <span class="dim">· in use</span>' : ''}${p.note ? `<br><span class="dim">${esc(p.note)}</span>` : ''}</span>
-      <span style="white-space:nowrap">${p.name === K.place ? '' : `<button class="link" data-do="placeuse" data-name="${esc(p.name)}">Use</button> · `}<button class="link" data-do="placeremove" data-name="${esc(p.name)}">Remove</button></span></li>`).join('')}</ul>`
-      : '<div class="dim" style="font-size:14px;line-height:1.6">No places yet.</div>';
+      <span style="white-space:nowrap">${p.name === K.place ? '' : `<button class="link" data-do="placeuse" data-name="${esc(p.name)}">Use</button> · `}<button class="link" data-do="placeremove" data-name="${esc(p.name)}">Remove</button></span></li>`).join('')}</ul>
+      ${placePhotos(K.places.find((p) => p.name === K.place))}`
+      : '<div class="dim" style="font-size:14px;line-height:1.6">No places yet. Keep one on the left, then add pictures of it.</div>';
   }
 }
+
+function placePhotos(p) {
+  if (!p) return '';
+  const n = esc(p.name);
+  const photos = (p.photos || []).map((ph, i) => `<figure class="ph"><img src="${ph.url}" alt=""><span class="n">${i + 1}</span>
+      <input class="field" data-phnote="${esc(ph.file)}" data-place="${n}" value="${esc(ph.note)}" placeholder="What is here, e.g. Godox SL60 on the left">
+      <button class="link" data-do="phremove" data-place="${n}" data-file="${esc(ph.file)}">Remove</button></figure>`).join('');
+  const c = p.check;
+  const label = { confirmed: 'Seen, matches', looks_different: 'Looks different', not_seen: 'Not in the pictures', not_listed: 'Seen, not in your kit' };
+  const kit = c && !c.error ? (c.kit || []).map((k) => `<li class="st-${k.status}"><span><b>${esc(k.name)}</b> <span class="dim">· ${label[k.status] || esc(k.status)}</span>
+      ${k.suggest && k.status !== 'not_listed' ? `<br>Claude thinks: ${esc(k.suggest)}` : ''}${k.note ? `<br><span class="dim">${esc(k.note)}</span>` : ''}</span>
+      ${k.status === 'not_listed' ? `<button class="link" data-do="kitfix" data-kind="${esc(k.kind)}" data-name="${esc(k.suggest || k.name)}">Add to kit</button>`
+        : k.status === 'looks_different' && k.suggest ? `<button class="link" data-do="kitfix" data-kind="${esc(k.kind)}" data-old="${esc(k.name)}" data-name="${esc(k.suggest)}">Use this name</button>` : ''}</li>`).join('') : '';
+  const result = p.checking ? '<div class="busyline" style="margin-top:16px"><span class="pulse"></span>Claude is looking at the pictures…</div>'
+    : c && c.error ? `<p class="v-Redo" style="font-size:13.5px">${esc(c.error)}</p>`
+    : c ? `<div class="check"><p>${esc(c.summary)}</p>${kit ? `<ul class="kit">${kit}</ul>` : ''}${c.advice ? `<label class="k">Before you film</label><p>${esc(c.advice)}</p>` : ''}
+        ${(c.photos || []).length ? `<p class="dim" style="font-size:12.5px">${c.photos.map((x) => `${x.n}: ${esc(x.seen)}`).join(' · ')}</p>` : ''}<p class="dim" style="font-size:12px">Checked ${esc(c.at || '')}</p></div>` : '';
+  return `<label class="k">Pictures of ${n}</label>
+    <p class="dim" style="font-size:13px;line-height:1.5;margin:0 0 12px">Show the room and your kit, and say on each picture what is in it. Claude checks it against your kit list.</p>
+    <div class="phs">${photos}</div>
+    <div style="display:flex;gap:18px;margin-top:12px;flex-wrap:wrap"><button class="link" data-do="phadd" data-place="${n}">Add pictures</button><button class="link" data-do="phcam" data-place="${n}">From the camera</button><button class="link" data-do="phphone" data-place="${n}">From the iPhone</button></div>
+    ${(p.photos || []).length ? `<div style="margin-top:18px"><button class="act" data-do="placecheck" data-place="${n}"${p.checking ? ' disabled' : ''}>${c ? 'Check again with Claude' : 'Check with Claude'}</button></div>` : ''}
+    ${result}`;
+}
+document.addEventListener('focusout', (e) => {
+  const f = e.target;
+  if (f.dataset && f.dataset.phnote !== undefined) send({ do: 'place_photo_note', place: f.dataset.place, file: f.dataset.phnote, note: f.value });
+});
 
 // --- Claude, on every screen ------------------------------------------------------------------------
 let A = { chat: [], busy: false };

@@ -87,6 +87,8 @@ def session_file(root, sid):
 
 # Sessions with another AI (ChatGPT through Codex) are kept by Tsukuru itself: one JSON file each,
 # with the AI's own thread id for carrying on, a title and the chat blocks.
+# Claude models a project can build with, by alias (the latest of each); "" lets Claude Code choose.
+MODELS = ("fable", "opus", "sonnet", "haiku")
 AGENTS = {"claude": "Claude", "codex": "ChatGPT", "agy": "Gemini"}
 STORE = HOME / ".local" / "state" / "kuhaku" / "tsukuru-agents"
 
@@ -174,8 +176,10 @@ def builders():
 def builder(state, root, want=None):
     """The builder for a new session in a project: the one asked for, else the project's own default,
     else the Claude account chosen for dev tools."""
+    from tsukuru_tools import load_prefs
+
     every = builders()
-    for ident in (want, (state.get("builder") or {}).get(str(root))):
+    for ident in (want, load_prefs()["builder"].get(str(root))):
         b = next((x for x in every if x["id"] == ident), None)
         if b:
             return b
@@ -535,7 +539,9 @@ class Runner:
             except OSError:
                 pass
 
-    def send(self, root, sid, text, mode="auto", new=False, autocommit=False, rules="", agent="claude", acct=None):
+    def send(
+        self, root, sid, text, mode="auto", new=False, autocommit=False, rules="", agent="claude", acct=None, model=""
+    ):
         """Ask Claude in a session. A new session gets its id now, so the page can follow it. A new session
         starts with the account named (acct), older ones carry on with the one they were made with."""
         if self.busy(sid):
@@ -562,6 +568,8 @@ class Runner:
             MODES.get(mode, mode),
         ]
         argv += ["--session-id", sid] if new else ["--resume", sid]
+        if model in MODELS:  # the project's model; a resumed session can change it too
+            argv += ["--model", model]
         argv += [
             "--append-system-prompt",
             " ".join(x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE, rules) if x),

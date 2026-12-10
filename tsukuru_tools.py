@@ -172,7 +172,106 @@ def connections():
         except Exception:
             report()
     out["ai"] = ai_accounts()
+    out["extra"] = {sid: extra_who(sid) for sid in load_prefs()["extra"] if sid in EXTRA}
+    out["catalog"] = [{"id": k, "name": v["name"], "group": v["group"], "desc": v["desc"]} for k, v in EXTRA.items()]
     return out
+
+
+# More services a person can add in Settings › Connections, beyond GitHub, GitLab and Railway. Each is a
+# command-line tool: how to get it, sign in and out, and ask who is signed in. Signing in runs in the terminal.
+EXTRA: dict[str, dict] = {
+    "vercel": {
+        "name": "Vercel",
+        "group": "Deploy",
+        "desc": "Deploy websites and read their logs.",
+        "get": "npm install -g vercel",
+        "bin": "vercel",
+        "login": "vercel login",
+        "logout": "vercel logout",
+        "who": ["vercel", "whoami"],
+    },
+    "netlify": {
+        "name": "Netlify",
+        "group": "Deploy",
+        "desc": "Deploy sites and functions.",
+        "get": "npm install -g netlify-cli",
+        "bin": "netlify",
+        "login": "netlify login",
+        "logout": "netlify logout",
+        "who": ["netlify", "status"],
+    },
+    "cloudflare": {
+        "name": "Cloudflare",
+        "group": "Deploy",
+        "desc": "Workers, Pages, DNS and storage, through wrangler.",
+        "get": "npm install -g wrangler",
+        "bin": "wrangler",
+        "login": "wrangler login",
+        "logout": "wrangler logout",
+        "who": ["wrangler", "whoami"],
+    },
+    "fly": {
+        "name": "Fly.io",
+        "group": "Deploy",
+        "desc": "Run apps close to people, and read their logs.",
+        "get": "curl -L https://fly.io/install.sh | sh",
+        "bin": "flyctl",
+        "login": "flyctl auth login",
+        "logout": "flyctl auth logout",
+        "who": ["flyctl", "auth", "whoami"],
+    },
+    "supabase": {
+        "name": "Supabase",
+        "group": "Data",
+        "desc": "Databases, sign-in and storage for apps.",
+        "get": "npm install -g supabase",
+        "bin": "supabase",
+        "login": "supabase login",
+        "logout": "supabase logout",
+        "who": ["supabase", "projects", "list"],
+    },
+    "npm": {
+        "name": "npm",
+        "group": "Code",
+        "desc": "Publish JavaScript packages.",
+        "get": "",
+        "bin": "npm",
+        "login": "npm login",
+        "logout": "npm logout",
+        "who": ["npm", "whoami"],
+    },
+    "huggingface": {
+        "name": "Hugging Face",
+        "group": "Data",
+        "desc": "Models and datasets, and Spaces to show them.",
+        "get": "pipx install huggingface_hub[cli] || pip install --user --break-system-packages huggingface_hub[cli]",
+        "bin": "hf",
+        "login": "hf auth login",
+        "logout": "hf auth logout",
+        "who": ["hf", "auth", "whoami"],
+    },
+}
+
+
+def extra_bin(sid):
+    x = EXTRA[sid]
+    for d in (HOME / ".local/bin", HOME / ".fly/bin"):
+        if (d / x["bin"]).exists():
+            return str(d / x["bin"])
+    return shutil.which(x["bin"])
+
+
+def extra_who(sid):
+    """Who is signed in to an added service, in a short word, or None."""
+    exe = extra_bin(sid)
+    if not exe:
+        return None
+    code, out, err = run([exe] + EXTRA[sid]["who"][1:], timeout=20)
+    if code != 0:
+        return None
+    words = [w for w in re.split(r"\s+", (out or err)) if "@" in w or re.fullmatch(r"[\w.-]{2,40}", w)]
+    line = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+    return next((w.strip("<>()'\",") for w in words if "@" in w), line[:40] if len(line) <= 40 else "signed in")
 
 
 # Why an AI that is signed in still cannot work in a project, where we know.
@@ -246,6 +345,10 @@ def write_claude_notes(conn):
         )
     else:
         lines.append("- Railway: not connected. The user can connect it in Tsukuru's Connections (Cmd+Shift+K).")
+    for sid, who in (conn.get("extra") or {}).items():
+        x = EXTRA.get(sid)
+        if x and who:
+            lines.append(f"- {x['name']}: signed in with the `{x['bin']}` CLI ({x['desc'][:-1].lower()}).")
     lines += ["- Projects are usually cloned into ~/Projects.", NOTE_END]
     block = "\n".join(lines)
     try:
@@ -330,3 +433,42 @@ def load_state():
 def save_state(st):
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(st))
+
+
+# What each project builds with (AI and Claude model) and the extra connections, in a file of their own:
+# read fresh every time, so `tsukuru --set-default` from the home screen and the open window never
+# overwrite each other.
+PREFS = HOME / ".local/state/kuhaku/tsukuru-prefs.json"
+
+
+def load_prefs():
+    try:
+        p = json.loads(PREFS.read_text())
+    except FileNotFoundError:
+        p = {}
+    except Exception:
+        report()
+        p = {}
+    if "builder" not in p:  # once: the defaults that used to live in tsukuru.json
+        try:
+            p["builder"] = dict(json.loads(STATE.read_text()).get("builder") or {})
+        except Exception:
+            p["builder"] = {}
+    for k in ("model", "extra"):
+        p.setdefault(k, {} if k == "model" else [])
+    return p
+
+
+def set_pref(section, key, value):
+    p = load_prefs()
+    if section == "extra":
+        p["extra"] = value
+    elif value:
+        p[section][str(key)] = value
+    else:
+        p[section].pop(str(key), None)
+    PREFS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = PREFS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(p, indent=1))
+    tmp.replace(PREFS)
+    return p

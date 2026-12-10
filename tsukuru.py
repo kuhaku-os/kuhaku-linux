@@ -71,6 +71,7 @@ import kuhaku_paste  # pasting from an empty clipboard crashed WebKitGTK 3
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from terminal import THEMES, rgba, theme
 from tsukuru_tools import (
+    EXTRA,
     GLAB,
     RAILWAY,
     connections,
@@ -78,10 +79,12 @@ from tsukuru_tools import (
     git_ready,
     install_glab,
     install_railway,
+    load_prefs,
     load_state,
     push,
     run,
     save_state,
+    set_pref,
     write_claude_notes,
 )
 
@@ -251,6 +254,7 @@ class Tsukuru:
                 "sessions": self.sessions(root),
                 "checks": self.checks_cmd(root),
                 "builder": chat.builder(self.state, root)["id"],
+                "model": load_prefs()["model"].get(str(root), ""),
             },
         )
         self.refresh_git()
@@ -804,6 +808,25 @@ class Tsukuru:
                 self.on_git_message(msg)
 
             self.in_thread(lambda: self._try(install_glab), done)
+        elif kind in ("connect", "disconnect") and msg["service"].startswith("extra:"):
+            sid = msg["service"][6:]
+            x = EXTRA.get(sid)
+            if not x:
+                return
+            if kind == "connect":
+                have = load_prefs()["extra"]
+                if sid not in have:
+                    set_pref("extra", None, have + [sid])
+                shim = GLib.shell_quote(str(HERE / "signin-bin"))
+                web = f"export PATH={shim}:\"$HOME/.local/bin:$HOME/.fly/bin:$PATH\" BROWSER={shim}/xdg-open; "
+                get = f"command -v {x['bin']} >/dev/null || {{ {x['get']}; }}; " if x["get"] else ""
+                self.show_terminal(run=web + get + x["login"])
+            else:
+                self.show_terminal(run=x["logout"])
+            self.watch_login()
+        elif kind == "removeExtra":
+            set_pref("extra", None, [k for k in load_prefs()["extra"] if k != msg.get("service")])
+            self.refresh_connections()
         elif kind == "connect" and msg["service"].startswith("ai:"):
             acct = next((a for a in accounts.load()["accounts"] if a["id"] == msg["service"][3:]), None)
             cmd = accounts.login_command(acct) if acct else ""
@@ -1131,6 +1154,7 @@ class Tsukuru:
                 rules=self.rules_prompt(),
                 agent=msg.get("agent") or "claude",
                 acct=msg.get("acct") or None,
+                model=load_prefs()["model"].get(str(self.root), ""),
             )
         elif kind == "stop":
             self.runner.stop(msg.get("sid"))
@@ -1148,9 +1172,13 @@ class Tsukuru:
         elif kind == "setBuilder" and msg.get("root"):
             # The project's own default: new sessions in it, and tasks the home screen hands it, use this AI.
             b = chat.builder(self.state, msg["root"], msg.get("id"))
-            self.state.setdefault("builder", {})[msg["root"]] = b["id"]
-            save_state(self.state)
-            self.js("builderSet", {"root": msg["root"], "id": b["id"]})
+            set_pref("builder", msg["root"], b["id"])
+            self.js("builderSet", {"root": msg["root"], "id": b["id"], "quiet": bool(msg.get("quiet"))})
+        elif kind == "setModel" and msg.get("root"):
+            # The Claude model a project builds with, from the next message on, in every Claude session there.
+            m = msg.get("model") if msg.get("model") in chat.MODELS else ""
+            set_pref("model", msg["root"], m)
+            self.js("modelSet", {"root": msg["root"], "model": m})
         elif kind == "browse":
             from kuhaku_pick import pick_command
 
@@ -1415,8 +1443,7 @@ def command_line(argv):
         if not b:
             print(f"tsukuru: no AI called {a.set_default!r}; see tsukuru --ais", file=sys.stderr)
             return 2
-        st.setdefault("builder", {})[root] = b["id"]
-        save_state(st)
+        set_pref("builder", root, b["id"])
         print(f"{Path(root).name} now builds with {b['label']}")
         return 0
     if a.which:

@@ -330,7 +330,10 @@ def with_digests(root, lst):
     """History's sessions with what each did and its cost at API prices. Transcripts are read in
     their own process (tsukuru_cost.py), cached, so Tsukuru never stalls on them."""
     files = {}
+    named = ai_titles()
     for x in lst:
+        if named.get(x["id"]):
+            x["name"] = named[x["id"]]
         if x.get("agent"):
             data = stored(root, x["id"]) or {}
             x["d"] = {"asks": sum(1 for b in data.get("blocks") or [] if b.get("k") == "user")}

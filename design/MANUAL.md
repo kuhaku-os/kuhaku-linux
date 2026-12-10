@@ -61,6 +61,25 @@ number beside it, no knob. Word: a button is a verb; the main one ink, others gr
 hairline, red caret. Tabs: ink, with a red line 14 by 1.5 under the current one. One red per panel.
 Changes happen at once; no Apply.
 
+## Tables
+
+A table is a list whose rows share the same few facts (sessions, files, letters). It is drawn with
+space and hairlines alone, the way codex.html's "Tables that are lists" are. Tsukuru's History is
+the example.
+
+- Find comes first and is short: a field at most 280 wide (a hairline under it that turns ink on
+  focus, a red caret), with what is shown counted at the right of the same line ("16 sessions",
+  "3 of 16"). It never spans the table, so it can't be read as a row.
+- The head is words in Rest, 12.5, with no line under it. Units go in the head, not in the cells.
+- Each row has one faint hairline above it. No boxes, stripes, zebra or vertical lines. Pointing at
+  a row is a step of paper, never colour. The whole row is the target and opens the thing.
+- One column names the row: ink, 15/300, cut short with an ellipsis. It is a name a person would
+  give (2 to 6 words), never a pasted request, path or id. Everything else is Rest 12.5.
+- Numbers are right-aligned with tabular figures. An empty cell stays empty: no dash, no 0.
+- Groups (days, months) are a word in ink 12.5 with space above. A group's sum sits in its number
+  column. The group has no line of its own; the first row's hairline divides.
+- Five columns at most. What doesn't fit goes into the row when it is opened, or into its tooltip.
+
 ## Signs
 
 The menu line is red (the seal). The dot after it is ink: apps are open; the marks' hot strokes say

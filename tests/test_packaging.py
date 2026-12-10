@@ -28,6 +28,12 @@ class UpdateSource(unittest.TestCase):
         self.assertIn("Release::Origin=Kuhaku", repo)
         self.assertIn("Release::Label=Kuhaku", repo)
 
+    def test_flathub_apps_update_by_themselves(self):
+        unit = (PKG / "usr/lib/systemd/user/kuhaku-flatpak-update.service").read_text()
+        self.assertIn("flatpak update --user -y --noninteractive", unit)
+        self.assertIn("WantedBy=timers.target", (PKG / "usr/lib/systemd/user/kuhaku-flatpak-update.timer").read_text())
+        self.assertIn("systemctl --global enable kuhaku-flatpak-update.timer", (PKG / "DEBIAN/postinst").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

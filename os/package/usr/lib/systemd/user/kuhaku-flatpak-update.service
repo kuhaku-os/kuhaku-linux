@@ -1,0 +1,10 @@
+[Unit]
+Description=Kūhaku: bring the person's Flathub apps up to date
+After=network-online.target
+ConditionPathExists=/usr/bin/flatpak
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/bin/flatpak update --user -y --noninteractive
+ExecStartPost=-/usr/bin/flatpak uninstall --user -y --noninteractive --unused

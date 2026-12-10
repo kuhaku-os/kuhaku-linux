@@ -67,6 +67,32 @@ AI_TOOLS = {
     "copilot": "@github/copilot",
 }
 
+# AI desktop apps that may sit on the bar (the menu entry each installs). Claude's is there unless
+# the person chose otherwise, in the installer (/etc/kuhaku/bar-ai) or in Settings → AI.
+AI_APPS = {
+    "claude": "com.anthropic.Claude.desktop",
+    "chatgpt": "chatgpt.desktop",
+    "grok": "cursor.desktop",
+    "antigravity": "antigravity.desktop",
+}
+APP_DIRS = (Path("/usr/share/applications"), Path("/usr/local/share/applications"), HOME / ".local/share/applications")
+
+
+def ai_apps_here():
+    return [k for k, f in AI_APPS.items() if any((d / f).exists() for d in APP_DIRS)]
+
+
+def bar_ai(config):
+    """The AI apps on the bar, in their bar order, that are on this computer."""
+    on = config.get("bar_ai")
+    if not isinstance(on, list):
+        try:
+            on = Path("/etc/kuhaku/bar-ai").read_text().split()
+        except OSError:
+            on = ["claude"]
+    here = ai_apps_here()
+    return [k for k in AI_APPS if k in on and k in here]
+
 
 def welcome_due(state):
     """Shown once, at the very first start, only to people who did not come through the installer
@@ -165,6 +191,8 @@ class Settings(Home):
             "profile": profile.strip() or None,
             "permission_mode": self.config.get("permission_mode") or "default",
             "model": self.config.get("model") or "default",
+            "bar_ai": bar_ai(self.config),
+            "ai_apps": ai_apps_here(),
             "dictation_model": self.config.get("dictation_model") or "auto",
             "mic_button": self.config.get("mic_button") or "talk",
             "max_jobs": str(self.config.get("max_jobs") or "auto"),
@@ -252,6 +280,11 @@ class Settings(Home):
         elif key == "welcome-done":
             self.state["welcomed"] = True
             self.save_state()
+        elif key == "bar_ai" and value in AI_APPS:
+            on = bar_ai(self.config)
+            self.config[key] = [k for k in AI_APPS if (k in on) != (k == value)]
+            CONFIG_FILE.write_text(json.dumps(self.config, indent=2) + "\n")
+            self.send("setBarApps", bar_ai(self.config))
         elif key == "max_jobs" and str(value) in ("auto", "none", "1", "2", "3", "4", "6", "8"):
             self.config[key] = str(value)
             CONFIG_FILE.write_text(json.dumps(self.config, indent=2) + "\n")

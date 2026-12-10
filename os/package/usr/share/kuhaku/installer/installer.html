@@ -43,7 +43,7 @@
   .mode b { display:block; font-weight:300; font-size:24px; }
   .mode span.t { color:var(--muted); font-size:16px; line-height:1.5; }
   .mode em { font-style:normal; font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin-left:12px; }
-  .groups { display:grid; grid-template-columns:1fr 1fr; gap:48px; margin:30px 0 0; }
+  .groups { display:grid; grid-template-columns:1fr 1fr 1fr; gap:44px; margin:30px 0 0; }
   .group h2 { margin:0 0 6px; font-size:13px; font-weight:400; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); }
   .group .note { font-size:14px; color:var(--muted); margin:0 0 16px; }
   .apps { display:flex; flex-direction:column; gap:12px; max-height:44vh; overflow:auto; }
@@ -62,6 +62,9 @@
   .field select:focus, .field input:focus { border-bottom-color:var(--accent); }
   .field input { caret-color:var(--accent); }
   .field input::placeholder { color:var(--muted); opacity:.6; }
+  .app .pin { display:block; width:max-content; margin-top:6px; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); }
+  .app .pin.on { color:var(--fg); }
+  .app:not(.on) .pin { visibility:hidden; }
   .app.fixed b::after { content:'always'; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-left:10px; }
 </style></head>
 <body>
@@ -110,12 +113,13 @@
   <div class="acts"><button class="go" id="bMode">Continue</button><button class="soft" id="bBackM">Back</button></div>
 </div></section>
 
-<section class="screen" id="s-apps" hidden><div class="col" style="width:min(980px, 90vw)">
+<section class="screen" id="s-apps" hidden><div class="col" style="width:min(1180px, 92vw)">
   <div class="kicker">Programs</div>
   <h1>What would you like?</h1>
   <p class="quiet">Choose what appears on this computer. Programs by others are fetched from their makers once you are online. Claude can add or remove any of them later.</p>
   <div class="groups">
     <div class="group"><h2>Made for Kūhaku</h2><p class="note">By the Kūhaku project, in its quiet design.</p><div class="apps" id="ours"></div></div>
+    <div class="group"><h2>AI apps</h2><p class="note">From their makers. Choose which sit on the bar.</p><div class="apps" id="ais"></div></div>
     <div class="group"><h2>Made by others</h2><p class="note">Free programs from their own makers.</p><div class="apps" id="theirs"></div></div>
   </div>
   <div class="acts"><button class="go" id="bApps">Continue</button><button class="soft" id="bBackA">Back</button></div>
@@ -226,7 +230,6 @@
     ['kansei', 'Kansei', 'Everything this computer is doing, live.'],
   ];
   const THEIRS = [
-    ['claude-desktop', 'Claude', 'Anthropic', 'The Claude app, next to Kūhaku.', true],
     ['firefox-esr', 'Firefox', 'Mozilla', 'A second web browser.'],
     ['thunderbird', 'Thunderbird', 'Mozilla', 'Mail and calendar.'],
     ['libreoffice', 'LibreOffice', 'The Document Foundation', 'Documents, spreadsheets, slides.'],
@@ -240,7 +243,15 @@
     ['solidcraft', 'SolidCraft', 'Tangency Labs', 'Parametric 3D design; Claude can model in it with you.'],
     ['codecs', 'More video formats', 'Debian', 'H.264, AAC and others. Patents cover them in some countries, so the choice is yours.'],
   ];
-  const picked = new Set([...OURS.map((a) => a[0]), ...THEIRS.filter((a) => a[4]).map((a) => a[0])]);
+  // AI apps: each may also sit on the bar beside Miru and Mado (Claude does, unless you choose otherwise).
+  const AIS = [
+    ['claude-desktop', 'claude', 'Claude', 'Anthropic', 'The Claude app, next to Kūhaku.', true],
+    ['chatgpt', 'chatgpt', 'ChatGPT', 'OpenAI', 'ChatGPT and Codex.'],
+    ['grok-build', 'grok', 'Grok Build', 'xAI', 'Grok\'s agents and code editor.'],
+    ['antigravity', 'antigravity', 'Antigravity', 'Google', 'Google\'s agent workspace, with Gemini.'],
+  ];
+  const onBar = new Set(['claude']);
+  const picked = new Set([...OURS.map((a) => a[0]), ...THEIRS.filter((a) => a[4]).map((a) => a[0]), ...AIS.filter((a) => a[5]).map((a) => a[0])]);
   const appBtn = (id, name, text, fixed) => {
     const b = document.createElement('button'); b.className = 'app on' + (fixed ? ' fixed' : '');
     b.innerHTML = '<span class="line"></span><span><b></b><span class="t"></span></span>';
@@ -250,8 +261,15 @@
   };
   OURS.forEach(([id, n, t, fixed]) => $('ours').append(appBtn(id, n, t, fixed)));
   THEIRS.forEach(([id, n, by, t, on]) => { const b = appBtn(id, n, by + ' · ' + t); b.classList.toggle('on', !!on); $('theirs').append(b); });
+  AIS.forEach(([id, bar, n, by, t, on]) => {
+    const b = appBtn(id, n, by + ' · ' + t); b.classList.toggle('on', !!on);
+    const pin = document.createElement('span'); pin.className = 'pin' + (onBar.has(bar) ? ' on' : ''); pin.textContent = 'On the bar';
+    pin.onclick = (e) => { e.stopPropagation(); onBar.has(bar) ? onBar.delete(bar) : onBar.add(bar); pin.classList.toggle('on', onBar.has(bar)); };
+    b.querySelector('.t').after(pin); $('ais').append(b);
+  });
+  const bar = () => AIS.filter((a) => picked.has(a[0]) && onBar.has(a[1])).map((a) => a[1]);
   const hidden = () => OURS.filter((a) => !a[3] && !picked.has(a[0])).map((a) => a[0]);
-  const extra = () => THEIRS.filter((a) => picked.has(a[0])).map((a) => a[0]);
+  const extra = () => [...THEIRS, ...AIS].filter((a) => picked.has(a[0])).map((a) => a[0]);
   $('bApps').onclick = () => show('drive');
   $('bBackA').onclick = () => show('claude');
   $('bBegin').onclick = () => show('place');
@@ -276,7 +294,7 @@
   ['iName', 'iPass', 'iPass2'].forEach((id, i, all) => $(id).addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); i < 2 ? $(all[i + 1]).focus() : $('bNext').click(); }
   }));
-  $('bErase').onclick = () => { stepAt = Date.now(); show('work'); send({ type: 'install', name: $('iName').value.trim(), password: $('iPass').value, mode, hide: hidden(), add: extra(),
+  $('bErase').onclick = () => { stepAt = Date.now(); show('work'); send({ type: 'install', name: $('iName').value.trim(), password: $('iPass').value, mode, hide: hidden(), add: extra(), bar: bar(),
     keys: $('iKeys').value, lang: $('iLang').value, zone: $('iZone').value }); };
   // What is happening right now: the last lines behind the breathing line, shown when it is clicked.
   const lines = []; let stepAt = Date.now();

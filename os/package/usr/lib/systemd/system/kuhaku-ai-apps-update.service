@@ -1,0 +1,9 @@
+[Unit]
+Description=Kūhaku: bring Antigravity up to date (ChatGPT and Grok Build update through apt)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/antigravity
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/kuhaku-fetch-ai-apps --update

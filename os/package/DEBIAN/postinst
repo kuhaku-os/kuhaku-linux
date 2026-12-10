@@ -45,6 +45,9 @@ if [ "$1" = configure ]; then
   # Programs by others chosen in the installer (it does nothing without that list).
   deb-systemd-helper enable kuhaku-programs.service >/dev/null 2>&1 || true
   deb-systemd-helper enable kuhaku-solidcraft.service >/dev/null 2>&1 || true
+  # AI apps chosen in the installer (ChatGPT, Grok Build, Antigravity), and Antigravity's weekly update.
+  deb-systemd-helper enable kuhaku-ai-apps.service >/dev/null 2>&1 || true
+  deb-systemd-helper enable kuhaku-ai-apps-update.timer >/dev/null 2>&1 || true
   # A clock that keeps time, and a real language setting (some programs quit without one).
   systemctl enable systemd-timesyncd.service >/dev/null 2>&1 || true
   # Idle parts of the computer may sleep: longer on battery.

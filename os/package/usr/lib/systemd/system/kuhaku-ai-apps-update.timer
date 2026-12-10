@@ -1,0 +1,10 @@
+[Unit]
+Description=Kūhaku: look for a newer Antigravity weekly
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1w
+Persistent=true
+
+[Install]
+WantedBy=timers.target

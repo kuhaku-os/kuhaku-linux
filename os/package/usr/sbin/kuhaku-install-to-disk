@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the running live Kūhaku onto a computer's own drive. Run as root by the installer.
 #
-#   kuhaku-install-to-disk DISK USER "Full Name" MODE ZONE HIDE ADD [CARRY [KEYS [LANG]]]   (the password comes on stdin)
+#   kuhaku-install-to-disk DISK USER "Full Name" MODE ZONE HIDE ADD [CARRY [KEYS [LANG [BAR]]]]   (the password comes on stdin)
 #   MODE: how freely Claude may work, bypassPermissions (default) or acceptEdits.
 #   ZONE: time zone, e.g. Europe/Lisbon (UTC if unknown).
 #   HIDE: Kūhaku's own apps left out, comma separated (kept installed, only hidden), or "-".
@@ -9,13 +9,14 @@
 #   CARRY: the carried files' archive, or "-" for none.
 #   KEYS: keyboard as XKB "layout" or "layout:variant", e.g. cz:qwerty (us if not given).
 #   LANG: language and formats, e.g. cs_CZ (en_US if not given).
+#   BAR: the AI apps on the home screen's bar, comma separated (claude chatgpt grok antigravity), or "none" (claude if not given).
 #
 # One password does everything: it unlocks the encrypted drive when the computer starts
 # (asked on the boot screen), it is the account password, and it opens the carried files.
 # After the drive is unlocked Kūhaku logs in by itself, so it is asked only once.
 # Progress is printed as "STEP n text" and "PCT n" lines for the installer screen.
 set -euo pipefail
-DISK="$1"; USERNAME="$2"; FULLNAME="$3"; MODE="${4:-bypassPermissions}"; ZONE="${5:-UTC}"; HIDE="${6:--}"; ADD="${7:--}"; CARRY="${8:-}"; KEYS="${9:-us}"; LANGUAGE_="${10:-en_US}"
+DISK="$1"; USERNAME="$2"; FULLNAME="$3"; MODE="${4:-bypassPermissions}"; ZONE="${5:-UTC}"; HIDE="${6:--}"; ADD="${7:--}"; CARRY="${8:-}"; KEYS="${9:-us}"; LANGUAGE_="${10:-en_US}"; BAR="${11:-claude}"
 [ "$CARRY" = - ] && CARRY=""
 IFS= read -r PASS
 T=/target
@@ -41,9 +42,9 @@ case "$MODE" in bypassPermissions|acceptEdits) ;; *) fail "unknown mode $MODE" ;
 [[ "$FULLNAME" != *[:$'\n']* ]] || fail "the name cannot contain a colon"
 # Only names from the installer's lists.
 OURS="tsukuru tegami miru notes kansei"
-THEIRS="claude-desktop firefox-esr thunderbird libreoffice gimp inkscape krita vlc audacity blender freecad solidcraft codecs"
+THEIRS="claude-desktop chatgpt grok-build antigravity firefox-esr thunderbird libreoffice gimp inkscape krita vlc audacity blender freecad solidcraft codecs"
 pick() { local out="" x; for x in ${1//,/ }; do [[ " $2 " == *" $x "* ]] && out="$out $x"; done; echo "${out# }"; }
-HIDE=$(pick "$HIDE" "$OURS"); ADD=$(pick "$ADD" "$THEIRS")
+HIDE=$(pick "$HIDE" "$OURS"); ADD=$(pick "$ADD" "$THEIRS"); BAR=$(pick "$BAR" "claude chatgpt grok antigravity")
 case "$DISK" in *nvme*|*mmcblk*) P=p ;; *) P= ;; esac
 
 # 1. The drive: a small EFI part, a small start part (/boot, readable before the password)
@@ -167,12 +168,19 @@ say "Programs: hidden ${HIDE:-none}; to fetch ${ADD:-none}"
 printf '%s\n' $HIDE > "$T/etc/kuhaku/hidden-apps"
 [[ " $ADD " == *" claude-desktop "* ]] || rm -f "$T/etc/apt/sources.list.d/claude-desktop.list"
 # shellcheck disable=SC2086
-printf '%s\n' $ADD | grep -vx -e claude-desktop -e solidcraft -e '' > "$T/etc/kuhaku/programs" || true
+printf '%s\n' $ADD | grep -vx -e claude-desktop -e solidcraft -e chatgpt -e grok-build -e antigravity -e '' > "$T/etc/kuhaku/programs" || true
 # More video formats (chosen by the person; not on the stick, as patents cover them in some countries).
 [[ " $ADD " == *" codecs "* ]] && { sed -i '/^codecs$/d' "$T/etc/kuhaku/programs"
   printf '%s\n' gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav >> "$T/etc/kuhaku/programs"; }
 # SolidCraft is not in Debian: fetched from its maker's releases and checked (kuhaku-solidcraft.service).
 [[ " $ADD " == *" solidcraft "* ]] && { touch "$T/etc/kuhaku/solidcraft"; chroot "$T" systemctl enable kuhaku-solidcraft.service >/dev/null 2>&1 || true; }
+# AI apps by others (ChatGPT, Grok Build, Antigravity): fetched from their makers (kuhaku-ai-apps.service).
+# shellcheck disable=SC2086
+printf '%s\n' $ADD | grep -x -e chatgpt -e grok-build -e antigravity > "$T/etc/kuhaku/ai-apps" || rm -f "$T/etc/kuhaku/ai-apps"
+[ -s "$T/etc/kuhaku/ai-apps" ] && { chroot "$T" systemctl enable kuhaku-ai-apps.service kuhaku-ai-apps-update.timer >/dev/null 2>&1 || true; }
+# Which AI apps sit on the home screen's bar (read by Kūhaku until changed in Settings).
+# shellcheck disable=SC2086
+printf '%s\n' $BAR > "$T/etc/kuhaku/bar-ai"
 [ -s "$T/etc/kuhaku/programs" ] && chroot "$T" systemctl enable kuhaku-programs.service >/dev/null 2>&1 || true
 # The drive password was just typed at start: log straight in after that.
 mkdir -p "$T/etc/lightdm/lightdm.conf.d"

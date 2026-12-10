@@ -224,6 +224,9 @@ function aiPlace(p) {
       { n: 'Jobs at once', h: 'How many questions are worked on together.', k: 'parallel tabs memory',
         c: CHOICE([['auto', `Best for this computer (${p.jobs_auto || 2})`]].concat(['2', '3', '4', '6', '8'].filter((n) => n !== String(p.jobs_auto)).map((n) => [n, n]))
           .concat([['none', 'No limit, memory decides']]).map(([v, label]) => ({ label, sel: String(v) === String(p.max_jobs || 'auto'), attrs: `data-pref="max_jobs" data-v="${v}"` }))) }] },
+    (p.ai_apps || []).length && { cap: 'On the bar', rows: [['claude', 'Claude', 'Anthropic'], ['chatgpt', 'ChatGPT', 'OpenAI'], ['grok', 'Grok Build', 'xAI'], ['antigravity', 'Antigravity', 'Google']]
+      .filter(([k]) => p.ai_apps.includes(k)).map(([k, n, by]) => ({ n, h: `The ${by} app, beside Miru and Mado.`, k: 'bar dock app ai chatgpt grok antigravity claude',
+        c: SWITCH((p.bar_ai || []).includes(k), `data-switch="bar_ai" data-v="${k}"`, n + ' on the bar') })) },
     { cap: 'Other apps', rows: [['mail', 'Mail uses', 'Tegami: sorting, summaries and drafts.'], ['dev', 'Dev tools use', 'Tsukuru and the terminal.']].map(([k, n, h]) => ({ n, h, k: 'tegami tsukuru account',
       c: PICK('account_' + k, [['', 'Same as home']].concat(ready.map((x) => [x.id, esc(x.label)])), (p.account_for || {})[k] || '') })) },
     { cap: 'Voice', rows: [

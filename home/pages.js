@@ -28,7 +28,7 @@ const escWin = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': 
 window.setWindows = (list) => {
   windows = list || [];
   renderRuns();
-  const pinned = [...document.querySelectorAll('#quick [data-launch]')];
+  const pinned = [...document.querySelectorAll('#quick [data-launch]:not([hidden])')];
   pinned.forEach((b) => {
     const w = windows.find((x) => x.app === b.dataset.launch);
     b.classList.toggle('on', !!w); b.dataset.xid = w ? w.xid : '';
@@ -42,6 +42,11 @@ window.setWindows = (list) => {
     `<button class="running on" data-xid="${escWin(w.xid)}" title="${escWin(w.name)}" aria-label="${escWin(w.name)}">` +
     (w.icon ? `<img src="${escWin(document.body.classList.contains('night') && w.iconNight ? w.iconNight : w.icon)}" alt="">` : `<span class="letter">${escWin((w.name || '?')[0].toUpperCase())}</span>`) +
     '</button>').join(''));
+};
+// The AI apps on the bar, as chosen in the installer or Settings → AI (Claude's, unless chosen otherwise).
+window.setBarApps = (on) => {
+  document.querySelectorAll('#quick [data-ai]').forEach((b) => { b.hidden = !(on || []).includes(b.dataset.ai); });
+  window.setWindows(windows);
 };
 $('quick').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;

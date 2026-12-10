@@ -48,7 +48,7 @@ from kuhaku_config import (
 )
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from kuhaku_panels import Panels
-from kuhaku_settings import Settings, welcome_due
+from kuhaku_settings import Settings, bar_ai, welcome_due
 from kuhaku_sun import is_night  # night follows the sun
 from kuhaku_system import (
     OPENERS,
@@ -285,6 +285,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
     def push_status(self):
         self.send("setAccount", {"name": accounts.active()["name"], "many": len(accounts.ready("claude")) > 1})
         self.send("setMicMode", self.config.get("mic_button") or "talk")
+        self.send("setBarApps", bar_ai(self.config))
         self.send(
             "setStatus",
             {

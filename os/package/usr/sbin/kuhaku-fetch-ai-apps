@@ -1,0 +1,77 @@
+#!/bin/bash
+# Installs other companies' AI desktop apps from their makers (never inside Kūhaku's image).
+#   kuhaku-fetch-ai-apps chatgpt grok-build antigravity   install these (as root)
+#   kuhaku-fetch-ai-apps --update                         bring Antigravity up to date if installed
+# ChatGPT (OpenAI) and Grok Build (xAI) are .deb packages that add their makers' own apt
+# repositories, so apt keeps them current. Antigravity (Google) is only a tarball: it goes to
+# /opt/antigravity with a menu entry, and --update (kuhaku-ai-apps-update.timer) replaces it
+# when Google's download page names a newer one.
+# Gemini has no Linux desktop app; Antigravity is Google's.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+case "$(dpkg --print-architecture)" in amd64) A=x64 ;; arm64) A=arm64 ;; *) echo "AI apps: no builds for this computer" >&2; exit 0 ;; esac
+D=$(mktemp -d /tmp/kuhaku-ai-apps.XXXXXX)
+trap 'rm -rf "$D"' EXIT
+chmod 755 "$D"                                  # apt's sandbox user reads the files
+
+# A .deb from its maker, installed only if it is the package we asked for.
+deb() { local name="$1" url="$2"
+  curl -fsSL --max-time 1800 -o "$D/$name.deb" "$url"
+  [ "$(dpkg-deb -f "$D/$name.deb" Package)" = "$3" ] || { echo "AI apps: $url is not the $3 package" >&2; return 1; }
+  chmod 644 "$D/$name.deb"
+  apt-get install -y -q "$D/$name.deb"
+}
+
+antigravity() {
+  local page url
+  page=$(curl -fsSL --max-time 60 https://antigravity.google/download/linux)
+  url=$(grep -oE "https://storage\.googleapis\.com/antigravity-public/antigravity-hub/[0-9][0-9.]*-[0-9]+/linux-${A/arm64/arm}/Antigravity\.tar\.gz" <<<"$page" | head -1 || true)
+  [ -n "$url" ] || { echo "AI apps: no Antigravity download found on antigravity.google" >&2; return 1; }
+  if [ "$(cat /opt/antigravity/.kuhaku-from 2>/dev/null)" = "$url" ]; then echo "Antigravity: current"; return 0; fi
+  curl -fsSL --max-time 1800 -o "$D/ag.tar.gz" "$url"
+  mkdir "$D/ag" && tar -xzf "$D/ag.tar.gz" -C "$D/ag"
+  local dir; dir=$(find "$D/ag" -mindepth 2 -maxdepth 2 -name antigravity -type f -perm -u+x -printf '%h\n' | head -1)
+  [ -n "$dir" ] || { echo "AI apps: the Antigravity archive has no antigravity program" >&2; return 1; }
+  rm -rf /opt/antigravity.new && mv "$dir" /opt/antigravity.new
+  chown -R root:root /opt/antigravity.new
+  [ -f /opt/antigravity.new/chrome-sandbox ] && chmod 4755 /opt/antigravity.new/chrome-sandbox
+  echo "$url" > /opt/antigravity.new/.kuhaku-from
+  rm -rf /opt/antigravity.old; [ -d /opt/antigravity ] && mv /opt/antigravity /opt/antigravity.old
+  mv /opt/antigravity.new /opt/antigravity; rm -rf /opt/antigravity.old
+  ln -sf /opt/antigravity/antigravity /usr/local/bin/antigravity
+  # Its own picture: the largest PNG inside the app's .ico.
+  python3 -I - /opt/antigravity/resources/app.asar.unpacked/icon.ico /usr/share/pixmaps/antigravity.png <<'PY' || true
+import struct, sys
+d = open(sys.argv[1], "rb").read()
+n = struct.unpack("<HHH", d[:6])[2]
+best = max((struct.unpack("<BBBBHHII", d[6 + 16 * i : 22 + 16 * i]) for i in range(n)), key=lambda e: (e[0] or 256))
+png = d[best[7] : best[7] + best[6]]
+if png.startswith(b"\x89PNG"):
+    open(sys.argv[2], "wb").write(png)
+PY
+  chmod 644 /usr/share/pixmaps/antigravity.png 2>/dev/null || true
+  cat > /usr/share/applications/antigravity.desktop <<'X'
+[Desktop Entry]
+Name=Antigravity
+Comment=Google's agent workspace
+Exec=/opt/antigravity/antigravity %U
+Icon=antigravity
+Type=Application
+StartupWMClass=Antigravity
+Categories=Development;
+X
+  echo "Antigravity: $(basename "$(dirname "$(dirname "$url")")")"
+}
+
+if [ "${1:-}" = --update ]; then
+  [ -d /opt/antigravity ] && antigravity
+  exit 0
+fi
+for app in "$@"; do
+  case "$app" in
+    chatgpt) deb chatgpt "https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_${A/x64/amd64}.deb" chatgpt ;;
+    grok-build) deb grok-build "https://api2.cursor.sh/updates/download/golden/linux-${A}-deb/cursor/latest" cursor ;;
+    antigravity) antigravity ;;
+    *) echo "AI apps: $app is not one of chatgpt, grok-build, antigravity" >&2 ;;
+  esac
+done

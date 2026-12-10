@@ -198,7 +198,8 @@ class Installer:
         lang = msg.get("lang") if LANG_RE.fullmatch(msg.get("lang") or "") else "en_US"
         argv = ["sudo", "-n", "/usr/sbin/kuhaku-install-to-disk", self.disk["dev"], user,
                 msg["name"], mode, zone, ok(msg.get("hide") or []), ok(msg.get("add") or []),
-                self.carry["path"] if self.carry else "-", keys, lang, ok(msg.get("bar") or []) if msg.get("bar") else "none"]
+                self.carry["path"] if self.carry else "-", keys, lang, ok(msg.get("bar") or []) if msg.get("bar") else "none",
+                msg.get("who") if msg.get("who") in ("claude", "codex", "gemini", "grok", "copilot") else "claude"]
         log = open("/tmp/kuhaku-install.log", "w")
         p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         p.stdin.write(msg["password"] + "\n")

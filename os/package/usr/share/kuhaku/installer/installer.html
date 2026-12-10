@@ -36,6 +36,14 @@
   .steps { display:flex; gap:24px; font-size:14px; color:var(--muted); }
   .steps span.on { color:var(--fg); }
   .steps span.done { color:var(--muted); opacity:.5; }
+  .whos { display:flex; flex-wrap:wrap; gap:14px 30px; margin:26px 0 0; }
+  .who { display:flex; gap:12px; align-items:stretch; border:0; background:none; text-align:left; cursor:pointer; padding:0; color:var(--muted); font:inherit; }
+  .who .line { width:1.5px; background:var(--faint); flex-shrink:0; }
+  .who.on { color:var(--fg); }
+  .who.on .line { background:var(--accent); }
+  .who b { display:block; font-weight:300; font-size:20px; }
+  .who small { display:block; font-size:12.5px; color:var(--muted); }
+  h2.ask { font-weight:200; font-size:24px; margin:40px 0 0; }
   .modes { display:flex; flex-direction:column; gap:22px; margin:30px 0 0; }
   .mode { display:flex; gap:18px; align-items:stretch; border:0; background:none; text-align:left; cursor:pointer; padding:0; color:var(--fg); }
   .mode .line { width:1.5px; background:var(--faint); flex-shrink:0; }
@@ -64,6 +72,8 @@
   .field input::placeholder { color:var(--muted); opacity:.6; }
   .app .pin { display:block; width:max-content; margin-top:6px; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); }
   .app .pin.on { color:var(--fg); }
+  .app .pin::before { content:''; display:inline-block; width:10px; height:10px; box-sizing:border-box; border:1.5px solid var(--muted); margin-right:8px; vertical-align:-1px; }
+  .app .pin.on::before { background:var(--fg); border-color:var(--fg); }
   .app:not(.on) .pin { visibility:hidden; }
   .app.fixed b::after { content:'always'; font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-left:10px; }
 </style></head>
@@ -101,14 +111,16 @@
 </div></section>
 
 <section class="screen" id="s-claude" hidden><div class="col">
-  <div class="kicker">Claude</div>
-  <h1>How freely may Claude work?</h1>
-  <p class="quiet">You can change this later in Settings.</p>
+  <div class="kicker">Your AI</div>
+  <h1>Which AI should Kūhaku use?</h1>
+  <p class="quiet">It answers on the home screen. Claude still helps with mail and making things; you sign in to your choice at the first start. All of this can change later in Settings.</p>
+  <div class="whos" id="whos"></div>
+  <h2 class="ask">How freely may <span class="whoName">Claude</span> work?</h2>
   <div class="modes">
     <button class="mode on" data-mode="bypassPermissions"><span class="line"></span><span><b>Anything, without asking<em>Recommended</em></b>
-      <span class="t">Claude edits files, runs commands, changes settings and installs things on its own. It is told to ask first before deleting anything or doing what cannot be undone. This is how Kūhaku is meant to feel.</span></span></button>
+      <span class="t"><span class="whoName">Claude</span> edits files, runs commands, changes settings and installs things on its own. It is told to ask first before deleting anything or doing what cannot be undone. This is how Kūhaku is meant to feel.</span></span></button>
     <button class="mode" data-mode="acceptEdits"><span class="line"></span><span><b>Careful</b>
-      <span class="t">Claude reads, searches and edits your files, but does not run commands or programs, so it cannot change settings or install anything for you.</span></span></button>
+      <span class="t"><span class="whoName">Claude</span> reads, searches and edits your files, but does not run commands or programs, so it cannot change settings or install anything for you.</span></span></button>
   </div>
   <div class="acts"><button class="go" id="bMode">Continue</button><button class="soft" id="bBackM">Back</button></div>
 </div></section>
@@ -159,7 +171,21 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const send = (m) => window.webkit.messageHandlers.install.postMessage(JSON.stringify(m));
-  let known = { disk: null, carry: null }, curStep = 0, mode = 'bypassPermissions';
+  let known = { disk: null, carry: null }, curStep = 0, mode = 'bypassPermissions', who = 'claude';
+  // The AI the home screen asks (Claude Code by default; the others' command lines arrive at the first start).
+  const WHO = [['claude', 'Claude', 'Anthropic'], ['codex', 'ChatGPT', 'OpenAI · Codex'], ['gemini', 'Gemini', 'Google'],
+    ['grok', 'Grok', 'xAI'], ['copilot', 'Copilot', 'GitHub']];
+  WHO.forEach(([k, n, by]) => {
+    const b = document.createElement('button'); b.className = 'who' + (k === who ? ' on' : ''); b.dataset.who = k;
+    b.innerHTML = '<span class="line"></span><span><b></b><small></small></span>';
+    b.querySelector('b').textContent = n; b.querySelector('small').textContent = by;
+    b.onclick = () => { who = k; document.querySelectorAll('.who').forEach((x) => x.classList.toggle('on', x === b));
+      document.querySelectorAll('.whoName').forEach((x) => { x.textContent = n; });
+      // Its own app, if it has one, is offered on the programs page and takes Claude's place on the bar (both can be changed there).
+      const app = { claude: 'claude', codex: 'chatgpt', grok: 'grok' }[k];
+      if (app) { onBar.clear(); onBar.add(app); const row = AIS.find((a) => a[1] === app); if (row) picked.add(row[0]); drawAis(); } };
+    document.getElementById('whos').append(b);
+  });
   const show = (id) => { document.querySelectorAll('.screen').forEach((s) => (s.hidden = s.id !== 's-' + id)); const f = document.querySelector('#s-' + id + ' input'); if (f) f.focus(); };
   const gb = (b) => Math.round(b / 1e9) + ' GB';
   window.facts = (f) => {
@@ -261,12 +287,18 @@
   };
   OURS.forEach(([id, n, t, fixed]) => $('ours').append(appBtn(id, n, t, fixed)));
   THEIRS.forEach(([id, n, by, t, on]) => { const b = appBtn(id, n, by + ' · ' + t); b.classList.toggle('on', !!on); $('theirs').append(b); });
-  AIS.forEach(([id, bar, n, by, t, on]) => {
-    const b = appBtn(id, n, by + ' · ' + t); b.classList.toggle('on', !!on);
+  AIS.forEach(([id, bar, n, by, t]) => {
+    const b = appBtn(id, n, by + ' · ' + t); b.dataset.id = id; b.dataset.bar = bar;
     const pin = document.createElement('span'); pin.className = 'pin' + (onBar.has(bar) ? ' on' : ''); pin.textContent = 'On the bar';
     pin.onclick = (e) => { e.stopPropagation(); onBar.has(bar) ? onBar.delete(bar) : onBar.add(bar); pin.classList.toggle('on', onBar.has(bar)); };
     b.querySelector('.t').after(pin); $('ais').append(b);
   });
+  // The AI rows as chosen: installed (the red line) and on the bar.
+  function drawAis() {
+    document.querySelectorAll('#ais .app').forEach((b) => { b.classList.toggle('on', picked.has(b.dataset.id));
+      b.querySelector('.pin').classList.toggle('on', onBar.has(b.dataset.bar)); });
+  }
+  drawAis();
   const bar = () => AIS.filter((a) => picked.has(a[0]) && onBar.has(a[1])).map((a) => a[1]);
   const hidden = () => OURS.filter((a) => !a[3] && !picked.has(a[0])).map((a) => a[0]);
   const extra = () => [...THEIRS, ...AIS].filter((a) => picked.has(a[0])).map((a) => a[0]);
@@ -294,7 +326,7 @@
   ['iName', 'iPass', 'iPass2'].forEach((id, i, all) => $(id).addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); i < 2 ? $(all[i + 1]).focus() : $('bNext').click(); }
   }));
-  $('bErase').onclick = () => { stepAt = Date.now(); show('work'); send({ type: 'install', name: $('iName').value.trim(), password: $('iPass').value, mode, hide: hidden(), add: extra(), bar: bar(),
+  $('bErase').onclick = () => { stepAt = Date.now(); show('work'); send({ type: 'install', name: $('iName').value.trim(), password: $('iPass').value, mode, who, hide: hidden(), add: extra(), bar: bar(),
     keys: $('iKeys').value, lang: $('iLang').value, zone: $('iZone').value }); };
   // What is happening right now: the last lines behind the breathing line, shown when it is clicked.
   const lines = []; let stepAt = Date.now();

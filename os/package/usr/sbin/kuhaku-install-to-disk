@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the running live Kūhaku onto a computer's own drive. Run as root by the installer.
 #
-#   kuhaku-install-to-disk DISK USER "Full Name" MODE ZONE HIDE ADD [CARRY [KEYS [LANG [BAR]]]]   (the password comes on stdin)
+#   kuhaku-install-to-disk DISK USER "Full Name" MODE ZONE HIDE ADD [CARRY [KEYS [LANG [BAR [AI]]]]]   (the password comes on stdin)
 #   MODE: how freely Claude may work, bypassPermissions (default) or acceptEdits.
 #   ZONE: time zone, e.g. Europe/Lisbon (UTC if unknown).
 #   HIDE: Kūhaku's own apps left out, comma separated (kept installed, only hidden), or "-".
@@ -10,13 +10,14 @@
 #   KEYS: keyboard as XKB "layout" or "layout:variant", e.g. cz:qwerty (us if not given).
 #   LANG: language and formats, e.g. cs_CZ (en_US if not given).
 #   BAR: the AI apps on the home screen's bar, comma separated (claude chatgpt grok antigravity), or "none" (claude if not given).
+#   AI: the AI the home screen asks: claude (default), codex, gemini, grok or copilot.
 #
 # One password does everything: it unlocks the encrypted drive when the computer starts
 # (asked on the boot screen), it is the account password, and it opens the carried files.
 # After the drive is unlocked Kūhaku logs in by itself, so it is asked only once.
 # Progress is printed as "STEP n text" and "PCT n" lines for the installer screen.
 set -euo pipefail
-DISK="$1"; USERNAME="$2"; FULLNAME="$3"; MODE="${4:-bypassPermissions}"; ZONE="${5:-UTC}"; HIDE="${6:--}"; ADD="${7:--}"; CARRY="${8:-}"; KEYS="${9:-us}"; LANGUAGE_="${10:-en_US}"; BAR="${11:-claude}"
+DISK="$1"; USERNAME="$2"; FULLNAME="$3"; MODE="${4:-bypassPermissions}"; ZONE="${5:-UTC}"; HIDE="${6:--}"; ADD="${7:--}"; CARRY="${8:-}"; KEYS="${9:-us}"; LANGUAGE_="${10:-en_US}"; BAR="${11:-claude}"; HOME_AI="${12:-claude}"
 [ "$CARRY" = - ] && CARRY=""
 IFS= read -r PASS
 T=/target
@@ -39,6 +40,7 @@ say "Disk $DISK: $(lsblk -dno MODEL,SIZE "$DISK" | xargs)"
 [[ "$LANGUAGE_" =~ ^[a-z]{2,3}_[A-Z]{2}$ ]] || LANGUAGE_=en_US
 XKB_LAYOUT="${KEYS%%:*}"; XKB_VARIANT=""; [[ "$KEYS" == *:* ]] && XKB_VARIANT="${KEYS#*:}"
 case "$MODE" in bypassPermissions|acceptEdits) ;; *) fail "unknown mode $MODE" ;; esac
+case "$HOME_AI" in claude|codex|gemini|grok|copilot) ;; *) HOME_AI=claude ;; esac
 [[ "$FULLNAME" != *[:$'\n']* ]] || fail "the name cannot contain a colon"
 # Only names from the installer's lists.
 OURS="tsukuru tegami miru notes kansei"
@@ -161,6 +163,8 @@ chroot "$T" useradd -m -s /bin/bash -c "$FULLNAME" -G sudo,audio,video,netdev,pl
 printf '%s:%s\n' "$USERNAME" "$PASS" | chroot "$T" chpasswd
 # How freely Claude may work, as chosen in the installer (read by kuhaku-setup-user at first login).
 mkdir -p "$T/etc/kuhaku"; echo "$MODE" > "$T/etc/kuhaku/permission-mode"
+# The AI the home screen asks; Kūhaku fetches it and opens its sign-in at the first start.
+echo "$HOME_AI" > "$T/etc/kuhaku/home-ai"
 # Programs chosen in the installer: Kūhaku's own left out are hidden at first login (kuhaku-setup-user);
 # the others' are fetched once online by kuhaku-programs.service (the Claude app by its own service).
 say "Programs: hidden ${HIDE:-none}; to fetch ${ADD:-none}"

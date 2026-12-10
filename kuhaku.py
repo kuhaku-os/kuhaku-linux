@@ -34,6 +34,7 @@ import jobs
 import kuhaku_gtk
 import kuhaku_paste  # pasting from an empty clipboard crashed WebKitGTK 3
 import kuhaku_pick
+import kuhaku_system
 from kuhaku_claude import ClaudeJobs
 from kuhaku_config import (
     CONFIG_DIR,
@@ -48,7 +49,7 @@ from kuhaku_config import (
 )
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from kuhaku_panels import Panels
-from kuhaku_settings import Settings, bar_ai, welcome_due
+from kuhaku_settings import AI_TOOLS, Settings, bar_ai, welcome_due
 from kuhaku_sun import is_night  # night follows the sun
 from kuhaku_system import (
     OPENERS,
@@ -274,6 +275,30 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             self.js("focusInput()")
             if welcome_due(self.state):
                 self.js("openPage('welcome')")  # the first start, for those who skipped the installer
+            self.home_ai_from_installer()
+
+    def home_ai_from_installer(self):
+        """The AI chosen in the installer for the home screen (other than Claude): once, at the first start,
+        it becomes the home screen's choice (used from the moment it is signed in) and, once online,
+        its command line is fetched and its sign-in opens."""
+        try:
+            kind = Path("/etc/kuhaku/home-ai").read_text().strip()
+        except OSError:
+            return
+        if kind not in AI_TOOLS or self.state.get("home_ai_set"):
+            return
+        self.state["home_ai_set"] = True
+        self.save_state()
+        accounts.set_for("home", accounts.ensure(accounts.active()["set"], kind))
+
+        def online():
+            for _ in range(720):  # up to an hour, waiting for Wi‑Fi
+                if "full" in kuhaku_system.run(["nmcli", "-t", "networking", "connectivity"])[1]:
+                    GLib.idle_add(lambda: self.get_ai(kind) and False)
+                    return
+                time.sleep(5)
+
+        threading.Thread(target=online, daemon=True).start()
 
     def js(self, code):
         self.view.evaluate_javascript(code, -1, None, None, None, None, None)

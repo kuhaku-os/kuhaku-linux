@@ -11,6 +11,8 @@ Unattended-Upgrade::Origins-Pattern {
         "origin=Debian Backports,codename=${distro_codename}-backports,label=Debian Backports";
         // Kūhaku itself (sources.list.d/kuhaku.sources)
         "origin=Kuhaku,label=Kuhaku";
+        // The Claude desktop app (sources.list.d/claude-desktop.list, when present)
+        "site=downloads.claude.ai,label=Anthropic";
 };
 Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
 Unattended-Upgrade::Automatic-Reboot "false";

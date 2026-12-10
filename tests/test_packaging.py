@@ -23,6 +23,7 @@ class UpdateSource(unittest.TestCase):
     def test_kuhaku_updates_install_by_themselves(self):
         conf = (PKG / "etc/apt/apt.conf.d/52kuhaku-unattended").read_text()
         self.assertIn('"origin=Kuhaku,label=Kuhaku";', conf)
+        self.assertIn('"site=downloads.claude.ai,label=Anthropic";', conf)
         repo = (ROOT / "os/apt-repo.sh").read_text()
         self.assertIn("Release::Origin=Kuhaku", repo)
         self.assertIn("Release::Label=Kuhaku", repo)

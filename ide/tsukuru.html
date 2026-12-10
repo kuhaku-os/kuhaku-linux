@@ -717,6 +717,8 @@ function aiMenu(kind, anchor) {
 $('me').onclick = () => { if (S.root && S.builders.length > 1) aiMenu('default', $('me')); };
 $('aiMenu').onclick = (e) => {
   const m = $('aiMenu'), o = e.target.closest('[data-b]'), def = e.target.closest('[data-def]'), mo = e.target.closest('[data-m]');
+  const w = e.target.closest('[data-w]');
+  if (w) { m.hidden = true; return send({ type: w.dataset.w }); }
   if (mo) { m.hidden = true; return send({ type: 'setModel', root: S.root, model: mo.dataset.m }); }
   if (def) { m.hidden = true; return send({ type: 'setBuilder', root: S.root, id: def.dataset.def }); }
   if (!o) return;
@@ -727,6 +729,17 @@ $('aiMenu').onclick = (e) => {
   if (o.dataset.b !== defOf().id) send({ type: 'setBuilder', root: S.root, id: o.dataset.b, quiet: true });
 };
 document.addEventListener('mousedown', (e) => { if (!$('aiMenu').hidden && !e.target.closest('#aiMenu, #aiChip, #me, #model')) $('aiMenu').hidden = true; }, true);
+// Right-click on a top bar (where a window's title would be): minimize or quit, as on any title bar.
+document.addEventListener('contextmenu', (e) => {
+  if (!e.target.closest('.head') || e.target.closest('button, input, textarea, .vtabs')) return;
+  e.preventDefault();
+  const m = $('aiMenu');
+  m.dataset.kind = 'window';
+  m.innerHTML = '<div class="o" data-w="minimize">Minimize</div><div class="o" data-w="quit">Quit Tsukuru<span class="tag">Ctrl Q</span></div>';
+  m.hidden = false;
+  m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - m.offsetWidth - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - m.offsetHeight - 8)) + 'px';
+});
 function pickBuilder(id) { const b = bOf(id); if (!b) return; S.pick = id; S.agent = b.agent; drawAgent(); drawSend(); }
 window.builderSet = (d) => { S.defOf[d.root] = d.id; drawMe(); drawAgent(); if (d.root === S.root && !d.quiet) toast(`${S.name} builds with ${bOf(d.id).label}`); };
 // The Claude model a project builds with: Claude Code's own choice, or Fable, Opus, Sonnet or Haiku.

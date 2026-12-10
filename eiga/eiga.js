@@ -423,6 +423,8 @@ document.addEventListener('click', (e) => {
     case 'assist': return toggleAssist();
     case 'assistsend': return askHelper();
     case 'assistforget': return send({ do: 'assist_forget' });
+    case 'assistpics': return send({ do: 'assist_pictures' });
+    case 'assistunpic': return send({ do: 'assist_picture_drop', file: ds.file });
     case 'tell': { const t = $('tellText'); if (!t.value.trim()) return; send({ do: 'assist', text: ds.prefix + t.value, screen }); t.value = ''; return openAssist(); }
     case 'kitadd': { const n = $('kitName'); if (!n.value.trim()) return; send({ do: 'kit_add', kind: $('kitKind').value, name: n.value }); n.value = ''; return; }
     case 'kitremove': return send({ do: 'kit_remove', name: ds.name });
@@ -858,7 +860,7 @@ function drawSetup() {
     left = `<h1>What you film with</h1><p class="lead">Cameras, microphones, lights, stands. Eiga and Claude remember it and use it when they advise you. Add things one by one, or just tell Claude what you have.</p>
       <div class="addrow"><select class="pick" id="kitKind">${['camera', 'microphone', 'light', 'stand', 'other'].map((k) => `<option>${k}</option>`).join('')}</select><input class="field" id="kitName" placeholder="e.g. Rode Wireless GO, two LED panels"><button class="quiet" data-do="kitadd">Add</button></div>
       ${tellClaude('I have a Sony ZV-E10, a Rode clip-on mic, a ring light and a small softbox…', 'Add this to my kit: ')}`;
-    right = '<div id="kitList"></div>';
+    right = '<div id="kitList"></div><div id="kitPics"></div>';
   } else if (step === 1) {
     left = `<h1>Where you film</h1><p class="lead">A place remembers its camera, microphone and level, so next time you just choose it. Describe it: windows, lamps, noise, what is behind you.</p>
       <input class="field" id="placeName" placeholder="Name, e.g. Desk at home">
@@ -963,18 +965,23 @@ function drawKitLists() {
     }).join('');
     kl.innerHTML = groups || '<div class="dim" style="font-size:14px;line-height:1.6">Nothing yet. Only the laptop’s camera and microphones are known.</div>';
   }
+  const kp = $('kitPics');
+  if (kp && K.kit_pictures && !(kp.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) kp.innerHTML = placePhotos(K.kit_pictures);
   const pl = $('placeList');
   if (pl && !(pl.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) {
     pl.innerHTML = K.places.length ? `<ul class="kit">${K.places.map((p) => `<li class="${p.name === K.place ? 'cur' : ''}"><span>${esc(p.name)}${p.name === K.place ? ' <span class="dim">· in use</span>' : ''}${p.note ? `<br><span class="dim">${esc(p.note)}</span>` : ''}</span>
       <span style="white-space:nowrap">${p.name === K.place ? '' : `<button class="link" data-do="placeuse" data-name="${esc(p.name)}">Use</button> · `}<button class="link" data-do="placeremove" data-name="${esc(p.name)}">Remove</button></span></li>`).join('')}</ul>
       ${placePhotos(K.places.find((p) => p.name === K.place))}`
-      : '<div class="dim" style="font-size:14px;line-height:1.6">No places yet. Keep one on the left, then add pictures of it.</div>';
+      : placePhotos({ name: '', photos: [] });
   }
 }
 
 function placePhotos(p) {
   if (!p) return '';
   const n = esc(p.name);
+  const title = p.name === 'Your kit' ? 'Pictures of your kit' : p.name ? `Pictures of ${n}` : 'Pictures of where you film';
+  const help = p.name === 'Your kit' ? 'Photograph your camera, mics and lights (labels help), and say what each is. Claude checks them against the list.'
+    : 'Show the room and your kit in it, and say on each picture what is there. Claude checks it against your kit list.';
   const photos = (p.photos || []).map((ph, i) => `<figure class="ph"><img src="${ph.url}" alt=""><span class="n">${i + 1}</span>
       <input class="field" data-phnote="${esc(ph.file)}" data-place="${n}" value="${esc(ph.note)}" placeholder="What is here, e.g. Godox SL60 on the left">
       <button class="link" data-do="phremove" data-place="${n}" data-file="${esc(ph.file)}">Remove</button></figure>`).join('');
@@ -988,10 +995,10 @@ function placePhotos(p) {
     : c && c.error ? `<p class="v-Redo" style="font-size:13.5px">${esc(c.error)}</p>`
     : c ? `<div class="check"><p>${esc(c.summary)}</p>${kit ? `<ul class="kit">${kit}</ul>` : ''}${c.advice ? `<label class="k">Before you film</label><p>${esc(c.advice)}</p>` : ''}
         ${(c.photos || []).length ? `<p class="dim" style="font-size:12.5px">${c.photos.map((x) => `${x.n}: ${esc(x.seen)}`).join(' · ')}</p>` : ''}<p class="dim" style="font-size:12px">Checked ${esc(c.at || '')}</p></div>` : '';
-  return `<label class="k">Pictures of ${n}</label>
-    <p class="dim" style="font-size:13px;line-height:1.5;margin:0 0 12px">Show the room and your kit, and say on each picture what is in it. Claude checks it against your kit list.</p>
+  return `<label class="k">${title}</label>
+    <p class="dim" style="font-size:13px;line-height:1.5;margin:0 0 12px">${help}</p>
     <div class="phs">${photos}</div>
-    <div style="display:flex;gap:18px;margin-top:12px;flex-wrap:wrap"><button class="link" data-do="phadd" data-place="${n}">Add pictures</button><button class="link" data-do="phcam" data-place="${n}">From the camera</button><button class="link" data-do="phphone" data-place="${n}">From the iPhone</button></div>
+    <div style="display:flex;gap:18px;margin-top:12px;flex-wrap:wrap;align-items:center"><button class="${(p.photos || []).length ? 'quiet' : 'act'}" data-do="phadd" data-place="${n}">Add pictures…</button><button class="quiet" data-do="phcam" data-place="${n}">Take one with the camera</button><button class="quiet" data-do="phphone" data-place="${n}">From the iPhone</button></div>
     ${(p.photos || []).length ? `<div style="margin-top:18px"><button class="act" data-do="placecheck" data-place="${n}"${p.checking ? ' disabled' : ''}>${c ? 'Check again with Claude' : 'Check with Claude'}</button></div>` : ''}
     ${result}`;
 }
@@ -1016,17 +1023,17 @@ const HINTS = { films: 'Ask anything: “What do I need for a good talking-head 
 function drawAssist() {
   const box = $('assist');
   const draft = $('assistText')?.value || '';
-  const msgs = A.chat.map((c) => `<div class="m ${c.who === 'claude' ? 'claude' : ''}"><b>${c.who === 'claude' ? 'Claude' : 'You'}</b>${esc(c.text)}</div>`).join('')
+  const msgs = A.chat.map((c) => `<div class="m ${c.who === 'claude' ? 'claude' : ''}"><b>${c.who === 'claude' ? 'Claude' : 'You'}</b>${(c.pictures || []).length ? `<div class="mpics">${c.pictures.map((u) => `<img src="${u}" alt="">`).join('')}</div>` : ''}${esc(c.text)}</div>`).join('')
     || '<div class="dim">I can see what screen you are on, your kit, your places, the camera and microphone, the sound right now and the open film. Ask, or tell me to switch something.</div>';
   box.innerHTML = `<div class="askhead"><h2>Claude</h2><span class="grow"></span>${A.chat.length ? '<button class="link" data-do="assistforget">Clear</button><span class="dim" style="margin:0 8px">·</span>' : ''}<button class="link" data-do="assist">Close</button></div>
     <div class="msgs" id="assistMsgs">${msgs}${A.busy ? '<div class="busy"><span class="pulse"></span>Thinking…</div>' : ''}</div>
-    <div class="ask"><textarea class="askbox" id="assistText" rows="3" placeholder="${esc(HINTS[screen] || 'Ask Claude')}"></textarea>
-    <div style="display:flex;gap:14px;margin-top:10px;align-items:center"><span class="grow"></span><span class="dim" style="font-size:12px">Enter</span><button class="act" data-do="assistsend"${A.busy ? ' disabled' : ''}>Ask</button></div></div>`;
+    <div class="ask">${(A.pending || []).length ? `<div class="mpics pend">${A.pending.map((p) => `<span><img src="${p.url}" alt=""><button class="link" data-do="assistunpic" data-file="${esc(p.file)}">×</button></span>`).join('')}</div>` : ''}<textarea class="askbox" id="assistText" rows="3" placeholder="${esc(HINTS[screen] || 'Ask Claude')}"></textarea>
+    <div style="display:flex;gap:14px;margin-top:10px;align-items:center"><button class="quiet" data-do="assistpics">Add pictures…</button><span class="grow"></span><span class="dim" style="font-size:12px">Enter</span><button class="act" data-do="assistsend"${A.busy ? ' disabled' : ''}>Ask</button></div></div>`;
   $('assistText').value = draft;
   $('assistMsgs').scrollTop = 1e9;
 }
 function askHelper() {
-  const t = $('assistText'); if (!t || !t.value.trim() || A.busy) return;
+  const t = $('assistText'); if (!t || (!t.value.trim() && !(A.pending || []).length) || A.busy) return;
   send({ do: 'assist', text: t.value, screen }); t.value = '';
 }
 document.addEventListener('keydown', (e) => {

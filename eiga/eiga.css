@@ -280,3 +280,28 @@ body.recording .prompter .recdot { background:#e0301e; }
 .setup .sdl dt { color:var(--muted); } .setup .sdl dd { margin:0; }
 .setup .advice1 { font-size:14px; line-height:1.55; }
 .setup .phoneline { font-size:14px; margin-top:22px; line-height:1.6; }
+
+/* Claude, on every screen */
+.assist { position:fixed; top:0; right:0; bottom:0; width:380px; z-index:12; background:var(--panel);
+          box-shadow:-1px 0 0 var(--line); display:flex; flex-direction:column; }
+.assist .askhead { display:flex; align-items:baseline; padding:28px 28px 0; font-size:12.5px; }
+.assist .askhead h2 { font-size:15px; font-weight:400; margin:0; }
+.assist .msgs { flex:1; overflow:auto; padding:18px 28px 12px; font-size:13.5px; line-height:1.6; }
+.assist .m { margin-bottom:18px; white-space:pre-wrap; }
+.assist .m b { display:block; font-weight:400; font-size:12px; color:var(--muted); margin-bottom:3px; }
+.assist .m.claude b { color:var(--accent); }
+.assist .ask { padding:14px 28px 22px; box-shadow:0 -1px 0 var(--faint); }
+.assist .busy { font-size:13px; color:var(--muted); display:flex; gap:10px; align-items:center; }
+body.assisting main { right:380px; }
+.assistfab { position:fixed; right:28px; bottom:24px; z-index:11; border:1px solid var(--line); background:var(--bg);
+             color:var(--fg); font-size:13px; padding:9px 16px; cursor:pointer; }
+.assistfab:hover { border-color:var(--fg); }
+
+/* kit, places, level */
+.addrow { display:flex; gap:14px; align-items:flex-end; margin-top:18px; }
+.addrow select { width:130px; }
+ul.kit { list-style:none; margin:0; padding:0; font-size:14px; }
+ul.kit li { display:flex; justify-content:space-between; gap:14px; padding:10px 0; box-shadow:0 1px 0 var(--faint); line-height:1.5; }
+ul.kit li.cur { box-shadow:inset 2px 0 0 var(--accent), 0 1px 0 var(--faint); padding-left:12px; }
+.gainrow { display:flex; gap:14px; align-items:center; }
+.gainrow input[type=range] { flex:1; accent-color:var(--fg); }

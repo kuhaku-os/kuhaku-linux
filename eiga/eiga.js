@@ -68,6 +68,7 @@ function draw() {
   if (screen !== 'script') ui.scriptDrawn = false;
   if (screen !== 'film' && ui.filmOn) { ui.filmOn = false; send({ do: 'film_close' }); }
   if (screen !== 'setup') ui.setupDrawn = false;
+  $('assistFab').hidden = inFilm || !$('assist').hidden;
   ({ setup: drawSetup, films: drawFilms, new: drawNew, script: drawScript, takes: drawTakes, film: drawFilm, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
 }
 
@@ -88,6 +89,7 @@ function drawNew() {
     <h1>New film</h1><p class="lead">Bring in the takes you filmed; Claude cuts from them and you review.</p>
     <label class="k">Name</label><input class="field" id="nName" placeholder="What the film is called" value="${esc(n.name || '')}">
     <label class="k">What it is for, and who it is for</label><textarea class="field" id="nPurpose" rows="2" placeholder="A launch film for people who …">${esc(n.purpose || '')}</textarea>
+    <label class="k">Where you film</label><select class="pick" id="nPlace"><option value="">${K.places.length ? 'Choose later' : 'No places yet: set them up from Films'}</option>${K.places.map((p) => `<option${p.name === (n.place ?? K.place) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
     <label class="k">Length of the film</label>
     <div class="opts">${opt('len', 'any', 'Don’t mind')}${opt('len', 'about', 'About')}${opt('len', 'between', 'Between')}</div>
     <div class="opts" style="margin-top:16px;${L.mode === 'any' ? 'display:none' : ''}">
@@ -404,15 +406,25 @@ document.addEventListener('click', (e) => {
     case 'create': {
       keepNewFields(false);
       const n = ui.newFilm;
-      return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length, footage: true });
+      return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length, place: $('nPlace')?.value || '', footage: true });
     }
     case 'createscript': {
       keepNewFields(false);
       const n = ui.newFilm;
-      return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length });
+      return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length, place: $('nPlace')?.value || '' });
     }
     case 'prompter': return openPrompter();
     case 'setup': return send({ do: 'setup_open' });
+    case 'assist': return toggleAssist();
+    case 'assistsend': return askHelper();
+    case 'assistforget': return send({ do: 'assist_forget' });
+    case 'tell': { const t = $('tellText'); if (!t.value.trim()) return; send({ do: 'assist', text: ds.prefix + t.value, screen }); t.value = ''; return openAssist(); }
+    case 'kitadd': { const n = $('kitName'); if (!n.value.trim()) return; send({ do: 'kit_add', kind: $('kitKind').value, name: n.value }); n.value = ''; return; }
+    case 'kitremove': return send({ do: 'kit_remove', name: ds.name });
+    case 'placesave': { const n = $('placeName'); if (!n.value.trim()) return; send({ do: 'place_save', name: n.value, note: $('placeNote').value }); n.value = ''; $('placeNote').value = ''; return; }
+    case 'placeuse': return send({ do: 'place_use', name: ds.name });
+    case 'placeremove': return send({ do: 'place_remove', name: ds.name });
+    case 'gainauto': return send({ do: 'gain_auto' });
     case 'setupnext': ui.step = Math.min(SETUP_STEPS.length - 1, ui.step + 1); ui.setupDrawn = false; return draw();
     case 'setupback': ui.step = Math.max(0, ui.step - 1); ui.setupDrawn = false; return draw();
     case 'setupskip': return send({ do: 'setup_close' });
@@ -460,6 +472,9 @@ document.addEventListener('change', (e) => {
     else send({ do: 'music_set', shot: +e.target.dataset.shot, track: e.target.value });
     return;
   }
+  if (e.target.id === 'placePick') { if (e.target.value === '__new__') return send({ do: 'setup_open' }); send({ do: 'place_use', name: e.target.value }); return; }
+  if (e.target.id === 'nPlace') { ui.newFilm.place = e.target.value; return; }
+  if (e.target.id === 'gain') { send({ do: 'gain', value: +e.target.value }); return; }
   if (e.target.id === 'setupCam') { S.camera = e.target.value; ui.light = null; drawLight(); send({ do: 'setup_device', camera: e.target.value }); return; }
   if (e.target.id === 'setupMic') { S.mic = e.target.value; send({ do: 'setup_device', mic: e.target.value }); return; }
   if (e.target.id === 'camPick') { send({ do: 'film_device', camera: e.target.value }); return; }
@@ -502,6 +517,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing()) return;
+  if ((e.key === 'c' || e.key === 'C') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); return toggleAssist(); }
   if (screen === 'film') {
     if (e.key === 'r' || e.key === 'R') { e.preventDefault(); return send({ do: (F.recording && F.recording.take && !ui.stopping) ? 'film_stop' : 'film_record' }); }
     if (e.key === 'm' || e.key === 'M') return send({ do: 'film_marker' });
@@ -688,8 +704,10 @@ function drawFilm() {
         <img id="phonePic" class="phonepic" alt="" hidden></div>
       <div class="controls"><button class="act rec" id="recBtn" data-do="rec">Record (R)</button><button class="quiet" data-do="marker">Mark a moment (M)</button>${(F.script || '').trim() ? '<button class="quiet" data-do="prompter">Prompter (P)</button>' : ''}<span id="recWhat" class="dim"></span><span class="grow"></span><button class="link" data-do="fullview">Full view (F)</button></div>
     </div><div class="side">
-      <label class="k" style="margin-top:0">Camera</label><select class="pick" id="camPick">${camOpts}</select>
+      <label class="k" style="margin-top:0">Where</label><select class="pick" id="placePick"><option value="">${K.places.length ? 'No place chosen' : 'No places yet'}</option>${K.places.map((p) => `<option${p.name === K.place ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="__new__">Set up a new place…</option></select>
+      <label class="k">Camera</label><select class="pick" id="camPick">${camOpts}</select>
       <label class="k">Microphone</label><select class="pick" id="micPick">${micOpts}</select>
+      ${gainHtml()}
       <label class="k">iPhone, a second angle</label><div id="phoneState" style="font-size:13px;line-height:1.5" class="dim">…</div>
       <label class="k">Sound</label><div class="meter"><i id="meter"></i></div>
       <dl><dt>Peak</dt><dd class="num" id="peak">–</dd><dt>Voice over room</dt><dd class="num" id="gap">–</dd></dl>
@@ -804,7 +822,7 @@ function prompterKey(e) {
 }
 
 // --- the setup assistant ---------------------------------------------------------------------------
-const SETUP_STEPS = ['Camera', 'Light', 'Microphone', 'iPhone', 'Prompter'];
+const SETUP_STEPS = ['Your kit', 'Where you film', 'Camera', 'Light', 'Microphone', 'iPhone', 'Prompter'];
 const SAMPLE = 'This is how the prompter reads.\n\nThe words move up by themselves while you talk.\n\nSpace starts and stops them. The arrows up and down change the speed; plus and minus change the size.\n\nRead along the red line, and look into the camera now and then.\n\nWhen it feels right, press Escape.';
 let S = null, setupLast = null;
 window.showSetup = (d) => { S = d; const k = d.prompter || {}; P.size = k.size || P.size; P.speed = k.speed || P.speed; P.opened = true; ui.step = 0; ui.light = null; screen = 'setup'; F = null; ui.setupDrawn = false; draw(); };
@@ -822,24 +840,37 @@ function drawSetup() {
   const pic = '<div class="viewer"><img id="sPreview" alt="" hidden><div class="dim" id="sNoCam">No camera picture.</div></div>';
   let left = '', right = '';
   if (step === 0) {
+    left = `<h1>What you film with</h1><p class="lead">Cameras, microphones, lights, stands. Eiga and Claude remember it and use it when they advise you. Add things one by one, or just tell Claude what you have.</p>
+      <div class="addrow"><select class="pick" id="kitKind">${['camera', 'microphone', 'light', 'stand', 'other'].map((k) => `<option>${k}</option>`).join('')}</select><input class="field" id="kitName" placeholder="e.g. Rode Wireless GO, two LED panels"><button class="quiet" data-do="kitadd">Add</button></div>
+      ${tellClaude('I have a Sony ZV-E10, a Rode clip-on mic, a ring light and a small softbox…', 'Add this to my kit: ')}`;
+    right = '<div id="kitList"></div>';
+  } else if (step === 1) {
+    left = `<h1>Where you film</h1><p class="lead">A place remembers its camera, microphone and level, so next time you just choose it. Describe it: windows, lamps, noise, what is behind you.</p>
+      <input class="field" id="placeName" placeholder="Name, e.g. Desk at home">
+      <textarea class="field" id="placeNote" rows="3" placeholder="Window on my left, white wall behind me, a bit of street noise"></textarea>
+      <div style="margin-top:14px"><button class="quiet" data-do="placesave">Keep this place</button></div>
+      ${tellClaude('I film at my desk, window to the left, bookshelf behind me…', 'Make this my filming place: ')}`;
+    right = '<div id="placeList"></div>';
+  } else if (step === 2) {
     left = `<h1>Your camera</h1><p class="lead">Choose what films you. A webcam or a camera in USB mode shows here and Eiga records it. A camera that records to its own card works too: you bring the files in after.</p>
       <label class="k">Camera</label><select class="pick" id="setupCam">${camOpts}</select>
       <p class="dim tip">Put it at eye height, about an arm and a half away. Eyes about a third down from the top, a little room above your head.</p>`;
     right = pic;
-  } else if (step === 1) {
+  } else if (step === 3) {
     left = `<h1>Light</h1><p class="lead">Sit where you will film, then let Eiga look.</p>
       <p class="dim tip">The best light is in front of you: face a window, or put a lamp beside the camera. A window behind you makes your face dark.</p>
       <button class="act" data-do="setuplight" style="margin-top:18px">Check the light</button><div id="lightOut" class="lightout"></div>`;
     right = pic;
-  } else if (step === 2) {
+  } else if (step === 4) {
     left = `<h1>Microphone</h1><p class="lead">Choose the microphone, stay quiet for a few seconds, then read the line below aloud, as you will talk in the film.</p>
       <label class="k">Microphone</label><select class="pick" id="setupMic">${micOpts}</select>
-      <p class="dim tip">The laptop’s own microphones hear the room too. A clip-on or USB mic close to your mouth sounds much better; it shows up here under its own name when you plug it in.</p>`;
+      ${gainHtml()}
+      <p class="dim tip">Talk, then “Set the level for me”: it aims your loudest words at about −12 dBFS. The laptop’s own microphones hear the room too. A clip-on or USB mic close to your mouth sounds much better; it shows up here under its own name when you plug it in.</p>`;
     right = `<div class="readme">“Hello, this is a short test. I’m sitting where I will film, and I’m talking the way I’ll talk in the video.”</div>
       <label class="k">Level</label><div class="meter"><i id="sMeter"></i></div>
       <dl class="sdl"><dt>Peak</dt><dd class="num" id="sPeak">–</dd><dt>Voice over room</dt><dd class="num" id="sGap">–</dd></dl>
       <div id="sAdvice" class="advice1"></div>`;
-  } else if (step === 3) {
+  } else if (step === 5) {
     left = `<h1>iPhone, a second angle</h1><p class="lead">Optional. The iPhone can film from another side at the same time; Eiga starts and stops it with the laptop.</p>
       <p class="dim tip">On the iPhone, open the camera page in Safari and turn the camera on. Put it on a stand to the side of you.</p><div id="sPhone" class="phoneline"></div>`;
     right = '<div class="viewer"><img id="sPhonePic" alt="" hidden><div class="dim" id="sNoPhone">Not connected. You can skip this.</div></div>';
@@ -855,7 +886,8 @@ function drawSetup() {
     <div class="cols2"><div>${left}</div><div>${right}</div></div>
     <div class="foot">${step ? '<button class="quiet" data-do="setupback">Back</button>' : ''}<span class="grow"></span>
       ${last ? '<button class="act" data-do="setupdone">Done</button>' : '<button class="act" data-do="setupnext">Next</button>'}</div></div>`;
-  if (step === 1) drawLight();
+  if (step === 3) drawLight();
+  drawKitLists();
   liveSetup();
 }
 function drawLight() {
@@ -887,3 +919,75 @@ function liveSetup() {
     $('sPhonePic').hidden = !p.phone; $('sNoPhone').hidden = !!p.phone;
   }
 }
+
+// --- kit, places and the level ------------------------------------------------------------------
+let K = { kit: [], places: [], place: '', gain: null, devices: {} };
+window.showKit = (d) => {
+  K = d;
+  drawKitLists();
+  const g = $('gain');
+  if (g && d.gain != null && document.activeElement !== g) { g.value = d.gain; $('gainVal').textContent = d.gain + ' %'; }
+  if (screen === 'film' && $('placePick') && !typing()) drawFilm();
+};
+function gainHtml() {
+  const g = K.gain;
+  return `<label class="k">Level</label><div class="gainrow"><input type="range" id="gain" min="5" max="150" step="1" value="${g ?? 100}"${g == null ? ' disabled' : ''}><span class="num" id="gainVal">${g == null ? '–' : g + ' %'}</span></div>
+    <button class="link" data-do="gainauto" style="margin-top:8px">Set the level for me</button>`;
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'gain') $('gainVal').textContent = e.target.value + ' %'; });
+function tellClaude(example, prefix) {
+  return `<label class="k">Or tell Claude</label><textarea class="askbox" id="tellText" rows="3" placeholder="${esc(example)}"></textarea>
+    <div style="margin-top:10px"><button class="act" data-do="tell" data-prefix="${esc(prefix)}">Tell Claude</button></div>`;
+}
+function drawKitLists() {
+  const kl = $('kitList');
+  if (kl) {
+    const groups = ['camera', 'microphone', 'light', 'stand', 'other'].map((k) => {
+      const items = K.kit.filter((x) => x.kind === k);
+      return items.length ? `<label class="k">${k === 'other' ? 'Other' : k[0].toUpperCase() + k.slice(1) + 's'}</label><ul class="kit">${items.map((x) => `<li><span>${esc(x.name)}${x.note ? ` <span class="dim">· ${esc(x.note)}</span>` : ''}</span><button class="link" data-do="kitremove" data-name="${esc(x.name)}">Remove</button></li>`).join('')}</ul>` : '';
+    }).join('');
+    kl.innerHTML = groups || '<div class="dim" style="font-size:14px;line-height:1.6">Nothing yet. Only the laptop’s camera and microphones are known.</div>';
+  }
+  const pl = $('placeList');
+  if (pl) {
+    pl.innerHTML = K.places.length ? `<ul class="kit">${K.places.map((p) => `<li class="${p.name === K.place ? 'cur' : ''}"><span>${esc(p.name)}${p.name === K.place ? ' <span class="dim">· in use</span>' : ''}${p.note ? `<br><span class="dim">${esc(p.note)}</span>` : ''}</span>
+      <span style="white-space:nowrap">${p.name === K.place ? '' : `<button class="link" data-do="placeuse" data-name="${esc(p.name)}">Use</button> · `}<button class="link" data-do="placeremove" data-name="${esc(p.name)}">Remove</button></span></li>`).join('')}</ul>`
+      : '<div class="dim" style="font-size:14px;line-height:1.6">No places yet.</div>';
+  }
+}
+
+// --- Claude, on every screen ------------------------------------------------------------------------
+let A = { chat: [], busy: false };
+window.showAssist = (d) => { A = d; if (!$('assist').hidden) drawAssist(); };
+window.goTo = (d) => {
+  const go = d.screen;
+  if (F && ['script', 'film', 'takes', 'cut', 'review', 'finish', 'publish'].includes(go) && !document.querySelector(`.rail [data-go="${go}"]`)?.classList.contains('off')) { screen = go; draw(); }
+};
+function openAssist() { $('assist').hidden = false; document.body.classList.add('assisting'); drawAssist(); $('assistFab').hidden = true; setTimeout(() => $('assistText')?.focus(), 30); }
+function toggleAssist() {
+  if ($('assist').hidden) return openAssist();
+  $('assist').hidden = true; document.body.classList.remove('assisting'); draw();
+}
+const HINTS = { films: 'Ask anything: “What do I need for a good talking-head video?”', setup: 'e.g. “I have two LED panels and a Rode mic”', script: 'e.g. “Make the opening punchier”', film: 'e.g. “Switch to the USB mic”, “Is my sound good?”', takes: 'e.g. “Which take is best?”', cut: 'e.g. “What length suits YouTube?”', review: 'e.g. “How do I leave a note?”', finish: 'Ask anything', publish: 'e.g. “Is this title good?”', new: 'e.g. “Help me name this film”' };
+function drawAssist() {
+  const box = $('assist');
+  const draft = $('assistText')?.value || '';
+  const msgs = A.chat.map((c) => `<div class="m ${c.who === 'claude' ? 'claude' : ''}"><b>${c.who === 'claude' ? 'Claude' : 'You'}</b>${esc(c.text)}</div>`).join('')
+    || '<div class="dim">I can see what screen you are on, your kit, your places, the camera and microphone, the sound right now and the open film. Ask, or tell me to switch something.</div>';
+  box.innerHTML = `<div class="askhead"><h2>Claude</h2><span class="grow"></span>${A.chat.length ? '<button class="link" data-do="assistforget">Clear</button><span class="dim" style="margin:0 8px">·</span>' : ''}<button class="link" data-do="assist">Close</button></div>
+    <div class="msgs" id="assistMsgs">${msgs}${A.busy ? '<div class="busy"><span class="pulse"></span>Thinking…</div>' : ''}</div>
+    <div class="ask"><textarea class="askbox" id="assistText" rows="3" placeholder="${esc(HINTS[screen] || 'Ask Claude')}"></textarea>
+    <div style="display:flex;gap:14px;margin-top:10px;align-items:center"><span class="grow"></span><span class="dim" style="font-size:12px">Enter</span><button class="act" data-do="assistsend"${A.busy ? ' disabled' : ''}>Ask</button></div></div>`;
+  $('assistText').value = draft;
+  $('assistMsgs').scrollTop = 1e9;
+}
+function askHelper() {
+  const t = $('assistText'); if (!t || !t.value.trim() || A.busy) return;
+  send({ do: 'assist', text: t.value, screen }); t.value = '';
+}
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'assistText') {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askHelper(); }
+    if (e.key === 'Escape') { e.preventDefault(); toggleAssist(); }
+  }
+}, true);

@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import claude_accounts as accounts
+from eiga_assist import Assist
 from kuhaku_log import report
 
 HERE = Path(__file__).resolve().parent
@@ -298,7 +299,7 @@ def on_drive(p):
 # --- the studio -------------------------------------------------------------------------------
 
 
-class Studio:
+class Studio(Assist):
     def __init__(self, host):
         self.host = host
         self.cfg = self.load_cfg()
@@ -313,6 +314,9 @@ class Studio:
         self.phone: dict = {}  # the phone camera page, as the eye last said
         self.setup: subprocess.Popen | None = None  # the filming worker, while the setup assistant is open
         self.setup_cap: dict = {}
+        self.setup_dir = SETUP_DIR
+        self.devices: dict = {}  # cameras and microphones, as last listed
+        self.assist_busy = False
 
     # config -----------------------------------------------------------------------------------
     def load_cfg(self):
@@ -340,6 +344,8 @@ class Studio:
     # messages ---------------------------------------------------------------------------------
     def ready(self):
         self.films()
+        self.push_kit()
+        self.push_assist()
 
     def handle(self, msg):
         kind = msg.get("do")
@@ -381,6 +387,9 @@ class Studio:
             "drafts": [],
             "comments": [],
         }
+        if m.get("place"):
+            meta["place"] = m["place"]
+            self.on_place_use({"name": m["place"]})
         (path / "film.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
         self.open_film(path)
         if m.get("footage"):
@@ -446,6 +455,7 @@ class Studio:
         threading.Thread(target=listed, daemon=True).start()
 
     def setup_devices(self, dev):
+        self.devices = dev
         cams, mics = dev.get("cameras") or [], dev.get("mics") or []
         cam = self.cfg.get("camera")
         if cam is None or (cam and not any(c["dev"] == cam for c in cams)):
@@ -454,7 +464,10 @@ class Studio:
         if not any(m["name"] == mic for m in mics):
             mic = mics[0]["name"] if mics else ""
         self.setup_cap = {"camera": cam, "mic": mic, "seq": 0}
+        self.cfg["camera"], self.cfg["mic"] = cam, mic
+        self.save_cfg()
         self.setup_worker()
+        self.push_kit()
         self.host.js(
             "showSetup",
             {
@@ -494,8 +507,8 @@ class Studio:
     def on_setup_device(self, m):
         for k in ("camera", "mic"):
             if k in m:
-                self.setup_cap[k] = m[k]
-        self.setup_worker()
+                self.switch(k, m[k])
+        self.push_kit()
 
     def on_setup_light(self, _m):
         """Measure the picture (ffmpeg), then let Claude look at it for light and framing."""
@@ -548,11 +561,13 @@ class Studio:
                 "--no-session-persistence",
             ],
             input=(
+                f"What they own: {json.dumps(self.cfg.get('kit', []), ensure_ascii=False)}. "
+                f"Where they film: {json.dumps(self.current_place() or {}, ensure_ascii=False)}. "
                 f"Read the picture {frame}. It is what the camera sees just before one person films themselves "
                 "talking to it. In at most four short plain sentences, say what to change: light on the face "
                 "(window or lamp behind the person, harsh shadows, too dark), the background (clutter, a bright "
                 "window), and framing (eyes about a third from the top, a little room above the head). Say what "
-                "is good too. No lists, no headings."
+                "is good too. Use the lights they own when you suggest light. No lists, no headings."
             ),
             capture_output=True,
             text=True,
@@ -563,8 +578,9 @@ class Studio:
         return (r.stdout or "").strip()[:800]
 
     def on_setup_done(self, m):
-        self.cfg["camera"] = self.setup_cap.get("camera", "")
-        self.cfg["mic"] = self.setup_cap.get("mic", "")
+        p = self.current_place()
+        if p:
+            self.remember_place(p)
         if m.get("prompter"):
             self.cfg["prompter"] = m["prompter"]
         self.cfg["setup_done"] = time.strftime("%Y-%m-%d")
@@ -774,6 +790,7 @@ class Studio:
         threading.Thread(target=listed, daemon=True).start()
 
     def devices_found(self, dev):
+        self.devices = dev
         if not self.film:
             return
         cams, mics = dev.get("cameras") or [], dev.get("mics") or []
@@ -827,12 +844,10 @@ class Studio:
     def on_film_device(self, m):
         if not self.film or self.cap.get("do") == "record":
             return
-        if "camera" in m:
-            self.cap["camera"] = self.cfg["camera"] = m["camera"]
-        if "mic" in m:
-            self.cap["mic"] = self.cfg["mic"] = m["mic"]
-        self.save_cfg()
-        self.start_capture()
+        for k in ("camera", "mic"):
+            if k in m:
+                self.switch(k, m[k])
+        self.push_kit()
 
     def on_film_close(self, _m):
         self.stop_capture()

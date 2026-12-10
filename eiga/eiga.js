@@ -355,9 +355,14 @@ function drawFinish() {
 
 // --- what you do ------------------------------------------------------------------------------
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-trashfilm],[data-deltake],[data-still],[data-title],[data-vis],[data-unrule],[data-go],[data-do],[data-open],[data-take],[data-len],[data-min],[data-max],[data-brief],[data-remove],[data-filter],[data-seek],[data-uncomment],[data-quality],[data-captions],.tl');
+  const el = e.target.closest('[data-step],[data-trashfilm],[data-deltake],[data-still],[data-title],[data-vis],[data-unrule],[data-go],[data-do],[data-open],[data-take],[data-len],[data-min],[data-max],[data-brief],[data-remove],[data-filter],[data-seek],[data-uncomment],[data-quality],[data-captions],.tl');
   if (!el) return;
   const ds = el.dataset;
+  if (ds.step) { ui.step = +ds.step; ui.setupDrawn = false; return draw(); }
+  if (ds.go && el.classList.contains('off')) {
+    const why = { cut: 'Cut opens when a take is ready: film or add footage first.', review: 'Review opens after the first cut.', finish: 'Finish opens after the first cut.', publish: 'Publish opens when the final is rendered.' };
+    return window.toast({ text: why[ds.go] || 'Not yet.' });
+  }
   const was = ui.sure; ui.sure = '';
   if (ds.trashfilm) {
     e.stopPropagation();
@@ -548,6 +553,10 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === 'f' || e.key === 'F') openBig();
     else if (e.key === 'd' || e.key === 'D') { ui.details = !ui.details; drawNotes(currentDraft()); }
     return;
+  }
+  if (screen === 'setup' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    ui.step = Math.max(0, Math.min(SETUP_STEPS.length - 1, (ui.step || 0) + (e.key === 'ArrowRight' ? 1 : -1)));
+    ui.setupDrawn = false; return draw();
   }
   if (e.key === 'Escape' && screen === 'new') { screen = 'films'; draw(); }
 });
@@ -840,7 +849,7 @@ function drawSetup() {
   if (ui.setupDrawn) return liveSetup();
   ui.setupDrawn = true;
   const step = ui.step || 0;
-  const dots = SETUP_STEPS.map((n, i) => `<span class="${i === step ? 'on' : i < step ? 'past' : ''}">${n}</span>`).join('');
+  const dots = SETUP_STEPS.map((n, i) => `<button class="${i === step ? 'on' : i < step ? 'past' : ''}" data-step="${i}">${n}</button>`).join('');
   const camOpts = `<option value="">None: my camera records by itself</option>` + S.cameras.map((c) => `<option value="${esc(c.dev)}"${c.dev === S.camera ? ' selected' : ''}>${esc(c.name)} · ${esc(c.mode)}</option>`).join('');
   const micOpts = S.mics.map((m) => `<option value="${esc(m.name)}"${m.name === S.mic ? ' selected' : ''}>${esc(m.label)}</option>`).join('') || '<option value="">No microphone found</option>';
   const pic = '<div class="viewer"><img id="sPreview" alt="" hidden><div class="dim" id="sNoCam">No camera picture.</div></div>';

@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 CACHE = Path.home() / ".cache" / "kuhaku" / "tsukuru-digests.json"
-VERSION = 1
+VERSION = 3
 
 # Dollars per million tokens: (input, output, cache read). Cache writes cost 1.25x input
 # (five minutes) or 2x input (an hour). The first matching name wins, so longer names come first.
@@ -63,19 +63,31 @@ def price(model, usage):
     return cost * (2 if usage.get("speed") == "fast" else 1) + searches * 0.01
 
 
-def is_ask(e):
-    """A message the person typed (not a tool result, a command echo or a reminder)."""
+def topic(text):
+    """A session's title from what was asked, without the pasted paths and screenshot names."""
+    text = re.sub(r"\S*Screenshot[ _]\d{4}-\d\d-\d\d( at \d[\d.:]*)?\.?(png|jpe?g)?", " ", text)
+    text = re.sub(r"@?(~|/)\S*|\S+\.(png|jpe?g|gif|webp|pdf)\b|https?://\S+", " ", text)
+    text = " ".join(text.split()).strip(" ,.:-")
+    if len(text.split()) < 3:
+        return ""
+    if len(text) > 110:
+        text = text[:110].rsplit(" ", 1)[0].rstrip(" ,.:-") + "…"
+    return text[0].upper() + text[1:]
+
+
+def ask_text(e):
+    """The words of a message the person typed, or "" for a tool result, command echo or reminder."""
     if e.get("isMeta") or e.get("isSidechain"):
-        return False
+        return ""
     content = (e.get("message") or {}).get("content")
     if isinstance(content, str):
         parts = [content]
     else:
         if any(isinstance(c, dict) and c.get("type") == "tool_result" for c in content or []):
-            return False
+            return ""
         parts = [c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
     text = re.sub(r"<system-reminder>.*?</system-reminder>", "", "\n".join(parts), flags=re.S).strip()
-    return bool(text) and not text.startswith(NOT_ASKS)
+    return "" if text.startswith(NOT_ASKS) else text
 
 
 def read(f, d, replies):
@@ -89,8 +101,10 @@ def read(f, d, replies):
             except ValueError:
                 continue
             kind = e.get("type")
-            if kind == "user" and not d["sub"] and is_ask(e):
+            ask = kind == "user" and not d["sub"] and ask_text(e)
+            if ask:
                 d["asks"] += 1
+                d["topic"] = d["topic"] or topic(ask)
             if kind != "assistant":
                 continue
             msg = e.get("message") or {}
@@ -116,7 +130,7 @@ def read(f, d, replies):
 
 def digest(f):
     f = Path(f)
-    d: dict = {"asks": 0, "runs": 0, "helpers": 0, "web": 0, "_files": set(), "sub": False}
+    d: dict = {"asks": 0, "runs": 0, "helpers": 0, "web": 0, "_files": set(), "sub": False, "topic": ""}
     replies: dict = {}
     read(f, d, replies)
     d["sub"] = True
@@ -131,6 +145,7 @@ def digest(f):
         models[model] = models.get(model, 0) + c
     return {
         "asks": d["asks"],
+        "topic": d["topic"],
         "files": len(d["_files"]),
         "runs": d["runs"],
         "helpers": d["helpers"],

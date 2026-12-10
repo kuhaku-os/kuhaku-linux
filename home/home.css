@@ -71,6 +71,10 @@ body.paged .leadsep { opacity:0; }
 .quick svg .hot { stroke:currentColor; transition:stroke .3s; }
 .quick button.on svg .hot { stroke:var(--accent); }
 .quick button.running.on::after { content:none; }
+/* Other companies' apps show their own logos, in one ink, as their owners draw them: never recoloured.
+   Open, the logo turns ink and Kūhaku's red stands under it, apart from the logo. */
+.quick button.logo.on { color:var(--fg); }
+.quick button.logo.on::after { content:''; position:absolute; left:50%; bottom:4px; width:8px; height:1.5px; margin-left:-4px; background:var(--accent); }
 .quick .sep { width:1px; height:18px; background:var(--faint); margin:0 4px; }
 .quick img { width:20px; height:20px; opacity:.7; filter:grayscale(1); transition:opacity .2s, filter .2s; }
 .quick button:hover img { opacity:1; filter:none; }

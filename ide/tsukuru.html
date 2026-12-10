@@ -218,18 +218,22 @@ body.noside main .head { padding-left:14px; }
 .prow.on .pi { display:grid; } .prow .pi:hover { color:var(--fg); background:var(--line); }
 .prow .pi.first { margin-left:4px; }
 .prow.on .st:empty { display:none; } .prow.on .st:empty + .pi { margin-left:auto; }
-.hday { display:flex; align-items:baseline; font-size:11.5px; color:var(--dim); margin:26px 0 6px; letter-spacing:.02em; }
+.hday { display:flex; align-items:baseline; font-size:12.5px; color:var(--muted); margin:34px 0 8px; }
 .hday .sum { margin-left:auto; font-variant-numeric:tabular-nums; }
-.hsum { font-size:13px; color:var(--muted); margin:-6px 0 18px; line-height:1.5; }
 .hrow { display:flex; align-items:center; gap:14px; min-height:40px; padding:0 12px; margin:0 -12px; border-radius:9px; cursor:pointer; }
-.hrow.two { padding:9px 12px; } .hrow .tx { display:flex; flex-direction:column; gap:3px; min-width:0; flex:1; }
-.hrow .did { font-size:12.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.hrow .cost { font-size:12.5px; color:var(--fg2); flex-shrink:0; font-variant-numeric:tabular-nums; }
 .hrow:hover { background:var(--hover); }
 .hrow .t { font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .hrow .w { font-size:12.5px; color:var(--dim); flex-shrink:0; } .hrow .tm { margin-left:auto; font-size:12.5px; color:var(--muted); flex-shrink:0; font-variant-numeric:tabular-nums; }
 .hrow.closed .t { color:var(--muted); }
-.hfind { width:100%; box-sizing:border-box; border:0; outline:none; background:var(--hover); box-shadow:inset 0 0 0 1px var(--line); border-radius:9px; padding:10px 14px; color:var(--fg); font-size:14px; caret-color:var(--accent); }
+.hfind { width:100%; box-sizing:border-box; border:0; border-bottom:1px solid var(--line2); outline:none; background:none; padding:10px 0; color:var(--fg); font:inherit; font-size:15px; font-weight:300; caret-color:var(--accent); }
+.hfind::placeholder { color:var(--muted); }
+.hsum { font-size:12.5px; color:var(--muted); margin:-4px 0 26px; } .hsum span { color:var(--fg2); }
+.hs { display:grid; grid-template-columns:64px 1fr auto; column-gap:18px; align-items:baseline; padding:11px 12px; margin:0 -12px; border-radius:9px; cursor:pointer; }
+.hs:hover { background:var(--hover); }
+.hs .when, .hs .cost { font-size:12.5px; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.hs .t { font-size:15px; font-weight:300; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.hs .did { grid-column:2; font-size:12.5px; color:var(--muted); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hs.closed .t { color:var(--muted); }
 .model { cursor:pointer; border-radius:6px; padding:3px 8px; margin-right:4px; } .model:hover { color:var(--fg); background:var(--hover); }
 .model:empty { display:none; }
 .prow.more { color:var(--muted); }
@@ -892,31 +896,35 @@ function dayGroup(t) {
   if (d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear()) return { name: `Earlier in ${d.toLocaleDateString([], { month: 'long' })}` };
   return { name: d.toLocaleDateString([], { month: 'long', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) }) };
 }
-function money(c) { return !c ? '' : c < 0.01 ? 'under 1¢' : c < 10 ? `$${c.toFixed(2)}` : `$${Math.round(c)}`; }
+// Money as a calm round figure: cents only under a dollar.
+function money(c) { return !c ? '' : c < 0.01 ? '$0' : c < 1 ? `$${c.toFixed(2)}` : `$${Math.round(c)}`; }
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
-// What a session did, in a few words: what was asked, what changed, what ran.
-function didWords(d) {
-  if (!d) return [];
-  const w = [];
+// A first message is often a pasted path or screenshot: the words around it make the better title.
+function histTitle(x) {
+  if (S.names[x.id]) return S.names[x.id];
+  if (x.d && x.d.topic) return x.d.topic;
+  const t = (x.title || '').replace(/@?(~|\/)[^\s]*/g, ' ').replace(/\s+/g, ' ').trim().replace(/…$/, '').trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : 'Session';
+}
+// What came of a session, in two facts at most: what was asked, what changed.
+function didWords(x) {
+  const d = x.d || {}, w = [];
   if (d.asks) w.push(plural(d.asks, 'ask', 'asks'));
-  if (d.files) w.push(`${plural(d.files, 'file', 'files')} changed`);
-  if (d.runs) w.push(plural(d.runs, 'command', 'commands'));
-  if (d.helpers) w.push(plural(d.helpers, 'helper', 'helpers'));
-  if (d.web) w.push(plural(d.web, 'web look', 'web looks'));
-  return w;
+  w.push(d.files ? `${plural(d.files, 'file', 'files')} changed` : 'nothing changed');
+  return w.join(' · ');
 }
 function drawHist() {
   if (S.view !== 'history') return;
-  $('histBig').textContent = `History of ${S.name || ''}`;
+  $('histBig').textContent = S.name || 'History';
   $('histFind').placeholder = 'Find a session';
   if (!S.all) { $('histSum').hidden = true; $('histList').innerHTML = '<div class="hday" style="animation:pulse 2.4s ease-in-out infinite">Reading the sessions</div>'; return; }
   const now = new Date(), cost = (x) => (x.d && x.d.cost) || 0, sum = (l) => l.reduce((a, x) => a + cost(x), 0);
   const mc = sum(S.all.filter((x) => { const d = new Date(x.at * 1000); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); }));
-  const wc = sum(S.all.filter((x) => x.at > Date.now() / 1000 - 7 * 86400));
+  const wc = sum(S.all.filter((x) => x.at > now.getTime() / 1000 - 7 * 86400));
   $('histSum').hidden = !mc && !wc;
-  $('histSum').textContent = `About ${money(wc) || '$0'} in the last seven days and ${money(mc) || '$0'} this month, at API prices. The subscription covers it; the figures show how much each piece of work weighs.`;
+  $('histSum').innerHTML = `<span>Covered by your subscriptions.</span> At API prices ${money(wc) || '$0'} this week, ${money(mc) || '$0'} this month.`;
   const q = $('histFind').value.trim().toLowerCase();
-  const list = S.all.filter((x) => !q || (S.names[x.id] || x.title).toLowerCase().includes(q)).sort((a, b) => b.at - a.at);
+  const list = S.all.filter((x) => !q || histTitle(x).toLowerCase().includes(q)).sort((a, b) => b.at - a.at);
   const groups = [];
   for (const x of list) {
     const g = dayGroup(x.at);
@@ -926,15 +934,13 @@ function drawHist() {
   let h = '';
   for (const g of groups) {
     const gs = sum(g.items);
-    h += `<div class="hday"><span>${esc(g.name)}</span>${gs ? `<span class="sum" title="At API prices">${money(gs)}</span>` : ''}</div>`;
+    h += `<div class="hday"><span>${esc(g.name)}</span>${gs ? `<span class="sum" title="Covered by your subscriptions; this is what it would cost at API prices">${money(gs)}</span>` : ''}</div>`;
     for (const x of g.items) {
-      const d = new Date(x.at * 1000);
-      const when = g.recent ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+      const d = new Date(x.at * 1000), c = cost(x);
+      const when = g.recent ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
       const who = x.acct || (x.agent && x.agent !== 'claude' ? agentName(x.agent) : '');
-      const did = [when].concat(didWords(x.d), who ? [who] : [], x.closed ? ['Closed'] : []).join(' · ');
-      const c = cost(x);
-      const tip = c ? `About ${money(c)} at API prices, ${Math.round((x.d.tokens || 0) / 1000).toLocaleString()}k tokens${x.d.model ? ', ' + x.d.model.replace(/^claude-/, '') : ''}` : '';
-      h += `<div class="hrow two${x.closed ? ' closed' : ''}" data-h="${esc(x.id)}"><div class="tx"><span class="t">${esc(S.names[x.id] || x.title)}</span><span class="did">${esc(did)}</span></div>${c ? `<span class="cost" title="${esc(tip)}">${money(c)}</span>` : ''}</div>`;
+      const tip = [who, c ? `Covered by your subscription; about ${money(c)} at API prices` : '', x.closed ? 'Closed' : ''].filter(Boolean).join('. ');
+      h += `<div class="hs${x.closed ? ' closed' : ''}" data-h="${esc(x.id)}" title="${esc(tip)}"><span class="when">${esc(when)}</span><span class="t">${esc(histTitle(x))}</span><span class="cost">${money(c)}</span><span class="did">${esc(didWords(x))}</span></div>`;
     }
   }
   $('histList').innerHTML = h || `<div class="hday">${q ? 'Nothing found.' : 'No sessions yet.'}</div>`;

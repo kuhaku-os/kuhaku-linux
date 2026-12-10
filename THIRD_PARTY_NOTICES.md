@@ -44,3 +44,9 @@ The install image (`kuhaku-amd64.iso`) is a Debian 13 system with Kūhaku added.
 Software that is **not** in the image: Claude Code and the Claude desktop app are downloaded from Anthropic on the installed computer and are covered by Anthropic's own terms.
 The voice features' engines (faster-whisper for dictation, Piper for speech) and their models are
 likewise installed separately on the computer, each under its own license.
+
+**Other companies' logos.** The OpenAI (ChatGPT), Grok (xAI) and Antigravity (Google) logos on the
+home screen's bar are trademarks of their owners, shown unaltered in one colour only to open those
+companies' own apps; Kūhaku is not affiliated with or endorsed by them. The drawings come from
+Lobe Icons (`@lobehub/icons-static-svg`, MIT). ChatGPT, Grok Build and Antigravity themselves are
+downloaded from their makers on the installed computer and are covered by their makers' terms.

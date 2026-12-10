@@ -35,6 +35,7 @@ FILMS = HOME / "Videos" / "Films"
 MODEL = "opus"  # cutting is judgement: the most capable model
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".avi", ".mts", ".webm", ".mxf"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".aif", ".aiff"}
+SETUP_DIR = HOME / ".cache" / "kuhaku" / "eiga-setup"  # the filming worker's place while setting up
 EYE = "http://127.0.0.1:8770"  # Kūhaku's eye: the phone's camera page
 EYE_PASS = HOME / ".local/state/kuhaku/eye/ask.pass"
 MUSIC_DIR = HOME / "Music" / "Eiga"
@@ -252,6 +253,32 @@ def take_name(path):
     return p.stem
 
 
+def light_advice(frame):
+    """How bright the picture is, measured by ffmpeg, in one plain sentence."""
+    out = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(frame), "-vf", "signalstats,metadata=print", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    ).stderr
+    val = {k: float(v) for k, v in re.findall(r"lavfi\.signalstats\.(YAVG|YLOW|YHIGH)=([\d.]+)", out)}
+    return brightness_line(val.get("YAVG"), val.get("YLOW"), val.get("YHIGH"))
+
+
+def brightness_line(avg, low, high):
+    if avg is None:
+        return "Could not measure the picture."
+    if avg < 60:
+        return "The picture is dark. Add light in front of you: face a window or put a lamp beside the camera."
+    if avg > 190:
+        return "The picture is very bright. Move away from direct sun or turn a light down."
+    if high is not None and low is not None and high - low > 200:
+        return (
+            "Brightness is fine on average, but there are very bright and very dark parts: maybe a window behind you."
+        )
+    return "The brightness is good."
+
+
 def trash(path):
     """To the desktop's trash, so a mistake can be undone; deleted only where there is no trash."""
     r = subprocess.run(["gio", "trash", str(path)], capture_output=True, text=True)
@@ -284,6 +311,8 @@ class Studio:
         self.cap: dict = {}  # what it was told: camera, mic, seq, do, take
         self.live_seen = 0  # finished recordings already taken in
         self.phone: dict = {}  # the phone camera page, as the eye last said
+        self.setup: subprocess.Popen | None = None  # the filming worker, while the setup assistant is open
+        self.setup_cap: dict = {}
 
     # config -----------------------------------------------------------------------------------
     def load_cfg(self):
@@ -397,6 +426,166 @@ class Studio:
         self.save_cfg()
         self.films()
         self.host.js("toast", {"text": f"{path.name} is in the trash."})
+
+    # the setup assistant --------------------------------------------------------------------------
+    def on_setup_open(self, _m):
+        """Camera, light, microphone, phone and prompter, checked once before the first film."""
+        self.close_film()
+
+        def listed():
+            try:
+                out = subprocess.run(
+                    ["python3", str(HERE / "eiga_capture.py"), "devices"], capture_output=True, text=True, timeout=20
+                ).stdout
+                dev = json.loads(out or "{}")
+            except Exception:
+                report()
+                dev = {}
+            self.host.later(self.setup_devices, dev)
+
+        threading.Thread(target=listed, daemon=True).start()
+
+    def setup_devices(self, dev):
+        cams, mics = dev.get("cameras") or [], dev.get("mics") or []
+        cam = self.cfg.get("camera")
+        if cam is None or (cam and not any(c["dev"] == cam for c in cams)):
+            cam = cams[0]["dev"] if cams else ""
+        mic = self.cfg.get("mic")
+        if not any(m["name"] == mic for m in mics):
+            mic = mics[0]["name"] if mics else ""
+        self.setup_cap = {"camera": cam, "mic": mic, "seq": 0}
+        self.setup_worker()
+        self.host.js(
+            "showSetup",
+            {
+                "cameras": cams,
+                "mics": mics,
+                "camera": cam,
+                "mic": mic,
+                "root": str(Path(self.cfg["root"]).expanduser()).replace(str(HOME), "~", 1),
+                "prompter": self.cfg.get("prompter") or {},
+            },
+        )
+
+    def setup_worker(self):
+        (SETUP_DIR / "edit").mkdir(parents=True, exist_ok=True)
+        (SETUP_DIR / "edit" / "capture.json").write_text(json.dumps(self.setup_cap))
+        if not self.setup or self.setup.poll() is not None:
+            (SETUP_DIR / "edit" / "live.json").unlink(missing_ok=True)
+            self.setup = subprocess.Popen(
+                ["python3", str(HERE / "eiga_capture.py"), str(SETUP_DIR), str(os.getpid())],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self.host.later_ms(300, self.setup_tick)
+
+    def setup_tick(self):
+        if not self.setup:
+            return False
+        live = self.read(SETUP_DIR / "edit" / "live.json") or {}
+        now = time.time()
+        if now - self.phone.get("_at", 0) > 1.5:
+            self.phone = {**self.eye("/film/status"), "_at": now}
+        self.host.js("setupLive", {**live, "phone": {k: v for k, v in self.phone.items() if k != "_at"}})
+        return True  # again in 300 ms, while the assistant is open
+
+    def on_setup_device(self, m):
+        for k in ("camera", "mic"):
+            if k in m:
+                self.setup_cap[k] = m[k]
+        self.setup_worker()
+
+    def on_setup_light(self, _m):
+        """Measure the picture (ffmpeg), then let Claude look at it for light and framing."""
+        live = self.read(SETUP_DIR / "edit" / "live.json") or {}
+        if not live.get("port") or not (live.get("camera") or {}).get("dev"):
+            self.host.js("setupLight", {"text": "Choose a camera first."})
+            return
+        port = live["port"]
+
+        def work():
+            import urllib.request
+
+            frame = SETUP_DIR / "frame.jpg"
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/frame.jpg", timeout=5) as r:
+                    frame.write_bytes(r.read())
+                text = light_advice(frame)
+            except Exception as e:
+                report()
+                text = f"Could not take a picture from the camera: {e}"
+                self.host.later(self.host.js, "setupLight", {"text": text})
+                return
+            self.host.later(self.host.js, "setupLight", {"text": text, "busy": True})
+            try:
+                more = self.look(frame)
+            except Exception:
+                report()
+                more = ""
+            self.host.later(self.host.js, "setupLight", {"text": text, "claude": more})
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def look(self, frame):
+        """Claude looks at one picture from the camera: light, background, framing. "" if it cannot."""
+        if accounts.kind(accounts.pick(purpose="home")) != "claude":
+            return ""
+        exe = shutil.which("claude") or str(HOME / ".local/bin/claude")
+        r = subprocess.run(
+            [
+                exe,
+                "-p",
+                "--tools",
+                "Read",
+                "--allowedTools",
+                "Read",
+                "--add-dir",
+                str(frame.parent),
+                "--model",
+                "sonnet",
+                "--no-session-persistence",
+            ],
+            input=(
+                f"Read the picture {frame}. It is what the camera sees just before one person films themselves "
+                "talking to it. In at most four short plain sentences, say what to change: light on the face "
+                "(window or lamp behind the person, harsh shadows, too dark), the background (clutter, a bright "
+                "window), and framing (eyes about a third from the top, a little room above the head). Say what "
+                "is good too. No lists, no headings."
+            ),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            cwd=str(HOME),
+            env=accounts.env(purpose="home"),
+        )
+        return (r.stdout or "").strip()[:800]
+
+    def on_setup_done(self, m):
+        self.cfg["camera"] = self.setup_cap.get("camera", "")
+        self.cfg["mic"] = self.setup_cap.get("mic", "")
+        if m.get("prompter"):
+            self.cfg["prompter"] = m["prompter"]
+        self.cfg["setup_done"] = time.strftime("%Y-%m-%d")
+        self.save_cfg()
+        self.stop_setup()
+        self.films()
+
+    def on_setup_close(self, _m):
+        self.stop_setup()
+        self.films()
+
+    def stop_setup(self):
+        if self.setup:
+            (SETUP_DIR / "edit" / "capture.json").write_text(json.dumps({"do": "quit"}))
+            self.setup = None
+
+    def on_prompter_keep(self, m):
+        p = {k: int(m[k]) for k in ("speed", "size") if isinstance(m.get(k), (int, float))}
+        if p and p != self.cfg.get("prompter"):
+            self.cfg["prompter"] = p
+            self.save_cfg()
 
     # script -----------------------------------------------------------------------------------
     def on_script_save(self, m):
@@ -907,7 +1096,15 @@ class Studio:
                     "when": (p / "film.json").stat().st_mtime,
                 }
             )
-        self.host.js("showFilms", {"films": rows, "root": str(root).replace(str(HOME), "~", 1)})
+        self.host.js(
+            "showFilms",
+            {
+                "films": rows,
+                "root": str(root).replace(str(HOME), "~", 1),
+                "setup_done": bool(self.cfg.get("setup_done")),
+                "prompter": self.cfg.get("prompter") or {},
+            },
+        )
 
     @staticmethod
     def state_line(meta):
@@ -957,6 +1154,7 @@ class Studio:
 
     def close_film(self):
         self.stop_capture()
+        self.stop_setup()
         self.film, self.meta, self.jobs, self.busy = None, {}, {}, ""
 
     def save(self):
@@ -2032,6 +2230,7 @@ class Studio:
                 "knowledge": bool(self.knowledge()),
                 "recording": self.meta.get("recording") or {},
                 "script": self.meta.get("script", ""),
+                "prompter": self.cfg.get("prompter") or {},
                 "script_v": self.meta.get("script_v", 0),
                 "script_undo": "script_before" in self.meta,
                 "script_chat": self.meta.get("script_chat") or [],

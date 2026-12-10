@@ -16,7 +16,11 @@ let learned = null;        // what Eiga learned, for the Learned screen
 const ui = { pub: null, thumb: '', take: null, draft: null, filter: 'open', whole: false, details: false, newFilm: {}, brief: null, quality: '4k', captions: true };
 
 // --- from Python -------------------------------------------------------------------------
-window.showFilms = (d) => { films = d; F = null; screen = 'films'; draw(); };
+window.showFilms = (d) => {
+  films = d; F = null; screen = 'films';
+  if (!d.setup_done && !ui.setupOffered) { ui.setupOffered = true; return send({ do: 'setup_open' }); }
+  draw();
+};
 window.showFilm = (d) => {
   const first = !F || F.path !== d.path;
   F = d;
@@ -47,7 +51,7 @@ window.toast = (d) => {
 
 // --- drawing -------------------------------------------------------------------------------
 function draw() {
-  const inFilm = !!F && screen !== 'films' && screen !== 'new' && !(screen === 'learned' && !F);
+  const inFilm = !!F && screen !== 'films' && screen !== 'new' && screen !== 'setup' && !(screen === 'learned' && !F);
   document.body.classList.toggle('infilm', inFilm);
   $('rail').hidden = !inFilm;
   if (inFilm) {
@@ -63,13 +67,14 @@ function draw() {
   if (screen !== 'review') stopReview();
   if (screen !== 'script') ui.scriptDrawn = false;
   if (screen !== 'film' && ui.filmOn) { ui.filmOn = false; send({ do: 'film_close' }); }
-  ({ films: drawFilms, new: drawNew, script: drawScript, takes: drawTakes, film: drawFilm, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
+  if (screen !== 'setup') ui.setupDrawn = false;
+  ({ setup: drawSetup, films: drawFilms, new: drawNew, script: drawScript, takes: drawTakes, film: drawFilm, cut: drawCut, review: drawReview, finish: drawFinish, publish: drawPublish, learned: drawLearned })[screen]();
 }
 
 function drawFilms() {
   const rows = (films?.films || []).map((f) => `<div class="row${f.away ? ' away' : ''}" data-open="${esc(f.path)}"><span class="name">${esc(f.name)}</span><span class="state">${esc(f.state)}</span><span class="grow"></span>${f.away ? '' : `<button class="link" data-trashfilm="${esc(f.path)}">${ui.sure === 'film:' + f.path ? 'Click again to delete it' : 'Delete'}</button>`}</div>`).join('');
   $('main').innerHTML = `<div class="films">
-    <div class="head"><h1>Films</h1><span class="grow"></span><button class="act" data-do="newfilm">New film</button></div>
+    <div class="head"><h1>Films</h1><span class="grow"></span><button class="quiet" data-do="setup">Set up camera and sound</button><button class="act" data-do="newfilm">New film</button></div>
     ${rows || '<div class="empty">No films yet. A film starts from the takes you filmed.</div>'}
     <div class="where">Saved in ${esc(films?.root || '')} · <button class="link" data-go="learned">What Eiga learned about your taste</button></div></div>`;
 }
@@ -407,6 +412,13 @@ document.addEventListener('click', (e) => {
       return send({ do: 'new', name: n.name, purpose: n.purpose, length: n.length });
     }
     case 'prompter': return openPrompter();
+    case 'setup': return send({ do: 'setup_open' });
+    case 'setupnext': ui.step = Math.min(SETUP_STEPS.length - 1, ui.step + 1); ui.setupDrawn = false; return draw();
+    case 'setupback': ui.step = Math.max(0, ui.step - 1); ui.setupDrawn = false; return draw();
+    case 'setupskip': return send({ do: 'setup_close' });
+    case 'setupdone': return send({ do: 'setup_done', prompter: { speed: P.speed, size: P.size } });
+    case 'setuplight': ui.light = { text: 'Looking…', busy: true }; drawLight(); return send({ do: 'setup_light' });
+    case 'tryprompter': return openPrompter(SAMPLE);
     case 'scriptask': return askClaude();
     case 'scriptundo': return send({ do: 'script_undo' });
     case 'scriptforget': return send({ do: 'script_forget' });
@@ -448,6 +460,8 @@ document.addEventListener('change', (e) => {
     else send({ do: 'music_set', shot: +e.target.dataset.shot, track: e.target.value });
     return;
   }
+  if (e.target.id === 'setupCam') { S.camera = e.target.value; ui.light = null; drawLight(); send({ do: 'setup_device', camera: e.target.value }); return; }
+  if (e.target.id === 'setupMic') { S.mic = e.target.value; send({ do: 'setup_device', mic: e.target.value }); return; }
   if (e.target.id === 'camPick') { send({ do: 'film_device', camera: e.target.value }); return; }
   if (e.target.id === 'micPick') { send({ do: 'film_device', mic: e.target.value }); return; }
   if (e.target.id === 'trackPick') { ui.brief.track = e.target.value; return; }
@@ -696,9 +710,10 @@ function scriptCount(t) {
 function chatHtml() {
   const msgs = (F.script_chat || []).map((c) => `<div class="m ${c.who === 'claude' ? 'claude' : ''}"><b>${c.who === 'claude' ? 'Claude' : 'You'}</b>${esc(c.text)}</div>`).join('')
     || '<div class="dim">Ask Claude to write it with you: “Write a first draft from the purpose”, “Make the opening shorter”, “Say it more like I talk”. Claude sees the script as it is now.</div>';
-  return `<div class="msgs" id="msgs">${msgs}${F.busy ? `<div class="busy"><span class="pulse"></span>${esc(F.busy)}…</div>` : ''}</div>
-    <div class="ask"><textarea class="field" id="askText" rows="2" placeholder="Ask Claude, Enter to send"${F.busy ? ' disabled' : ''}></textarea>
-    <div style="display:flex;gap:18px;margin-top:8px">${F.script_undo ? '<button class="link" data-do="scriptundo">Undo Claude’s change</button>' : ''}<span class="grow"></span>${(F.script_chat || []).length ? '<button class="link" data-do="scriptforget">Start the talk again</button>' : ''}</div></div>`;
+  return `<div class="askhead"><h2>Claude</h2><span class="grow"></span>${(F.script_chat || []).length ? '<button class="link" data-do="scriptforget">Start the talk again</button>' : ''}</div>
+    <div class="msgs" id="msgs">${msgs}${F.busy ? `<div class="busy"><span class="pulse"></span>${esc(F.busy)}…</div>` : ''}</div>
+    <div class="ask"><textarea class="askbox" id="askText" rows="3" placeholder="Ask Claude here, e.g. “Write a 2 minute script that shows off Kūhaku”"${F.busy ? ' disabled' : ''}></textarea>
+    <div style="display:flex;gap:18px;margin-top:12px;align-items:center">${F.script_undo ? '<button class="link" data-do="scriptundo">Undo Claude’s change</button>' : ''}<span class="grow"></span><span class="dim" style="font-size:12px">Enter</span><button class="act" data-do="scriptask"${F.busy ? ' disabled' : ''}>Ask Claude</button></div></div>`;
 }
 function drawScript() {
   const ta = $('scriptText');
@@ -706,15 +721,15 @@ function drawScript() {
     if (ui.scriptV !== F.script_v) { ta.value = F.script || ''; ui.scriptV = F.script_v; $('scriptCount').textContent = scriptCount(ta.value); }
     const draft = $('askText')?.value || '';
     $('chat').innerHTML = chatHtml();
-    if ($('askText')) { $('askText').value = draft; }
+    if ($('askText')) { $('askText').value = draft; if (!F.busy && ui.askFocus) $('askText').focus(); }
     $('msgs').scrollTop = 1e9;
     return;
   }
   ui.scriptDrawn = true; ui.scriptV = F.script_v;
   $('main').innerHTML = `<div class="scriptpage"><div class="work">
       <div class="head"><h1>Script</h1><span class="sub">${esc(F.name)}</span><span class="grow"></span><button class="quiet" data-do="prompter">Prompter</button></div>
-      <p class="lead" style="margin-bottom:14px">What you will say. It is kept as you type; Claude uses it for the cut too.</p>
-      <textarea class="script" id="scriptText" placeholder="Write here, or ask Claude on the right for a first draft."></textarea>
+      <p class="lead" style="margin-bottom:14px">What you will say. Write it here, or ask Claude on the right to write or change it. It is kept as you type.</p>
+      <textarea class="script" id="scriptText" placeholder="Your words, as you will say them. To have Claude write them, ask in the box on the right."></textarea>
       <div class="foot"><span class="note num" id="scriptCount"></span><span class="grow"></span><button class="act" data-go="film">Next: film it</button></div>
     </div><div class="chat" id="chat"></div></div>`;
   const t = $('scriptText');
@@ -730,6 +745,7 @@ function drawScript() {
 function askClaude() {
   const a = $('askText'); if (!a || !a.value.trim() || F.busy) return;
   clearTimeout(ui.scriptSave);
+  ui.askFocus = true;
   send({ do: 'script_ask', text: a.value, script: $('scriptText') ? $('scriptText').value : F.script });
   a.value = '';
 }
@@ -739,8 +755,10 @@ document.addEventListener('keydown', (e) => {
 
 // --- prompter --------------------------------------------------------------------------------------
 const P = { on: false, speed: 40, size: 46, last: 0, y: 0 };
-function openPrompter() {
-  const text = ($('scriptText') ? $('scriptText').value : F.script) || '';
+function openPrompter(sample) {
+  const text = sample || ($('scriptText') ? $('scriptText').value : F.script) || '';
+  const keep = (F || films || {}).prompter || {};
+  if (!P.opened) { P.opened = true; P.speed = keep.speed || P.speed; P.size = keep.size || P.size; }
   if (!text.trim()) return window.toast({ text: 'Write the script first.' });
   $('ptext').textContent = text;
   $('prompter').hidden = false;
@@ -749,7 +767,11 @@ function openPrompter() {
   promptBar();
   requestAnimationFrame(promptRun);
 }
-function closePrompter() { P.on = false; $('prompter').hidden = true; }
+function closePrompter() {
+  P.on = false; $('prompter').hidden = true;
+  send({ do: 'prompter_keep', speed: P.speed, size: P.size });
+  if (screen === 'setup') { ui.setupDrawn = false; draw(); }
+}
 function promptBar() {
   $('pSpeed').textContent = P.speed;
   $('pRec').textContent = (lastLive && lastLive.recording > 0) ? clock(lastLive.recording) : '';
@@ -779,4 +801,89 @@ function prompterKey(e) {
   e.preventDefault();
   document.documentElement.style.setProperty('--psize', P.size + 'px');
   promptBar();
+}
+
+// --- the setup assistant ---------------------------------------------------------------------------
+const SETUP_STEPS = ['Camera', 'Light', 'Microphone', 'iPhone', 'Prompter'];
+const SAMPLE = 'This is how the prompter reads.\n\nThe words move up by themselves while you talk.\n\nSpace starts and stops them. The arrows up and down change the speed; plus and minus change the size.\n\nRead along the red line, and look into the camera now and then.\n\nWhen it feels right, press Escape.';
+let S = null, setupLast = null;
+window.showSetup = (d) => { S = d; const k = d.prompter || {}; P.size = k.size || P.size; P.speed = k.speed || P.speed; P.opened = true; ui.step = 0; ui.light = null; screen = 'setup'; F = null; ui.setupDrawn = false; draw(); };
+window.setupLive = (d) => { setupLast = d; if (screen === 'setup') liveSetup(); };
+window.setupLight = (d) => { ui.light = d; drawLight(); };
+
+function drawSetup() {
+  if (!S) { $('main').innerHTML = '<div class="form dim">Looking for the camera and microphones…</div>'; return; }
+  if (ui.setupDrawn) return liveSetup();
+  ui.setupDrawn = true;
+  const step = ui.step || 0;
+  const dots = SETUP_STEPS.map((n, i) => `<span class="${i === step ? 'on' : i < step ? 'past' : ''}">${n}</span>`).join('');
+  const camOpts = `<option value="">None: my camera records by itself</option>` + S.cameras.map((c) => `<option value="${esc(c.dev)}"${c.dev === S.camera ? ' selected' : ''}>${esc(c.name)} · ${esc(c.mode)}</option>`).join('');
+  const micOpts = S.mics.map((m) => `<option value="${esc(m.name)}"${m.name === S.mic ? ' selected' : ''}>${esc(m.label)}</option>`).join('') || '<option value="">No microphone found</option>';
+  const pic = '<div class="viewer"><img id="sPreview" alt="" hidden><div class="dim" id="sNoCam">No camera picture.</div></div>';
+  let left = '', right = '';
+  if (step === 0) {
+    left = `<h1>Your camera</h1><p class="lead">Choose what films you. A webcam or a camera in USB mode shows here and Eiga records it. A camera that records to its own card works too: you bring the files in after.</p>
+      <label class="k">Camera</label><select class="pick" id="setupCam">${camOpts}</select>
+      <p class="dim tip">Put it at eye height, about an arm and a half away. Eyes about a third down from the top, a little room above your head.</p>`;
+    right = pic;
+  } else if (step === 1) {
+    left = `<h1>Light</h1><p class="lead">Sit where you will film, then let Eiga look.</p>
+      <p class="dim tip">The best light is in front of you: face a window, or put a lamp beside the camera. A window behind you makes your face dark.</p>
+      <button class="act" data-do="setuplight" style="margin-top:18px">Check the light</button><div id="lightOut" class="lightout"></div>`;
+    right = pic;
+  } else if (step === 2) {
+    left = `<h1>Microphone</h1><p class="lead">Choose the microphone, stay quiet for a few seconds, then read the line below aloud, as you will talk in the film.</p>
+      <label class="k">Microphone</label><select class="pick" id="setupMic">${micOpts}</select>
+      <p class="dim tip">The laptop’s own microphones hear the room too. A clip-on or USB mic close to your mouth sounds much better; it shows up here under its own name when you plug it in.</p>`;
+    right = `<div class="readme">“Hello, this is a short test. I’m sitting where I will film, and I’m talking the way I’ll talk in the video.”</div>
+      <label class="k">Level</label><div class="meter"><i id="sMeter"></i></div>
+      <dl class="sdl"><dt>Peak</dt><dd class="num" id="sPeak">–</dd><dt>Voice over room</dt><dd class="num" id="sGap">–</dd></dl>
+      <div id="sAdvice" class="advice1"></div>`;
+  } else if (step === 3) {
+    left = `<h1>iPhone, a second angle</h1><p class="lead">Optional. The iPhone can film from another side at the same time; Eiga starts and stops it with the laptop.</p>
+      <p class="dim tip">On the iPhone, open the camera page in Safari and turn the camera on. Put it on a stand to the side of you.</p><div id="sPhone" class="phoneline"></div>`;
+    right = '<div class="viewer"><img id="sPhonePic" alt="" hidden><div class="dim" id="sNoPhone">Not connected. You can skip this.</div></div>';
+  } else {
+    left = `<h1>Prompter</h1><p class="lead">Your script, in big words that move up while you talk. Try it and set the size and speed you like; Eiga keeps them.</p>
+      <p class="dim tip">Read along the red line. Look into the camera at the end of a thought, not only at the words. Put the window with the prompter just under the camera.</p>
+      <button class="act" data-do="tryprompter" style="margin-top:18px">Try the prompter</button>
+      <p class="dim" style="font-size:13px;margin-top:18px">Size ${P.size} · speed ${P.speed}</p>`;
+    right = `<div class="readme">That’s all. Next: a new film. Write the script with Claude, then film it with the prompter.</div>`;
+  }
+  const last = step === SETUP_STEPS.length - 1;
+  $('main').innerHTML = `<div class="setup"><div class="steps">${dots}<span class="grow"></span><button class="link" data-do="setupskip">Close</button></div>
+    <div class="cols2"><div>${left}</div><div>${right}</div></div>
+    <div class="foot">${step ? '<button class="quiet" data-do="setupback">Back</button>' : ''}<span class="grow"></span>
+      ${last ? '<button class="act" data-do="setupdone">Done</button>' : '<button class="act" data-do="setupnext">Next</button>'}</div></div>`;
+  if (step === 1) drawLight();
+  liveSetup();
+}
+function drawLight() {
+  const o = $('lightOut'); if (!o) return;
+  const L = ui.light;
+  o.innerHTML = !L ? '' : `<p>${esc(L.text)}</p>${L.claude ? `<p><b>Claude:</b> ${esc(L.claude)}</p>` : L.busy ? '<div class="busyline"><span class="pulse"></span>Claude is looking at the picture…</div>' : ''}`;
+}
+function liveSetup() {
+  const d = setupLast; if (!d || !S) return;
+  const img = $('sPreview');
+  if (img) {
+    const url = d.port ? `http://127.0.0.1:${d.port}/stream` : '';
+    const on = !!(d.camera && d.camera.dev && url);
+    if (on && img.dataset.src !== url) { img.src = url; img.dataset.src = url; }
+    img.hidden = !on; $('sNoCam').hidden = on;
+    if (!on) $('sNoCam').textContent = d.camera && d.camera.error ? d.camera.error : S.camera ? 'Starting the camera…' : 'No camera chosen: you will bring the files in.';
+  }
+  const s = d.sound || {};
+  if ($('sMeter')) {
+    $('sMeter').style.width = `${Math.max(0, Math.min(1, ((s.now ?? -80) + 60) / 60)) * 100}%`;
+    $('sMeter').classList.toggle('hot', (s.peak ?? -99) > -1.5);
+    $('sPeak').textContent = s.peak != null ? `${s.peak} dBFS` : '–';
+    $('sGap').innerHTML = s.gap != null ? `${s.gap} dB <span class="dim">· aim 35</span>` : '<span class="dim">say something</span>';
+    $('sAdvice').textContent = s.advice || ''; $('sAdvice').className = 'advice1' + (s.ok === false ? ' v-Redo' : '');
+  }
+  const p = d.phone || {};
+  if ($('sPhone')) {
+    $('sPhone').innerHTML = p.phone ? 'Connected.' : `Not connected yet.${p.address ? ` The page: <b>${esc(p.address)}film</b>` : ' Set up Kūhaku’s eye first to get the address.'}`;
+    $('sPhonePic').hidden = !p.phone; $('sNoPhone').hidden = !!p.phone;
+  }
 }

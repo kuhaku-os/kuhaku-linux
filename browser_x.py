@@ -185,6 +185,14 @@ class Display:
     def fullscreen(self, win):
         return self.atom("_NET_WM_STATE_FULLSCREEN") in self.states(win)
 
+    def height(self, win):
+        """The window's real height on screen (Chromium's own outerHeight can be off)."""
+        root, x, y = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
+        w, h, border, depth = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+        ok = X.XGetGeometry(self.dpy, win, ctypes.byref(root), ctypes.byref(x), ctypes.byref(y),
+                            ctypes.byref(w), ctypes.byref(h), ctypes.byref(border), ctypes.byref(depth))  # fmt: skip
+        return int(h.value) if ok else 0
+
     def workarea(self):
         """The screen less Kūhaku's top row: x, y, width, height."""
         got = self.longs(self.root, "_NET_WORKAREA")

@@ -681,7 +681,7 @@ class Browser:
             if not tab.world:
                 self.reach_world(tab)
             self.changed(tab)
-            if tab is self.current and self.ui_top == UI_TOP and self.mode != "developer":
+            if tab is self.current and self.mode != "developer":
                 self.measure()
         elif method == "Security.visibleSecurityStateChanged":
             self.remember_device(tab, p.get("visibleSecurityState") or {})
@@ -889,12 +889,22 @@ class Browser:
         if not tab or not tab.session:
             return
 
-        def got(v):
-            if isinstance(v, (int, float)) and 40 <= v <= 200 and int(v) != self.ui_top:
-                self.ui_top = int(v)
+        w = self.windows.get(self.key())
+        if not w or self.fullscreen:
+            return
+
+        def got(inner):
+            # The X window's real height, not Chromium's outerHeight: that one can be off by the
+            # height of Kūhaku's top row, and then Chromium's toolbar shows under Mado's bar.
+            outer = self.x.height(w)
+            if not isinstance(inner, (int, float)) or not outer:
+                return
+            v = outer - int(inner)
+            if 40 <= v <= 200 and v != self.ui_top:
+                self.ui_top = v
                 self.place()
 
-        self.in_page(tab, "outerHeight - innerHeight", done=got)
+        self.in_page(tab, "innerHeight", done=got)
 
     def focus_page(self):
         w = self.windows.get(self.key())

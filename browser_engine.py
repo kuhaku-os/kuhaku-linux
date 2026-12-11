@@ -55,6 +55,8 @@ PREFS = {
     },
     "autofill": {"profile_enabled": False, "credit_card_enabled": False},
     "translate": {"enabled": False},
+    # Chromium's own Google sign-in and sync have no place in Mado (signing in to sites still works).
+    "signin": {"allowed": False},
     "search": {"suggest_enabled": False},
     "session": {"restore_on_startup": 5},
     "webkit": {"webprefs": {"fonts": {"standard": {"Zyyy": "Inter"}, "sansserif": {"Zyyy": "Inter"}}}},

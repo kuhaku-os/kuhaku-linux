@@ -86,6 +86,7 @@ class Corner:
         self.vpn_fn, self.vpn = vpn_fn, None  # a VPN in use: {"name", "app"} (kuhaku_system.read_vpn)
         self.open_fn = open_fn  # opens a home-screen panel: calendar, light, wifi, battery
         self.zones = []
+        self.app_xid, self.menu = 0, None  # the app in front, and its right-click menu
         self.battery, self.wifi, self.hover = None, None, None
         mon = Gdk.Display.get_default().get_primary_monitor() or Gdk.Display.get_default().get_monitor(0)
         self.geo = mon.get_geometry()
@@ -179,6 +180,8 @@ class Corner:
             self.tablet = tablet
             self.win.queue_draw()
         if want:
+            if active != mine:
+                self.app_xid = active  # the app in front, for the right-click menu
             self.win.queue_draw()
             self.fill(active)
         return True
@@ -381,8 +384,46 @@ class Corner:
         cr.fill()
         zones.append((dot - 11, end + 8, "rec-stop"))
 
+    def app_name(self, xid):
+        """The front app's name, from its title ("project — Tsukuru" gives "Tsukuru")."""
+        try:
+            out = subprocess.run(
+                ["xprop", "-id", str(xid), "_NET_WM_NAME"], capture_output=True, text=True, timeout=2
+            ).stdout
+            title = out.split("=", 1)[1].strip().strip('"') if "=" in out else ""
+        except Exception:
+            report()
+            return ""
+        return title.rsplit(" — ", 1)[-1].rsplit(" - ", 1)[-1].strip()[:40]
+
+    def app_menu(self, e):
+        """A right click on the bar's left side: close the app in front, or go home and keep it open."""
+        xid = self.app_xid
+        if not xid:
+            return
+        from kuhaku_menus import style_menus
+
+        style_menus(self.theme_fn() == "night")
+        name = self.app_name(xid)
+        m = self.menu = Gtk.Menu()
+        for label, fn in (
+            (f"Close {name}" if name else "Close", lambda *_: subprocess.Popen(["wmctrl", "-i", "-c", hex(xid)])),
+            ("Go home, keep it open", lambda *_: subprocess.Popen(["wmctrl", "-k", "on"])),
+        ):
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", fn)
+            m.append(item)
+        m.show_all()
+        m.attach_to_widget(self.win, None)
+        m.popup_at_pointer(e)
+
     def click(self, _w, e):
         w = self.where(e.x)
+        if e.button == 3:
+            # The right side keeps its own panels; anywhere else, the app's menu.
+            if w in (None, "home", "apps", "close"):
+                self.app_menu(e)
+            return True
         if w == "rec-stop" and self.stop_fn:
             self.stop_fn()
         elif w == "rec-mic" and self.mic_fn:

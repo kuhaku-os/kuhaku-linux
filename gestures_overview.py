@@ -39,8 +39,8 @@ class Overview:
     the bottom, Kūhaku first, then the apps in the order they were opened. Each
     card carries its app's icon and name; a small dot marks the one you came from.
     Swipe sideways, point, or use the arrow keys to move between them; click,
-    press Enter or swipe up again to go to one. The cross on a card (or Delete)
-    closes that app; "Close all" above them (or Shift+Delete) closes every app and leaves
+    press Enter or swipe up again to go to one. The cross on a card, a right or
+    middle click on it (or Delete) closes that app; "Close all" above them (or Shift+Delete) closes every app and leaves
     Kūhaku. Swipe down, press Esc or click the empty screen to stay."""
 
     def __init__(self, deck):
@@ -369,6 +369,11 @@ class Overview:
             self.close(self.sel)
             return True
         i = self.hit(ev.x, ev.y)
+        if ev.button in (2, 3):
+            # Right or middle click on an app's card closes it; elsewhere it does nothing.
+            if i is not None:
+                self.close(i)
+            return True
         if i is None:
             self.cancel()
         else:

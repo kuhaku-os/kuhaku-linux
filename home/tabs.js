@@ -235,6 +235,12 @@ $('runs').addEventListener('click', (e) => {
   const row = e.target.closest('.row');
   if (row) { closeRuns(); native({ type: 'panel', action: 'focus', xid: row.dataset.xid }); }
 });
+// A right click on an open app closes it, as its cross does.
+$('runs').addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.row'); if (!row) return;
+  e.preventDefault();
+  native({ type: 'panel', action: 'close', xid: row.dataset.xid });
+});
 $('sheet').addEventListener('mouseover', (e) => { const b = e.target.closest('button'); $('sheetCap').textContent = b ? b.title : ''; });
 $('sheet').addEventListener('mouseleave', () => { $('sheetCap').textContent = ''; });
 $('sheet').addEventListener('click', (e) => {

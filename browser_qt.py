@@ -90,9 +90,11 @@ from browser_web import (
     Page,
     Quiet,
     Watch,
+    download_file,
     host,
     load_json,
     newer_chrome_script,
+    recent_downloads,
     save_json,
     site,
     theme,
@@ -125,6 +127,7 @@ class Browser:
         self.session = None
         self.current = None
         self.download_note = None
+        self.downloaded = 0  # finished this session: the bar's downloads glyph stays in ink
         self.asking = None
         self.tls_pending = {}
         self.chrome_css = CHROME_HEIGHT
@@ -988,6 +991,7 @@ class Browser:
             "forward": v.history().canGoForward(),
             "tabs": [{"title": title(t), "active": t is v, "loading": t.loading} for t in self.tabs],
             "download": self.download_note,
+            "downloaded": self.downloaded,
             "ask": {"host": self.asking["host"], "what": self.asking["what"]}
             if self.asking and self.asking["view"] is v
             else None,
@@ -1072,8 +1076,13 @@ class Browser:
             self.window.showMinimized()
         elif kind == "quit":
             self.quit()
-        elif kind == "openDownloads":
+        elif kind == "openDownloads" or kind == "showDownload":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(HOME / "Downloads")))
+        elif kind == "openDownload":
+            f = download_file(HOME / "Downloads", msg.get("name", ""))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(f if f else HOME / "Downloads")))
+        elif kind == "downloads":
+            self.js(f"window.showDownloads && showDownloads({json.dumps(recent_downloads(HOME / 'Downloads'))})")
 
     def on_sign_in(self, url, auth, proxy=None):
         """A site or a proxy asks for a name and password: Kūhaku's night sheet, not Qt's box."""
@@ -1198,15 +1207,18 @@ class Browser:
         def finished():
             if not d.isFinished():
                 return
+            self.downloaded += 1
             self.download_note = {"name": target.name, "done": True}
             self.push()
-            QTimer.singleShot(6000, self.clear_download)
+            QTimer.singleShot(12000, lambda n=self.download_note: self.clear_download(n))
 
         d.receivedBytesChanged.connect(progress)
         d.isFinishedChanged.connect(finished)
         d.accept()
 
-    def clear_download(self):
+    def clear_download(self, note=None):
+        if note is not None and self.download_note is not note:
+            return  # a newer download's note stays
         self.download_note = None
         self.push()
 

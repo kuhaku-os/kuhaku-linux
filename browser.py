@@ -53,8 +53,10 @@ from browser_web import (
     DEVICES,
     H264_SCRIPT,
     Bridge,
+    download_file,
     host,
     load_json,
+    recent_downloads,
     save_json,
     site,
     theme,
@@ -172,6 +174,8 @@ class Browser:
         self.stopped_seen = 0
         self.downloads: dict[str, str] = {}
         self.download_note = None
+        self.going: dict[str, dict] = {}  # downloads under way, by guid
+        self.downloaded = 0  # finished this session: the bar's downloads glyph stays in ink
         self.device = "Full window"
         self.tools_open = True
         self.picking = False
@@ -1057,6 +1061,8 @@ class Browser:
             "favourite": any(f["url"] == uri for f in self.favourites()),
             "tabs": [{"title": title(t), "active": t is v, "loading": t.loading} for t in self.tabs],
             "download": self.download_note,
+            "downloaded": self.downloaded,
+            "going": list(self.going.values()),
             "ask": None,
             "mode": self.mode,
             "privateTabs": len(self.sets["private"]),
@@ -1138,8 +1144,13 @@ class Browser:
                 self.x.iconify(w)
         elif kind == "quit":
             self.quit()
-        elif kind == "openDownloads":
+        elif kind == "openDownloads" or kind == "showDownload":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(browser_engine.DOWNLOADS)))
+        elif kind == "openDownload":
+            f = download_file(browser_engine.DOWNLOADS, msg.get("name", ""))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(f if f else browser_engine.DOWNLOADS)))
+        elif kind == "downloads":
+            self.js(f"window.showDownloads && showDownloads({json.dumps(recent_downloads(browser_engine.DOWNLOADS))})")
 
     def find(self, tab, text, backwards):
         """The bar's find (Ctrl+F on the bar); on the page, Chromium's own find bar does it."""
@@ -1532,22 +1543,35 @@ class Browser:
     # --- downloads --------------------------------------------------------
     def on_download(self, method, p):
         if method == "Browser.downloadWillBegin":
-            self.downloads[p.get("guid", "")] = p.get("suggestedFilename") or "download"
-            self.download_note = {"name": self.downloads[p.get("guid", "")], "progress": 0}
+            guid = p.get("guid", "")
+            self.downloads[guid] = p.get("suggestedFilename") or "download"
+            self.download_note = {"name": self.downloads[guid], "progress": 0}
+            self.going[guid] = {"name": self.downloads[guid], "progress": 0}
         elif method == "Browser.downloadProgress":
-            name = self.downloads.get(p.get("guid", ""), "download")
+            guid = p.get("guid", "")
+            name = self.downloads.get(guid, "download")
             state = p.get("state")
             if state == "completed":
+                # Chromium names the file itself when one of that name is there ("x (1).pdf").
+                if p.get("filePath"):
+                    name = Path(p["filePath"]).name
+                self.going.pop(guid, None)
+                self.downloaded += 1
                 self.download_note = {"name": name, "done": True}
-                QTimer.singleShot(6000, self.clear_download)
+                QTimer.singleShot(12000, lambda n=self.download_note: self.clear_download(n))
             elif state == "canceled":
+                self.going.pop(guid, None)
                 self.download_note = None
             else:
                 total = p.get("totalBytes") or 0
-                self.download_note = {"name": name, "progress": (p.get("receivedBytes", 0) / total) if total > 0 else 0}
+                frac = (p.get("receivedBytes", 0) / total) if total > 0 else 0
+                self.download_note = {"name": name, "progress": frac}
+                self.going[guid] = {"name": name, "progress": frac}
         self.push()
 
-    def clear_download(self):
+    def clear_download(self, note=None):
+        if note is not None and self.download_note is not note:
+            return  # a newer download's note stays
         self.download_note = None
         self.push()
 

@@ -8,6 +8,7 @@ import re
 import socket
 import struct
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -177,6 +178,56 @@ def load_json(p):
 def save_json(p, data):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(data, indent=1))
+
+
+# Downloads: the bar lists the newest files in ~/Downloads, so a file is one click away even
+# after its note has faded. Unfinished files (Chromium's .crdownload, Qt's .part) are not listed.
+UNFINISHED = (".crdownload", ".part", ".download", ".tmp")
+
+
+def size_text(n):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1000 or unit == "GB":
+            return f"{n} {unit}" if unit == "bytes" else f"{n:.1f} {unit}".replace(".0 ", " ")
+        n /= 1000
+    return ""
+
+
+def when_text(t, now):
+    ago = now - t
+    if ago < 60:
+        return "just now"
+    if ago < 3600:
+        return f"{int(ago // 60)} min ago"
+    lt, ln = time.localtime(t), time.localtime(now)
+    if lt.tm_yday == ln.tm_yday and lt.tm_year == ln.tm_year:
+        return time.strftime("today %H:%M", lt)
+    return f"{lt.tm_mday} {time.strftime('%b', lt)}"
+
+
+def recent_downloads(folder, limit=8):
+    """The newest finished files in the downloads folder, newest first."""
+    try:
+        files = [
+            p
+            for p in folder.iterdir()
+            if p.is_file() and not p.name.startswith(".") and not p.name.endswith(UNFINISHED)
+        ]
+    except FileNotFoundError:
+        return []
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    now = time.time()
+    out = []
+    for p in files[:limit]:
+        st = p.stat()
+        out.append({"name": p.name, "size": size_text(st.st_size), "when": when_text(st.st_mtime, now)})
+    return out
+
+
+def download_file(folder, name):
+    """A file the bar named, only if it really is in the downloads folder."""
+    p = folder / Path(str(name)).name
+    return p if p.name and p.is_file() else None
 
 
 # Google's sign-in refuses browsers built on Qt WebEngine ("This browser or app may not be

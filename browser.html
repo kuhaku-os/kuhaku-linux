@@ -42,7 +42,7 @@
   .count { font-size:13px; color:var(--muted); white-space:nowrap; }
   .note { font-size:13px; color:var(--muted); white-space:nowrap; display:flex; gap:12px; align-items:center; animation:fade .3s cubic-bezier(.2,.7,.2,1) both; }
   .note button { font-size:13px; }
-  .note #permYes, .note #openDl { color:var(--fg); }
+  .note #permYes, .note #openFile { color:var(--fg); }
 
   .quiet { display:flex; gap:2px; opacity:0; transition:opacity .3s; }
   body:hover .quiet { opacity:1; }
@@ -79,17 +79,38 @@
   @keyframes pulse { 50% { opacity:.2 } }
   @keyframes fade { from { opacity:0 } to { opacity:1 } }
 
-  /* Three modes, three marks: Normal, Private, Developer. The chosen one is ink, names itself,
-     and its hot stroke is red. No box around them: space sets them apart. */
-  .modes { display:flex; align-items:center; gap:2px; }
-  .modes button { height:30px; min-width:30px; padding:0 7px; gap:7px; position:relative;
-                  font-size:12.5px; font-weight:300; letter-spacing:.005em; transition:color .15s; }
-  .modes button span { display:none; }
-  .modes button.on { color:var(--fg); padding:0 10px 0 7px; }
-  .modes button.on span { display:inline; }
-  .modes .hot { stroke:currentColor; transition:stroke .15s; }
-  .modes button.on .hot, .modes button:hover .hot { stroke:var(--accent); }
-  .modes sup { position:absolute; top:2px; right:0; font-size:9px; color:var(--muted); }
+  /* The mode: a list, its value and a chevron, always named. It opens a sheet of the three,
+     each with a line saying what it is for. Its hot stroke is red: where you are. */
+  .mode { height:30px; gap:8px; padding:0 6px; font-size:13px; font-weight:300; color:var(--fg); white-space:nowrap; }
+  .mode .dim { color:var(--muted); }
+  .panel.modes { flex-wrap:nowrap; gap:8px; padding:6px 20px 14px 20px; max-height:none; justify-content:flex-end; }
+  .panel .mo { flex:0 1 250px; flex-direction:column; align-items:flex-start; gap:4px; padding:10px 14px;
+               text-align:left; white-space:normal; color:var(--muted); }
+  .panel .mo:hover { background:var(--faint); }
+  .panel .mo b { display:flex; align-items:center; gap:8px; font-weight:300; font-size:14px; color:var(--fg); }
+  .panel .mo b::after { content:''; width:12px; height:12px; margin-left:auto; box-shadow:inset 0 0 0 1px currentColor; }
+  .panel .mo.on b::after { background:currentColor; }
+  .panel .mo b svg { flex-shrink:0; }
+  .panel .mo .hot { stroke:currentColor; }
+  .panel .mo.on .hot { stroke:var(--accent); }
+  .panel .mo small { font-size:12.5px; line-height:1.45; }
+  .panel .mo kbd { font:inherit; font-size:12.5px; opacity:.7; }
+  .panel .mo b { width:100%; }
+
+  /* Downloads: the glyph waits at the edge; after a download it stays in ink. Its sheet lists
+     the newest files: the row opens the file, "Show" the folder. */
+  #dl { opacity:0; }
+  body:hover #dl, #dl.recent, #dl.open { opacity:1; }
+  #dl.recent { color:var(--fg); }
+  .panel.downloads { display:block; max-height:260px; padding:4px 20px 12px 46px; }
+  .panel .file { display:flex; align-items:center; gap:14px; height:34px; border-top:1px solid var(--faint); cursor:pointer; }
+  .panel .file:first-child { border-top:0; }
+  .panel .file:hover { background:var(--faint); }
+  .panel .file .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); font-size:14px; padding-left:8px; }
+  .panel .file .m { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .panel .file button { font-size:12.5px; padding:0 8px; height:28px; }
+  .panel .foot { display:flex; justify-content:space-between; align-items:center; padding:8px 0 0 8px; }
+  .panel .foot button { font-size:12.5px; color:var(--fg); }
   .divide { width:1px; height:18px; background:var(--faint2); }
 
   /* Private keeps nothing: its line is hollow. Developer: the line is drawn in dots. */
@@ -145,11 +166,8 @@
     <button class="tool icon" id="tools" hidden title="Show or hide the developer tools"></button>
     <button class="tool icon" id="pick" hidden title="Show or hide comments (Ctrl+Alt+C)"></button>
     <span class="divide" id="divide" hidden></span>
-    <div class="modes" id="modes">
-      <button data-m="normal" title="Normal: your everyday tabs"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 9h10v10H7z"/><path class="hot" d="M6 5h12"/></svg><span>Normal</span></button>
-      <button data-m="private" title="Private: nothing is kept (Ctrl+Shift+N)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 9h10v10H7z" stroke-dasharray="2.5 2.5" stroke-dashoffset="1.25"/><path class="hot" d="M6 5h12"/></svg><span>Private</span><sup id="ptabs"></sup></button>
-      <button data-m="developer" title="Developer: tools and devices (F12)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/><path class="hot" d="M14.5 9.5l-5 5"/></svg><span>Developer</span></button>
-    </div>
+    <button class="tool icon" id="dl" title="Downloads"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 4v12M6 10l6 6 6-6M5 20h14"/></svg></button>
+    <button class="mode" id="mode" title="Normal, Private or Developer"></button>
     <div class="quiet end">
       <button id="minimize" title="Minimise"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
       <button id="quit" title="Close (Ctrl+Q)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -181,6 +199,9 @@
     toolsOpen: svg('<path d="M4 5h16v14H4zM4 13h16"/>'),
     toolsShut: svg('<path d="M4 5h16v14H4zM4 16h16"/>'),
     note: svg('<path d="M5 5h14v10h-7l-4 4v-4H5z"/><path class="hot" d="M9 10h6"/>'),
+    normal: svg('<path d="M7 9h10v10H7z"/><path class="hot" d="M6 5h12"/>'),
+    private: svg('<path d="M7 9h10v10H7z" stroke-dasharray="2.5 2.5" stroke-dashoffset="1.25"/><path class="hot" d="M6 5h12"/>'),
+    developer: svg('<path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/><path class="hot" d="M14.5 9.5l-5 5"/>'),
     down: svg('<path d="M5 9l7 7 7-7"/>', 12).replace('<svg', '<svg class="down"'),
   };
   // The bar grows only by what it shows: the tab row, the list of stopped trackers.
@@ -189,7 +210,12 @@
     if (h !== height) { height = h; send({ type: 'height', value: h }); }
   }
 
-  let state = { url: '', title: '', tabs: [] }, mode = null, hovering = '';
+  let state = { url: '', title: '', tabs: [] }, mode = null, hovering = '', files = null, dlSeen = -1;
+  const MODES = [
+    ['normal', 'Normal', 'Your everyday tabs. History and sign-ins are kept.', ''],
+    ['private', 'Private', 'Nothing is kept, and trackers are stopped.', 'Ctrl+Shift+N'],
+    ['developer', 'Developer', 'Developer tools, phone and tablet sizes, comments for Claude.', 'F12'],
+  ];
 
   function pretty(url) {
     try {
@@ -226,8 +252,10 @@
     const m = s.mode || 'normal';
     document.body.classList.toggle('private', m === 'private');
     document.body.classList.toggle('developer', m === 'developer');
-    document.querySelectorAll('.modes button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
-    $('ptabs').textContent = m !== 'private' && s.privateTabs ? s.privateTabs : '';
+    const mm = MODES.find((x) => x[0] === m);
+    const pt = m !== 'private' && s.privateTabs ? ` <span class="dim">· ${s.privateTabs} private</span>` : '';
+    $('mode').innerHTML = ICON[m] + esc(mm[1]) + pt + ICON.down;
+    $('mode').classList.toggle('open', panel === 'modes');
     // Private: what the site tried, and Mado stopped.
     const st = s.stopped || [];
     $('stopped').hidden = m !== 'private';
@@ -254,6 +282,20 @@
     const pn = $('panel');
     pn.hidden = !panel;
     pn.classList.toggle('devices', panel === 'devices');
+    pn.classList.toggle('modes', panel === 'modes');
+    pn.classList.toggle('downloads', panel === 'downloads');
+    if (panel === 'modes') pn.innerHTML = MODES.map(([k, name, what, key]) =>
+      `<button class="mo${k === m ? ' on' : ''}" data-mode="${k}"><b>${ICON[k]}${name}</b><small>${what}${key ? ` <kbd>${key}</kbd>` : ''}${k === 'private' && m !== 'private' && s.privateTabs ? ` ${s.privateTabs} open.` : ''}</small></button>`).join('');
+    // Downloads: the folder is read again whenever a download finishes while the sheet is open.
+    $('dl').classList.toggle('recent', !!s.downloaded);
+    $('dl').classList.toggle('open', panel === 'downloads');
+    if (panel === 'downloads' && dlSeen !== (s.downloaded || 0)) { dlSeen = s.downloaded || 0; send({ type: 'downloads' }); }
+    if (panel === 'downloads') {
+      const going = (s.going || []).map((g) => `<div class="file"><span class="n">${esc(g.name)}</span><span class="m">${Math.round((g.progress || 0) * 100)}%</span></div>`).join('');
+      const list = (files || []).map((f) => `<div class="file" data-open="${esc(f.name)}" title="Open ${esc(f.name)}"><span class="n">${esc(f.name)}</span><span class="m">${esc(f.size)}</span><span class="m">${esc(f.when)}</span><button data-show="${esc(f.name)}">Show</button></div>`).join('');
+      pn.innerHTML = (going + list || `<div class="foot" style="padding-top:4px">${files ? 'Nothing downloaded yet.' : ''}</div>`) +
+        '<div class="foot"><span>Downloads go to your Downloads folder.</span><button data-folder="1">Open the folder</button></div>';
+    }
     if (panel === 'trackers') pn.innerHTML = st.length
       ? st.map((t) => `<span><span class="h">${esc(t.host)}</span> · ${esc(t.how)}</span>`).join('')
       : '<span>Nothing on this site tried to follow you.</span>';
@@ -264,12 +306,13 @@
     n.hidden = !d && !s.ask;
     // A site asking for the microphone, camera or clipboard: one quiet line, answered once.
     if (s.ask) n.innerHTML = `${esc(s.ask.host)} wants ${esc(s.ask.what)} <button id="permYes">Allow</button><button id="permNo">Not now</button>`;
-    else if (d) n.innerHTML = d.done ? `Saved ${esc(d.name)} <button id="openDl">Show</button>`
+    else if (d) n.innerHTML = d.done ? `Saved ${esc(d.name)} <button id="openFile">Open</button><button id="showFile">Show in folder</button>`
                                 : `Downloading ${esc(d.name)} · ${Math.round((d.progress || 0) * 100)}%`;
     if (!mode) drawAddr();
     if (!mode && !s.url && document.hasFocus()) {}
   };
 
+  window.showDownloads = (list) => { files = list; if (panel === 'downloads') update(state); };
   window.hover = (link) => { hovering = link; if (!mode) drawAddr(); };
 
   function edit(next, value) {
@@ -304,7 +347,9 @@
   $('back').addEventListener('click', () => send({ type: 'back' }));
   $('forward').addEventListener('click', () => send({ type: 'forward' }));
   $('fav').addEventListener('click', () => send({ type: 'favourite' }));
-  $('modes').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) send({ type: 'mode', mode: b.dataset.m }); });
+  $('mode').addEventListener('click', () => { panel = panel === 'modes' ? null : 'modes'; update(state); });
+  $('dl').addEventListener('click', () => { panel = panel === 'downloads' ? null : 'downloads'; dlSeen = -1; update(state); });
+  window.toggleDownloads = () => $('dl').click();
   $('stopped').addEventListener('click', () => { panel = panel === 'trackers' ? null : 'trackers'; update(state); });
   $('device').addEventListener('click', () => { panel = panel === 'devices' ? null : 'devices'; update(state); });
   $('tools').addEventListener('click', () => send({ type: 'tools' }));
@@ -312,6 +357,13 @@
   $('panel').addEventListener('click', (e) => {
     const b = e.target.closest('[data-dev]');
     if (b) { panel = null; send({ type: 'device', name: b.dataset.dev }); }
+    const mo = e.target.closest('[data-mode]');
+    if (mo) { panel = null; update(state); send({ type: 'mode', mode: mo.dataset.mode }); }
+    const sh = e.target.closest('[data-show]');
+    if (sh) return send({ type: 'showDownload', name: sh.dataset.show });
+    const op = e.target.closest('[data-open]');
+    if (op) { panel = null; update(state); send({ type: 'openDownload', name: op.dataset.open }); }
+    if (e.target.closest('[data-folder]')) { panel = null; update(state); send({ type: 'openDownloads' }); }
   });
   $('plus').addEventListener('click', () => send({ type: 'newTab' }));
   $('plus1').addEventListener('click', () => send({ type: 'newTab' }));
@@ -319,7 +371,8 @@
   $('quit').addEventListener('click', () => send({ type: 'quit' }));
   $('minimize').addEventListener('click', () => send({ type: 'minimize' }));
   $('note').addEventListener('click', (e) => {
-    if (e.target.id === 'openDl') send({ type: 'openDownloads' });
+    if (e.target.id === 'openFile') send({ type: 'openDownload', name: state.download.name });
+    if (e.target.id === 'showFile') send({ type: 'showDownload', name: state.download.name });
     if (e.target.id === 'permYes' || e.target.id === 'permNo') send({ type: 'perm', allow: e.target.id === 'permYes' });
   });
   $('tabs').addEventListener('click', (e) => {

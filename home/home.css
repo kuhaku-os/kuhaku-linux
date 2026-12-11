@@ -483,6 +483,9 @@ body.paged .status { right:60px; z-index:5; }
 .pagename { position:fixed; left:78px; top:0; height:34px; display:flex; align-items:center; z-index:5;
             font-size:15px; font-weight:300; letter-spacing:-.005em; color:var(--fg); pointer-events:none;
             animation:rise .35s cubic-bezier(.2,.7,.2,1) both; }
+/* With apps open, the dot sits where the name would start: the name steps past it, as far from the dot
+   as the dot is from the line. */
+.lead:has(.rundot:not([hidden])) ~ .pagename { left:94px; }
 
 /* Settings, as the codex draws it: the places on the left under "Find a setting", one place on the right.
    Paper and ink; the only red on the page is the bar's line and the caret. A row is one setting:

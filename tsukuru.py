@@ -207,6 +207,7 @@ class Tsukuru:
         if folder and Path(folder).is_dir():
             self.open_project(folder)
         self.watch_inbox()
+        GLib.timeout_add_seconds(3, self.commit_left_over)
         if os.environ.get("TSUKURU_OPEN"):  # for testing: open a file
             GLib.timeout_add(900, lambda: self.read(os.environ["TSUKURU_OPEN"]) or False)
 
@@ -273,6 +274,7 @@ class Tsukuru:
         self.js("chat", dict(d, kind=kind))
         if kind == "busy" and d["busy"]:
             self.review.begin(d["root"])
+            self.owe_commit(d["root"], d.get("sid") or "")
         if kind == "busy" and not d["busy"]:
             self.send_review(d["root"])
             # Several threads can work in one project; commit once the last of them has finished.
@@ -369,6 +371,30 @@ class Tsukuru:
         have = (self.state.get("checks") or {}).get(str(root))
         return work.find_checks(root) if have is None else have
 
+    def owe_commit(self, root, sid=None):
+        """Projects whose last answer is not committed yet (and its session), kept across restarts: a
+        restart or crash in the middle of an answer would otherwise leave its changes to commit by hand.
+        A sid ("" when unknown) marks the project; None clears it."""
+        owed = dict(self.state.get("toCommit") or {})
+        if sid is None:
+            if owed.pop(str(root), 0) == 0:
+                return
+        elif owed.get(str(root)) == sid:
+            return
+        else:
+            owed[str(root)] = sid
+        self.state["toCommit"] = owed
+        save_state(self.state)
+
+    def commit_left_over(self):
+        """After a restart: finish what the last run began, checks, auditor and commit, as usual."""
+        for root, sid in dict(self.state.get("toCommit") or {}).items():
+            if not Path(root).is_dir() or not self.state.get("autoCommit", True):
+                self.owe_commit(root)
+            elif not self.runner.busy_in(root):
+                self.after_turn(Path(root), sid or None)
+        return False
+
     def after_turn(self, root, sid, force=False):
         """Once the last turn in a project ends: its checks, then the auditor, then the commit. Each
         step waits for the one before to pass; a failure stops there and says so in place."""
@@ -378,9 +404,10 @@ class Tsukuru:
         st = run(["git", "status", "--porcelain"], cwd=root)
         changed = st[0] != 0 or bool(st[1].strip())
         if not changed and not force:
-            return
+            return self.owe_commit(root)
 
         def commit():
+            self.owe_commit(root)
             if auto:
                 self.auto_commit(root)
             elif self.root and root == self.root:
@@ -409,10 +436,9 @@ class Tsukuru:
 
             def done(res):
                 self.js("audit", dict(res, root=str(root), sid=sid, state="pass" if res["ok"] else "fail"))
-                if res["ok"]:
-                    commit()
-                elif auto:
-                    self.js("toast", "Not committed: the auditor found a problem")
+                # The auditor advises; it does not hold the work back. Its points stay on screen,
+                # with "Ask Claude to fix", and the fix comes as the next commit.
+                commit()
 
             self.in_thread(go, done)
 
@@ -424,8 +450,10 @@ class Tsukuru:
             self.js("checks", dict(res, root=str(root), sid=sid, state="pass" if res["ok"] else "fail", cmd=cmd))
             if res["ok"]:
                 audit()
-            elif auto:
-                self.js("toast", "Not committed: the checks failed")
+            else:
+                self.owe_commit(root)
+                if auto:
+                    self.js("toast", "Not committed: the checks failed")
             if self.root and root == self.root:
                 self.refresh_git()
 

@@ -238,8 +238,8 @@ RULES = [
         "key": "audit",
         "name": "Auditor",
         "words": "",
-        "how": "A second Claude, with a fresh mind and only read access, reviews each change before it is "
-        "committed and gives a verdict. Uses some of the plan.",
+        "how": "A second Claude, with a fresh mind and only read access, reviews each change "
+        "and gives a verdict; the change is committed either way, and its points stay for Claude to fix. Uses some of the plan.",
     },
 ]
 

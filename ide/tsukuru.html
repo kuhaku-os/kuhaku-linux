@@ -678,13 +678,12 @@ function auditHtml() {
   if (a.state === 'running') return `<div class="checks"><div class="row"><span class="pulse"></span><span class="shim">The auditor is reading the change</span></div></div>`;
   if (a.state === 'pass') return `<div class="checks"><div class="row"><span>Auditor: pass</span>${a.text ? `<span style="flex:1"></span><button class="btn ghost" data-audit-show>${S.auditOpen ? 'Hide' : 'Show'}</button>` : ''}</div>${S.auditOpen && a.text ? `<div class="md" style="font-size:13.5px">${md(a.text)}</div>` : ''}</div>`;
   return `<div class="checks"><div class="row"><span style="color:var(--accent)">Auditor: fail</span><span class="c" style="font-family:inherit;font-size:13px;color:var(--muted)">${esc(a.reason || '')}</span><span style="flex:1"></span>
-    <button class="btn main" data-audit-fix>Ask Claude to fix</button>${S.autoCommit ? '<button class="btn ghost" data-audit-keep>Commit anyway</button>' : ''}</div>
+    <button class="btn main" data-audit-fix>Ask Claude to fix</button></div>
     <div class="md" style="font-size:13.5px">${md(a.text || '')}</div></div>`;
 }
 $('logIn').addEventListener('click', (e) => {
   const a = S.audit[S.root];
   if (e.target.closest('[data-audit-show]')) { S.auditOpen = !S.auditOpen; return drawLog(); }
-  if (e.target.closest('[data-audit-keep]')) { delete S.audit[S.root]; send({ type: 'commitAnyway' }); drawSide(); return drawLog(); }
   if (e.target.closest('[data-audit-fix]') && a) { delete S.audit[S.root]; return ask(`An independent auditor reviewed your change and failed it. Check each point against the code; fix what is right, and say plainly where you think it is wrong.\n\n${a.text}\n\nVerdict: fail - ${a.reason}`); }
 }, true);
 // Accounts: a word and its square per account. New sessions start with the chosen one; older sessions

@@ -64,7 +64,10 @@ function closePage() {
 
 function renderApps() {
   const q = appQuery.trim().toLowerCase();
-  const list = (appList || []).filter((a) => !a.system && (!q || (a.name + ' ' + a.about).toLowerCase().includes(q)));
+  // System apps (Terminal, settings tools) stay off the list, but a search finds them.
+  const list = (appList || []).filter((a) => q
+    ? (a.name + ' ' + a.about + ' ' + (a.keys || '')).toLowerCase().includes(q)
+    : !a.system);
   const first = q && list.length ? list[0].id : null;
   let h = `<div class="inner"><label class="find"><span class="line"></span>
            <input id="appFind" placeholder="Find an app" spellcheck="false" autocomplete="off" value="${esc(appQuery)}"></label>`;

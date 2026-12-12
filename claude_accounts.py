@@ -209,12 +209,31 @@ def signed_in(acct):
         d = Path(acct["dir"]) if acct.get("dir") else HOME / ".grok"
     if kind(acct) == "copilot":
         return copilot_signed_in(Path(acct["dir"]) if acct.get("dir") else HOME / ".copilot")
+    if kind(acct) == "claude":
+        ends = login_ends(acct)
+        return (d / ".credentials.json").exists() and (ends is None or ends > time.time())
     return {
         "claude": d / ".credentials.json",
         "codex": d / "auth.json",
         "gemini": d / ".gemini" / "oauth_creds.json",
         "grok": d / "auth.json",
     }[kind(acct)].exists()
+
+
+def login_ends(acct):
+    """When a Claude sign-in ends for good (seconds since 1970), or None if it does not say.
+    Claude Code renews its access by itself, but every sign-in has a last day; after it only a
+    new sign-in helps (Claude Code then says "this login reached its time limit")."""
+    if kind(acct) != "claude":
+        return None
+    try:
+        o = json.loads((config_dir(acct) / ".credentials.json").read_text()).get("claudeAiOauth") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    if o.get("loginEnded"):
+        return 0.0
+    t = o.get("refreshTokenExpiresAt")
+    return t / 1000 if isinstance(t, (int, float)) and t > 0 else None
 
 
 def copilot_signed_in(home):

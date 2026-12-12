@@ -905,6 +905,8 @@ def list_apps():
                     "id": a.get_id(),
                     "name": name,
                     "about": a.get_description() or "",
+                    # Words a search also finds it by (a terminal is found by "terminal", "shell").
+                    "keys": " ".join([a.get_generic_name() or "", *(a.get_keywords() or []), cats.replace(";", " ")]),
                     "system": "Settings" in cats.split(";") or "System" in cats.split(";"),
                 }
         except Exception:

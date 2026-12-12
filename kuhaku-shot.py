@@ -657,6 +657,8 @@ def main():
             return
         path = new_path()
         part.savev(str(path), "png", [], [])
+        # Into the list of recent files, so an app's file picker shows the newest shot under Recent.
+        Gtk.RecentManager.get_default().add_item(path.as_uri())
         Thumb(path, part)
 
     if how.startswith("area"):

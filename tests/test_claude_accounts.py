@@ -41,6 +41,34 @@ class AccountsCase(TempDirCase):
         f.write_text("{}")
 
 
+class LoginEnds(AccountsCase):
+    def write(self, oauth):
+        a = acc.active()
+        f = acc.config_dir(a) / ".credentials.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"claudeAiOauth": oauth}))
+        return a
+
+    def test_not_said(self):
+        a = self.write({})
+        self.assertIsNone(acc.login_ends(a))
+        self.assertTrue(acc.signed_in(a))
+
+    def test_ended_is_signed_out(self):
+        a = self.write({"refreshTokenExpiresAt": 1000, "loginEnded": "time_limit"})
+        self.assertEqual(acc.login_ends(a), 0.0)
+        self.assertFalse(acc.signed_in(a))
+
+    def test_past_last_day_is_signed_out(self):
+        a = self.write({"refreshTokenExpiresAt": 1000})
+        self.assertFalse(acc.signed_in(a))
+
+    def test_future_last_day(self):
+        a = self.write({"refreshTokenExpiresAt": 4_000_000_000_000})
+        self.assertEqual(acc.login_ends(a), 4_000_000_000)
+        self.assertTrue(acc.signed_in(a))
+
+
 class Load(AccountsCase):
     def test_default(self):
         data = acc.load()

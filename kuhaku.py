@@ -161,6 +161,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         GLib.timeout_add_seconds(2, self.heartbeat)  # kuhaku-watchdog restarts us if this stops
         GLib.timeout_add(1000, self.push_tablet)
         GLib.timeout_add_seconds(15, self.schedule)
+        GLib.timeout_add_seconds(20, lambda: (self.check_sign_ins(), False)[1])
+        GLib.timeout_add_seconds(3600, self.check_sign_ins)  # a sign-in's last day is never a surprise
         GLib.timeout_add(1500, lambda: (self.schedule(), False)[1])
         self.last_windows = None
         GLib.timeout_add(1500, self.push_windows)
@@ -814,6 +816,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
                 self.signing.discard(ident)
                 if done:
                     self.note("Signed in", accounts.label(acct))
+                    self.signed_in_again(ident)
                 if done and then_use:
                     self.switch_account(ident)
                 self.push_status()

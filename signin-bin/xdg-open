@@ -1,12 +1,25 @@
 #!/bin/sh
 # Sign-in pages from claude, codex and gemini open in Kūhaku's clean sign-in window;
 # it is told which tool is waiting, so closing the window stops that tool too.
-# Claude's pages sit behind Cloudflare's human check, which WebKitGTK can never pass,
-# so those go to Firefox (KUHAKU_SIGNIN_BROWSER=firefox, set by kuhaku.py sign_in).
+# Claude's pages sit behind Cloudflare's human check, which WebKitGTK (and Mado, which a page
+# can tell is driven) cannot pass, so those go to Firefox (KUHAKU_SIGNIN_BROWSER=firefox, set
+# by kuhaku.py sign_in), in a profile of its own; it closes once the sign-in is done.
 case "$1" in
   http://*|https://*)
-    if [ "$KUHAKU_SIGNIN_BROWSER" = firefox ] && [ -x "$HOME/.local/opt/firefox-signin" ]; then
-      exec "$HOME/.local/opt/firefox-signin" "$1"
+    if [ "$KUHAKU_SIGNIN_BROWSER" = firefox ]; then
+      for ff in "$HOME/.local/opt/firefox-signin" /usr/bin/firefox-esr /usr/bin/firefox; do
+        [ -x "$ff" ] || continue
+        profile="${XDG_CACHE_HOME:-$HOME/.cache}/kuhaku/signin-firefox"
+        mkdir -p "$profile"
+        # shellcheck disable=SC2016  # expanded by the inner shell
+        setsid -f sh -c '
+          "$1" --no-remote --new-instance --profile "$2" "$3" &
+          ff=$!
+          while kill -0 "$4" 2>/dev/null && kill -0 "$ff" 2>/dev/null; do sleep 2; done
+          sleep 2
+          kill "$ff" 2>/dev/null' sh "$ff" "$profile" "$1" "$PPID" >/dev/null 2>&1
+        exit 0
+      done
     fi
     KUHAKU_SIGNIN_PARENT=$PPID exec setsid -f python3 "$HOME/.local/share/kuhaku/kuhaku-signin.py" "$1" >/dev/null 2>&1 ;;
   *) exec /usr/bin/xdg-open "$@" ;;

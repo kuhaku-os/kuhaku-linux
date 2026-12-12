@@ -28,7 +28,23 @@ import kuhaku_cap
 from kuhaku_base import Home
 from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, SYSTEM_PROMPT, VOICE_PROMPT
 from kuhaku_log import report
-from kuhaku_system import _limits_cache, describe, note_limits, opened, plan_limits, spawn
+from kuhaku_system import _limits_cache, describe, note_limits, opened, plan_limits
+
+SIGNED_OUT = (
+    "Failed to authenticate",
+    "auth login",
+    "reached its time limit",
+    "OAuth token has expired",
+    "Invalid API key",
+    "Not logged in",
+    "not logged in",
+    "Please run /login",
+)
+
+
+def signed_out(text):
+    """Claude Code's words when it is not signed in, or its sign-in has ended."""
+    return any(k in text for k in SIGNED_OUT)
 
 
 class ClaudeJobs(Home):
@@ -446,13 +462,21 @@ class ClaudeJobs(Home):
                         ev, run, tab_id, live, tokens, argv, session_id, result, error, lost
                     )
                 code = proc.wait()
-                # First start: Claude Code is there but not signed in yet. Open its sign-in once.
+                # Not signed in, or the sign-in has ended (each lasts some weeks): never a dead end.
+                # The sign-in window opens by itself, and once you are in the question is asked again.
                 said = (result or "") + " " + (error or "")
-                if kind == "claude" and any(
-                    k in said for k in ("Invalid API key", "/login", "Not logged in", "not logged in", "Please run")
-                ):
-                    result, error = None, "Sign in to Claude in the window that just opened, then ask again."
-                    GLib.idle_add(self.first_sign_in)
+                if kind == "claude" and (run.pop("signed_out", False) or (not result and signed_out(said))):
+                    ended = accounts.login_ends(who) is not None
+                    result, error = (
+                        None,
+                        (
+                            "Your Claude sign-in has ended; it lasts a few weeks. "
+                            if ended
+                            else "Claude needs you to sign in. "
+                        )
+                        + "Sign in in the window that just opened, and I will ask again by myself.",
+                    )
+                    GLib.idle_add(self.sign_in_again, who["id"], tab_id)
                 elif kind in ("codex", "gemini", "grok", "copilot") and not result and not accounts.signed_in(who):
                     result, error = None, f"Sign in to {name} in the window that just opened, then ask again."
                     GLib.idle_add(lambda: self.sign_in(who["id"]) and False)
@@ -538,6 +562,9 @@ class ClaudeJobs(Home):
             # finishes. Those come with an empty result, which must not wipe the answer; words they do
             # have are added under it.
             said = ev.get("result")
+            if ev.get("is_error") and signed_out(str(said or "")):
+                run["signed_out"] = True  # Claude's own words for it; kuhaku shows its own
+                said = None
             if said and said != result:
                 result = said if not result else result + "\n\n" + said
             u = ev.get("usage") or {}
@@ -555,11 +582,103 @@ class ClaudeJobs(Home):
             )
         return session_id, result, error, lost
 
-    def first_sign_in(self):
-        """Right after Claude Code is installed: its own first start, which signs in."""
-        term = HOME / ".local/bin/kuhaku-terminal"
-        spawn([str(term), "-e", self.claude] if term.exists() else ["x-terminal-emulator", "-e", self.claude])
+    def sign_in_again(self, ident, tab_id=None):
+        """Claude said it is not signed in: its sign-in window, once (not one per waiting tab);
+        when it is done, the tab's question goes into the line again."""
+        waiting = self.__dict__.setdefault("ask_after_sign_in", {})
+        if tab_id:
+            waiting.setdefault(ident, set()).add(tab_id)
+        if ident not in getattr(self, "signing", set()):
+            self.sign_in(ident)
         return False
+
+    def signed_in_again(self, ident):
+        """A sign-in is done: the questions that stopped for it are asked again."""
+        for tab_id in self.__dict__.get("ask_after_sign_in", {}).pop(ident, set()):
+            tab = self.tabs.get(tab_id)
+            if tab and tab.get("status") == "idle" and tab.get("question"):
+                self.ask(tab["question"], tab=tab)
+
+    def first_sign_in(self):
+        """Right after Claude Code is installed: the sign-in window, as for any sign-in."""
+        return self.sign_in_again(accounts.active()["id"])
+
+    def check_sign_ins(self):
+        """Every sign-in to Claude has a last day. A few days before it, and once it has passed, a
+        card says so with a Sign in button, so a question never meets a dead end."""
+        warned = self.state.setdefault("sign_in_warned", {})
+        now = time.time()
+        for a in accounts.load()["accounts"]:
+            ends = accounts.login_ends(a)
+            if ends is None or a["id"] in getattr(self, "signing", set()):
+                continue
+            left = ends - now
+            if left > 3 * 86400 or now - warned.get(a["id"], 0) < (6 if left <= 0 else 24) * 3600:
+                continue
+            warned[a["id"]] = now
+            self.save_state()
+            name = accounts.label(a)
+            if left <= 0:
+                title, body = f"Sign in to {name} again", "Its sign-in has ended. It takes a minute."
+            else:
+                days = max(1, round(left / 86400))
+                title = f"{name} sign-in ends in {days} day{'s' if days > 1 else ''}"
+                body = "Sign in again now and nothing stops."
+            self.card(title, body, "Sign in", lambda ident=a["id"]: self.sign_in_again(ident))
+        return True
+
+    def card(self, title, body, button, then):
+        """A notification card with one button (Kūhaku's cards, kuhaku-notify.py)."""
+        from gi.repository import Gio
+
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            got = bus.call_sync(
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                GLib.Variant(
+                    "(susssasa{sv}i)",
+                    (
+                        "Kūhaku",
+                        0,
+                        "",
+                        title,
+                        body,
+                        ["default", button, "go", button],
+                        {"urgency": GLib.Variant("y", 2)},
+                        0,
+                    ),
+                ),
+                GLib.VariantType("(u)"),
+                Gio.DBusCallFlags.NONE,
+                3000,
+                None,
+            )
+        except Exception:
+            report()
+            return
+        nid = got.unpack()[0]
+        waiting = self.__dict__.setdefault("cards", {})
+        waiting[nid] = then
+        if not getattr(self, "cards_heard", False):
+            self.cards_heard = True
+
+            def heard(_c, _s, _p, _i, _n, params):
+                fn = waiting.pop(params.unpack()[0], None)
+                if fn:
+                    fn()
+
+            bus.signal_subscribe(
+                "org.freedesktop.Notifications",
+                "org.freedesktop.Notifications",
+                "ActionInvoked",
+                "/org/freedesktop/Notifications",
+                None,
+                Gio.DBusSignalFlags.NONE,
+                heard,
+            )
 
     def install_claude_code(self):
         """Anthropic's own installer, into ~/.local/bin; then the sign-in opens."""

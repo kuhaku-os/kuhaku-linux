@@ -767,8 +767,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
 
     def sign_in(self, ident, then_use=False):
         """Sign in to an account: the tool's own sign-in, quietly, for that account's folder.
-        Its page opens in Kūhaku's clean sign-in window (signin-bin/xdg-open), not Mado, where your
-        other account is already in. Closing that window stops the tool again."""
+        Its page opens in Kūhaku's clean sign-in window (signin-bin/xdg-open); Claude's in a private
+        Mado tab, so the account already signed in to Mado stays in."""
         acct = next((a for a in accounts.load()["accounts"] if a["id"] == ident), None)
         if not acct:
             return
@@ -784,7 +784,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             KUHAKU_SIGNIN_TITLE="Sign in · " + accounts.label(acct),
         )
         if accounts.kind(acct) == "claude":
-            env["KUHAKU_SIGNIN_BROWSER"] = "firefox"  # Cloudflare's human check stops WebKitGTK
+            env["KUHAKU_SIGNIN_BROWSER"] = "mado"  # its human check stops WebKitGTK: a private Mado tab
         log = open(STATE_DIR / "signin.log", "a")  # noqa: SIM115  handed to the sign-in process as its output
         # stdin stays open: Claude reads a pasted code from it if ever needed; Gemini asks yes/no first.
         p = subprocess.Popen(

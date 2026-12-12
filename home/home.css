@@ -459,6 +459,11 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .runs .row .x:hover { opacity:1; color:var(--fg); background:var(--faint); }
 .runs .all { margin:10px 14px 0; font-size:13px; font-weight:300; color:var(--muted); cursor:pointer; border:0; background:none; padding:0; }
 .runs .all:hover { color:var(--fg); }
+/* The right-click menu of an app on the bar: the same card, smaller, under the app. */
+.appmenu { min-width:180px; padding:16px 10px 10px; }
+.appmenu button { display:block; width:100%; text-align:left; border:0; background:none; cursor:pointer;
+                  padding:8px 14px; border-radius:10px; font:inherit; font-size:15px; font-weight:300; color:var(--fg); }
+.appmenu button:hover { background:var(--faint); }
 
 .hint { position:fixed; left:50%; bottom:44px; transform:translateX(-50%); font-size:12px; font-weight:300;
         color:var(--muted); opacity:0; transition:opacity .4s; letter-spacing:.02em; }

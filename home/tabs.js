@@ -208,7 +208,7 @@ document.addEventListener('mouseup', () => {
 function openMenu() { if (panel) closePanel(); closeRuns(); $('sheetCap').textContent = ''; $('sheet').hidden = false; $('scrim').hidden = false; $('menu').classList.add('open'); }
 function closeMenu() { $('sheet').hidden = true; $('scrim').hidden = true; $('menu').classList.remove('open'); focusInput(); }
 $('menu').addEventListener('click', () => page ? closePage() : $('sheet').hidden ? openMenu() : closeMenu());
-$('scrim').addEventListener('click', () => { closeMenu(); closeRuns(); });
+$('scrim').addEventListener('click', () => { closeMenu(); closeRuns(); if (window.closeAppMenu) closeAppMenu(); });
 
 // The red dot: what is open, and a way to close it.
 const X_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>';

@@ -53,6 +53,41 @@ $('quick').addEventListener('click', (e) => {
   if (b.dataset.xid) return native({ type: 'panel', action: 'focus', xid: b.dataset.xid });
   if (b.dataset.launch) native({ type: 'panel', action: 'launch', id: b.dataset.launch });
 });
+// A right click on an app on the bar opens a small menu: open it, close it, or close every open app.
+$('quick').addEventListener('contextmenu', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  e.preventDefault();
+  openAppMenu(b);
+});
+function openAppMenu(b) {
+  const m = $('appMenu'), xid = b.dataset.xid || '';
+  const w = xid && windows.find((x) => x.xid === xid);
+  const name = (w && w.name) || b.getAttribute('aria-label') || '';
+  m.innerHTML = `<h4>${escWin(name)}</h4>` +
+    `<button data-act="open">${xid ? 'Show' : 'Open'}</button>` +
+    (xid ? '<button data-act="close">Close</button>' : '') +
+    (windows.length > 1 ? '<button data-act="all">Close all</button>' : '');
+  m.dataset.xid = xid; m.dataset.launch = b.dataset.launch || '';
+  const r = b.getBoundingClientRect();
+  m.style.left = Math.max(12, r.left - 8) + 'px'; m.style.top = (r.bottom + 8) + 'px';
+  m.hidden = false; $('scrim').hidden = false;
+}
+window.closeAppMenu = closeAppMenu;
+function closeAppMenu() {
+  if ($('appMenu').hidden) return;
+  $('appMenu').hidden = true;
+  if ($('sheet').hidden && $('runs').hidden) $('scrim').hidden = true;
+}
+$('appMenu').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  const { xid, launch } = $('appMenu').dataset;
+  closeAppMenu();
+  if (a.dataset.act === 'open') return xid ? native({ type: 'panel', action: 'focus', xid }) : native({ type: 'panel', action: 'launch', id: launch });
+  if (a.dataset.act === 'close') return native({ type: 'panel', action: 'close', xid });
+  if (a.dataset.act === 'all') windows.forEach((x) => native({ type: 'panel', action: 'close', xid: x.xid }));
+});
+$('appMenu').addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('appMenu').hidden) { e.stopPropagation(); closeAppMenu(); } }, true);
 function closePage() {
   page = null;
   document.body.classList.remove('paged');

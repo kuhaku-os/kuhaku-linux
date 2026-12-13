@@ -310,7 +310,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
 
     # --- status / theme ---------------------------------------------------
     def push_status(self):
-        self.send("setAccount", {"name": accounts.active()["name"], "many": len(accounts.ready("claude")) > 1})
+        self.send("setAccount", self.account_status())
         self.send("setMicMode", self.config.get("mic_button") or "talk")
         self.send("setBarApps", bar_ai(self.config))
         self.send(
@@ -742,6 +742,54 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             argv = MENU[item]
             spawn(argv)
 
+    def account_status(self):
+        """The top bar's switcher: who answers the open tab, and every AI and account to choose
+        from. One not signed in is listed too (it offers Sign in), so the switcher never vanishes."""
+        tab = self.tabs.get(self.tabs.current) or {}
+        agent = tab.get("agent") or ""
+        here = agent[5:] if agent.startswith("acct:") else accounts.active()["id"]
+        rows = [
+            {
+                "id": a["id"],
+                "kind": accounts.kind(a),
+                "name": a["name"],
+                "label": accounts.label(a),
+                "signedIn": accounts.signed_in(a),
+                "signing": a["id"] in getattr(self, "signing", set()),
+                "on": a["id"] == here,
+            }
+            for a in accounts.load()["accounts"]
+            if accounts.kind(a) != "local" or accounts.signed_in(a)
+        ]
+        on = next((r for r in rows if r["on"]), rows[0] if rows else {"name": "", "kind": "claude", "label": ""})
+        return {"name": on["name"], "kind": on["kind"], "label": on["label"], "many": len(rows) > 1, "list": rows}
+
+    def use_account(self, ident):
+        """Chosen in the top bar's switcher. A Claude account becomes the one the home screen uses
+        (the open tab follows it); another AI answers the open tab. Not signed in: sign in first,
+        and it is chosen once that is done."""
+        acct = next((a for a in accounts.load()["accounts"] if a["id"] == ident), None)
+        tab = self.tabs.get(self.tabs.current)
+        if not acct or not tab:
+            return False
+        if not accounts.signed_in(acct):
+            self.sign_in(ident, then_use=True)
+            return False
+        if accounts.kind(acct) == "claude":
+            if (tab.get("agent") or "").startswith("acct:"):
+                tab.update(agent="", session_id=None)
+            self.switch_account(ident)
+        else:
+            if tab["status"] in ("running", "queued"):
+                self.note("Busy", "Choose when this tab's job is done")
+                return False
+            if tab.get("agent") != "acct:" + ident:
+                tab.update(agent="acct:" + ident, session_id=None)
+            self.tabs.save()
+            self.push_tabs()
+            self.push_status()
+        return False
+
     def switch_account(self, ident=None):
         """Another Claude account: its own conversation picks up where it was left."""
         target = next((a for a in accounts.load()["accounts"] if a["id"] == ident), None) if ident else None
@@ -818,7 +866,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
                     self.note("Signed in", accounts.label(acct))
                     self.signed_in_again(ident)
                 if done and then_use:
-                    self.switch_account(ident)
+                    self.use_account(ident)
                 self.push_status()
                 self.send("panelData", {"action": "prefs", "data": self.read_prefs()})
                 return False

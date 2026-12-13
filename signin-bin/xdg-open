@@ -9,6 +9,16 @@ case "$1" in
   http://*|https://*)
     if [ "$KUHAKU_SIGNIN_BROWSER" = mado ]; then
       if command -v mado >/dev/null && { [ -x /usr/bin/chromium ] || [ -x /usr/lib/chromium/chromium ]; }; then
+        # Mado opened first and given a moment, so the page comes as a tab of Mado's own and
+        # never in a bare Chromium window while both are still starting.
+        if ! curl -s -m 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
+          setsid -f mado >/dev/null 2>&1
+          i=0
+          while [ $i -lt 30 ] && ! curl -s -m 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1; do
+            sleep 1; i=$((i + 1))
+          done
+          sleep 2
+        fi
         setsid -f mado --private "$1" >/dev/null 2>&1
         exit 0
       fi

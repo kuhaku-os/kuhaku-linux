@@ -255,6 +255,8 @@ class Panels(Home):
             later(self.switch_account, accounts.add(msg.get("name", ""), msg.get("kind") or "claude"))
         elif action == "account-use":
             later(self.switch_account, msg.get("id"))
+        elif action == "account-pick":  # the top bar's switcher
+            later(self.use_account, msg.get("id"))
         elif action == "account-cycle":
             later(self.switch_account)
         elif action == "account-signin":
@@ -303,6 +305,7 @@ PANEL = {
         for a in (
             "account-use",
             "account-cycle",
+            "account-pick",
             "account-add",
             "account-signin",
             "account-remove",

@@ -319,6 +319,7 @@ class ClaudeJobs(Home):
 
     def push_tabs(self):
         self.send("setTabs", dict(self.tabs.public(), agents=self.agent_choices()))
+        self.send("setAccount", self.account_status())  # the switcher shows who answers the open tab
 
     def restore_tab(self):
         """The open tab as it is: working (with what Claude has done so far), waiting, or at rest."""
@@ -467,18 +468,18 @@ class ClaudeJobs(Home):
                 said = (result or "") + " " + (error or "")
                 if kind == "claude" and (run.pop("signed_out", False) or (not result and signed_out(said))):
                     ended = accounts.login_ends(who) is not None
+                    what = (
+                        f"The sign-in to {accounts.label(who)} has ended (each lasts some weeks)."
+                        if ended
+                        else (f"{accounts.label(who)} is not signed in.")
+                    )
                     result, error = (
                         None,
-                        (
-                            "Your Claude sign-in has ended; it lasts a few weeks. "
-                            if ended
-                            else "Claude needs you to sign in. "
-                        )
-                        + "Sign in in the window that just opened, and I will ask again by myself.",
+                        what + " Its sign-in page just opened in Mado: sign in there, and I ask again by myself.",
                     )
                     GLib.idle_add(self.sign_in_again, who["id"], tab_id)
                 elif kind in ("codex", "gemini", "grok", "copilot") and not result and not accounts.signed_in(who):
-                    result, error = None, f"Sign in to {name} in the window that just opened, then ask again."
+                    result, error = None, f"Sign in to {name} on the page that just opened, then ask again."
                     GLib.idle_add(lambda: self.sign_in(who["id"]) and False)
                 if self.procs.get(tab_id) is not proc:
                     return  # cancelled
@@ -582,13 +583,17 @@ class ClaudeJobs(Home):
             )
         return session_id, result, error, lost
 
-    def sign_in_again(self, ident, tab_id=None):
+    def sign_in_again(self, ident, tab_id=None, force=False):
         """Claude said it is not signed in: its sign-in window, once (not one per waiting tab);
         when it is done, the tab's question goes into the line again."""
         waiting = self.__dict__.setdefault("ask_after_sign_in", {})
         if tab_id:
             waiting.setdefault(ident, set()).add(tab_id)
-        if ident not in getattr(self, "signing", set()):
+        # Already waiting for it: the page opens afresh when asked again (a Sign in button) or
+        # after a minute (the page may have been closed); not once per tab that stopped at once.
+        started = self.__dict__.setdefault("sign_in_started", {})
+        if force or ident not in getattr(self, "signing", set()) or time.time() - started.get(ident, 0) > 60:
+            started[ident] = time.time()
             self.sign_in(ident)
         return False
 
@@ -624,7 +629,7 @@ class ClaudeJobs(Home):
                 days = max(1, round(left / 86400))
                 title = f"{name} sign-in ends in {days} day{'s' if days > 1 else ''}"
                 body = "Sign in again now and nothing stops."
-            self.card(title, body, "Sign in", lambda ident=a["id"]: self.sign_in_again(ident))
+            self.card(title, body, "Sign in", lambda ident=a["id"]: self.sign_in_again(ident, force=True))
         return True
 
     def card(self, title, body, button, then):

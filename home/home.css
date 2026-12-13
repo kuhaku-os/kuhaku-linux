@@ -13,6 +13,16 @@ body { background:var(--bg); color:var(--fg); font-family:'Inter Variable','Inte
 .status .time { color:var(--fg); font-weight:400; font-variant-numeric:tabular-nums; }
 /* The Claude account in use: shown only when there is more than one; a click switches. */
 .stat.acct { display:flex; align-items:center; gap:8px; }
+#acctMark { display:flex; }
+.stat.acct .letter, .ais .letter { font-size:12.5px; font-weight:300; width:16px; text-align:center; }
+.ais { margin-top:22px; }
+.ais .net .top { gap:14px; }
+.ais .aimark { display:flex; width:16px; color:var(--muted); }
+.ais .net.on .aimark { color:var(--fg); }
+.ais .net.on .aimark svg .acc { stroke:var(--accent); }
+.ais .net.out .n { color:var(--muted); }
+.ais .aistate { font-size:12.5px; color:var(--muted); }
+.ais .net:hover .n { color:var(--fg); }
 .stat.acct.flip svg { animation:rise .35s cubic-bezier(.2,.7,.2,1) both; }
 .aigrid { display:grid; grid-template-columns:140px repeat(5, 1fr) auto; column-gap:20px; align-items:center; row-gap:18px; padding:14px 0; font-size:15px; font-weight:300; }
 .aigrid .k { color:var(--muted); }

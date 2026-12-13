@@ -348,12 +348,29 @@ class NetworkCard(PageCase):
 
 
 class AccountMark(PageCase):
-    def test_the_mark_follows_the_account(self):
+    def test_the_mark_follows_who_answers(self):
         self.page = home()
-        shown = "return ['acctHome', 'acctWork'].filter((i) => getComputedStyle(document.getElementById(i)).display !== 'none');"
-        self.page.js("setAccount({name: 'Private', many: true}); return true;")
-        self.assertEqual(self.page.js(shown), ["acctHome"])
-        self.page.js("setAccount({name: 'Work', many: true}); return true;")
-        self.assertEqual(self.page.js(shown), ["acctWork"])
+        rows = [
+            {"id": "private", "kind": "claude", "name": "Private", "label": "Claude · Private", "signedIn": True},
+            {"id": "work", "kind": "claude", "name": "Work", "label": "Claude · Work", "signedIn": False},
+            {"id": "gem", "kind": "gemini", "name": "Personal", "label": "Gemini · Personal", "signedIn": True},
+        ]
+
+        def status(i):
+            r = [dict(x, on=j == i) for j, x in enumerate(rows)]
+            return json.dumps(dict(r[i], many=True, list=r))
+
+        mark = "return document.getElementById('acctMark').innerHTML;"
+        self.page.js(f"setAccount({status(0)}); return true;")
+        self.assertIn("M4 12l8-8 8 8", self.page.js(mark))  # the house
+        self.page.js(f"setAccount({status(1)}); return true;")
+        self.assertIn("M4 8h16", self.page.js(mark))  # the desk
+        self.page.js(f"setAccount({status(2)}); return true;")
+        self.assertIn('class="logo"', self.page.js(mark))  # Gemini's own mark
+        # A click lists them all; one not signed in says so, and choosing it signs in.
         self.page.click("#acctBtn")
-        self.assertIn({"type": "panel", "action": "account-cycle"}, self.page.messages)
+        listed = self.page.js("return [...document.querySelectorAll('[data-acct]')].map((r) => r.textContent);")
+        self.assertEqual(len(listed), 3)
+        self.assertIn("Sign in", listed[1])
+        self.page.click('[data-acct="work"]')
+        self.assertIn({"type": "panel", "action": "account-pick", "id": "work"}, self.page.messages)

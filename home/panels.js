@@ -3,7 +3,7 @@
 // ---- Panels: calendar, Wi-Fi, battery -----------------------------------
 let panel = null, panelTimer;
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const triggers = { calendar: 'calBtn', light: 'timeBtn', wifi: 'wifiBtn', battery: 'batteryWrap' };
+const triggers = { calendar: 'calBtn', light: 'timeBtn', wifi: 'wifiBtn', battery: 'batteryWrap', account: 'acctBtn' };
 
 function openPanel(name) {
   if (panel === name) return closePanel();
@@ -17,6 +17,7 @@ function openPanel(name) {
   clearInterval(panelTimer);
   if (name === 'calendar') { calAdding = false; calNote = ''; calAsked = ''; native({ type: 'panel', action: 'calendar' }); cal.y = today().getFullYear(); cal.m = today().getMonth(); cal.mode = 'month'; cal.sel = today(); renderCal(); askEvents(); }
   if (name === 'light') renderLight();
+  if (name === 'account') renderAccounts();
   if (name === 'notices') { notices = null; renderNotices(); native({ type: 'panel', action: 'notices' }); }
   if (name === 'wifi') { native({ type: 'panel', action: 'vpn' }); bt.note = ''; native({ type: 'panel', action: 'bt' }); wifi.open = null; renderWifi(); native({ type: 'panel', action: 'wifi' }); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (name === 'battery') {

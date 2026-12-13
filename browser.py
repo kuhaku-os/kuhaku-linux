@@ -27,6 +27,7 @@ import base64
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -184,6 +185,7 @@ class Browser:
         self.jobs: dict[str, dict] = {}
         self.quitting = False
         self.emulated: Tab | None = None
+        self.boot_blanks: set[str] = set()  # the blank page Chromium starts with, never a Mado tab
         self.adopted: set[str] = set()  # ... and those already taken over (never twice)
         self.strays: set[str] = set()  # pages in Chromium's own incognito, on their way to Mado's private tabs
         self.ready = False
@@ -278,6 +280,14 @@ class Browser:
     def first_targets(self, result, _error):
         blanks = [t for t in result.get("targetInfos", []) if t.get("type") == "page"]
         for t in blanks:
+            # Never shown in the tab row: two "New tab"s that then vanish is a flicker, not a tab.
+            self.boot_blanks.add(t["targetId"])
+            tab = self.by_id.get(t["targetId"])
+            if tab and tab in self.sets[tab.key]:
+                self.sets[tab.key].remove(tab)
+                if self.front.get(tab.key) is tab:
+                    self.front[tab.key] = None
+                self.changed_tabs()
             if not self.contexts["normal"]:
                 self.contexts["normal"] = t.get("browserContextId", "")
             self.cdp.call(
@@ -295,7 +305,7 @@ class Browser:
 
         def drop_blanks():
             for t in blanks:
-                if t["targetId"] in self.by_id and len(self.sets["normal"]) > 1:
+                if t["targetId"] in self.by_id and self.sets["normal"]:
                     self.cdp.call("Target.closeTarget", {"targetId": t["targetId"]})
 
         QTimer.singleShot(1500, drop_blanks)
@@ -312,8 +322,8 @@ class Browser:
         except Exception:
             report()
         if private:
-            self.pending.insert(0, ("", True))
-            self.pending[1:1] = [(u, True) for u in urls]
+            # The addresses in a private tab each; a blank private tab only if none was given.
+            self.pending[0:0] = [(u, True) for u in urls] or [("", True)]
             return saved
         return saved + urls
 
@@ -412,6 +422,8 @@ class Browser:
             self.window_ids[tab.key] = wid
             known = wid
         if wid == known:
+            if tab.id in self.boot_blanks:
+                return
             if tab not in self.sets[tab.key] and tab.id not in self.placing:
                 # Opened by the page (a link to a new tab) or by Chromium: beside its opener.
                 opener = self.by_id.get(tab.opener)
@@ -802,7 +814,8 @@ class Browser:
             self.known_xids.add(w)
             if not self.windows["normal"]:
                 self.take_window(w, "normal")
-            elif self.expect_private and not self.windows["private"] and time.monotonic() - self.expect_private < 10:
+            # A busy computer (just after logging in) can take a while to show the window.
+            elif self.expect_private and not self.windows["private"] and time.monotonic() - self.expect_private < 30:
                 self.expect_private = 0.0
                 self.take_window(w, "private")
 
@@ -830,7 +843,7 @@ class Browser:
         self.place()
         QTimer.singleShot(150, self.place)  # once the window manager has it again
         self.follow(w)
-        QTimer.singleShot(200, lambda: self.x.activate(w))
+        QTimer.singleShot(200, self.raise_)
 
     def follow(self, w):
         """The bar rides on Chromium's window: transient for it, so they stack as one."""
@@ -1620,10 +1633,14 @@ class Browser:
         self.raise_()
 
     def raise_(self):
+        """Mado in front: also over the home screen (where links from Kūhaku are often clicked);
+        a private window still on its way is brought forward when it comes (take_window)."""
         w = self.windows.get(self.key())
         if w:
             self.x.map(w)
             self.x.activate(w)
+            # The window manager's own way too: it also leaves "show the home screen".
+            QTimer.singleShot(250, lambda: subprocess.Popen(["wmctrl", "-i", "-a", hex(w)], stderr=subprocess.DEVNULL))
 
     def save(self, closed=False):
         """closed: the user closed the last everyday tab, so nothing comes back next time

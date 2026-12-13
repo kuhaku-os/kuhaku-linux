@@ -167,6 +167,7 @@ body.dim .stage { opacity:.08; filter:blur(3px); pointer-events:none; }
 .pw input { flex:1; min-width:0; border:0; outline:none; background:transparent; padding:0; font:inherit; font-size:18px;
             font-weight:200; color:var(--fg); caret-color:var(--accent); }
 .pw input::placeholder { color:currentColor; opacity:.45; }
+.pw .pw-show { align-self:center; flex-shrink:0; }
 
 /* Battery */
 .big { font-size:72px; font-weight:200; letter-spacing:-.04em; line-height:1; font-variant-numeric:tabular-nums; }

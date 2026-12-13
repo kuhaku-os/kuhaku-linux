@@ -91,9 +91,11 @@ $('panel').addEventListener('click', (e) => {
   if (a === 'cal-month') { cal.m = +v; cal.mode = 'month'; renderCal('l'); }
   if (a === 'cal-day') { const [y, m, d] = v.split('-').map(Number); cal.sel = new Date(y, m, d);
                           if (m !== cal.m) { const dir = (y * 12 + m) > (cal.y * 12 + cal.m) ? 'l' : 'r'; cal.y = y; cal.m = m; renderCal(dir); } else renderCal(); }
+  if (a === 'wifi-show') { wifi.show = !wifi.show; const i = t.parentElement.querySelector('input'); i.type = wifi.show ? 'text' : 'password'; t.textContent = wifi.show ? 'Hide' : 'Show'; i.focus(); return; }
   if (a === 'net') {
+    if (e.target.closest('.pw')) return;
     const n = wifi.data.networks[+v]; if (n.active || wifi.busy) return;
-    if (n.secure && !n.known) { wifi.open = wifi.open === n.ssid ? null : n.ssid; renderWifi(); }
+    if (n.secure && !n.known) { wifi.open = wifi.open === n.ssid ? null : n.ssid; wifi.show = false; renderWifi(); }
     else connect(n.ssid);
   }
   if (a === 'vpn') {
@@ -106,7 +108,7 @@ $('panel').addEventListener('click', (e) => {
   if (a === 'wifi-off') { wifi.toggling = true; native({ type: 'panel', action: 'wifi-radio', on: !wifi.data?.enabled }); renderWifi(); }
   if (a === 'wifi-rescan') { wifi.scanning = true; renderWifi(); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (a === 'wifi-disconnect') native({ type: 'panel', action: 'wifi-disconnect', ssid: v });
-  if (a === 'wifi-pass') { wifi.open = wifi.open === v ? null : v; wifi.note[v] = ''; renderWifi(); }
+  if (a === 'wifi-pass') { wifi.open = wifi.open === v ? null : v; wifi.note[v] = ''; wifi.show = false; renderWifi(); }
   if (a === 'wifi-forget') { if (wifi.open === v) wifi.open = null; native({ type: 'panel', action: 'wifi-forget', ssid: v }); }
   if (a === 'care') { battery.care = v; renderBattery(); native({ type: 'panel', action: 'charge', care: v }); }
   if (a === 'profile') { battery.profile = v; renderBattery(); native({ type: 'panel', action: 'power-profile', profile: v }); }
@@ -305,6 +307,8 @@ function netTabs() {
     return `<button class="ntab${k === cur ? ' on' : ''}" data-act="ntab" data-v="${k}">${label}${live ? '<span class="cdot"></span>' : ''}</button>`;
   }).join('') + '</nav>';
 }
+// Show / Hide beside a Wi‑Fi password: mousedown is held back so the field keeps its focus (and its text).
+const showBtn = () => `<button class="p-link pw-show" data-act="wifi-show" onmousedown="event.preventDefault()">${wifi.show ? 'Hide' : 'Show'}</button>`;
 function renderWifi() {
   if (wifi.tab === 'vpn' && vpn.data && vpn.data.length) return showNet(netTabs() + vpnSection());
   if (wifi.tab === 'bt') return showNet(netTabs() + btSection());
@@ -318,7 +322,7 @@ function renderWifi() {
                 <p class="p-sub">Connected · ${cur.band} · ${quality(cur.signal)}</p></div>
                 <button class="p-link" data-act="wifi-disconnect" data-v="${esc(cur.ssid)}">Disconnect</button></div>
                 <div class="netacts"><button class="p-link" data-act="wifi-pass" data-v="${esc(cur.ssid)}">Change password</button><button class="p-link" data-act="wifi-forget" data-v="${esc(cur.ssid)}">Forget</button></div>
-                ${wifi.open === cur.ssid ? `<div class="pw" style="margin-left:22px"><span class="line"></span><input type="password" placeholder="New password" spellcheck="false"></div>${wifi.note[cur.ssid] ? `<div class="note err" style="margin-left:22px">${esc(wifi.note[cur.ssid])}</div>` : ''}` : ''}`
+                ${wifi.open === cur.ssid ? `<div class="pw" style="margin-left:22px"><span class="line"></span><input type="${wifi.show ? 'text' : 'password'}" placeholder="New password" spellcheck="false" autocomplete="off">${showBtn()}</div>${wifi.note[cur.ssid] ? `<div class="note err" style="margin-left:22px">${esc(wifi.note[cur.ssid])}</div>` : ''}` : ''}`
              : '<p class="p-sub" style="margin-top:14px">Not connected.</p>';
     h += `<div class="p-label"><span>Networks</span>${wifi.scanning && !d.networks.length ? '' : '<button class="p-link" data-act="wifi-rescan">Refresh</button>'}</div><ul class="nets">`;
     nets.forEach((n, i) => {
@@ -328,7 +332,7 @@ function renderWifi() {
       if (busy) h += '<div class="p-wait" style="padding:6px 0 0;font-size:12px"><span class="dot"></span>Connecting…</div>';
       else if (note) h += `<div class="note err">${esc(note)}</div>`;
       else if (n.known) h += `<div class="note">Saved · <button class="p-link inline" data-act="wifi-forget" data-v="${esc(n.ssid)}">Forget</button></div>`;
-      if (wifi.open === n.ssid && !busy) h += `<div class="pw" onclick="event.stopPropagation()"><span class="line"></span><input type="password" placeholder="Password" spellcheck="false"></div>`;
+      if (wifi.open === n.ssid && !busy) h += `<div class="pw"><span class="line"></span><input type="${wifi.show ? 'text' : 'password'}" placeholder="Password" spellcheck="false" autocomplete="off">${showBtn()}</div>`;
       h += '</li>';
     });
     h += '</ul>';

@@ -151,6 +151,7 @@ class Tab:
 
 class Browser:
     startup: tuple = ([], False)  # the addresses (and private or not) Mado was started with
+    warm = False  # started at login with --warm: ready, but nothing shown until opened
 
     def __init__(self, app):
         self.app = app
@@ -191,6 +192,10 @@ class Browser:
         self.adopted: set[str] = set()  # ... and those already taken over (never twice)
         self.strays: set[str] = set()  # pages in Chromium's own incognito, on their way to Mado's private tabs
         self.ready = False
+        self.restart_warm = False
+        self.window_coming = False  # the everyday tabs' window is asked for, not there yet
+        self.resting = False  # closed, but kept warm: Chromium runs with no window, Mado waits
+        self.made = code_time()  # Mado's own files then: changed files mean a fresh start
         self.pending: list[tuple[str, bool]] = []  # addresses asked for before Chromium was there
         self.save_timer = QTimer()
         self.save_timer.setSingleShot(True)
@@ -304,10 +309,13 @@ class Browser:
                 {"targetId": t["targetId"]},
                 done=lambda r, _e: self.window_ids.__setitem__("normal", r.get("windowId")),
             )
+        self.ready = True
+        if Browser.warm and not self.pending:
+            self.rest(save=False)  # started at login: nothing shows until Mado is opened
+            return
         urls = self.restore_list() or [NEWTAB]
         for i, u in enumerate(urls):
             self.create(u, "normal", focus=i == len(urls) - 1)
-        self.ready = True
         for u, p in self.pending:
             self.open([u] if u else [], private=p)
         self.pending = []
@@ -349,6 +357,7 @@ class Browser:
         """The everyday tabs from last time, then the addresses Mado was started with
         (a private start opens those in a private tab once the everyday ones are back)."""
         urls, private = self.startup
+        self.startup = ([], False)  # the addresses Mado was started with: once
         saved = []
         try:
             saved = [u for u in json.loads(STATE.read_text()).get("tabs", []) if u][:20]
@@ -364,6 +373,8 @@ class Browser:
 
     def on_engine_gone(self):
         if self.quitting:
+            if self.restart_warm:
+                os.execv(sys.executable, [sys.executable, str(HERE / "browser.py"), "--warm"])
             QTimer.singleShot(0, self.app.quit)
             return
         self.save()
@@ -376,8 +387,10 @@ class Browser:
             if code is None and time.monotonic() - waited < 3:
                 QTimer.singleShot(100, settle)
                 return
+            if self.restart_warm:
+                os.execv(sys.executable, [sys.executable, str(HERE / "browser.py"), "--warm"])
             if code == 0:
-                self.app.quit()  # Chromium ended as asked (its last window closed)
+                self.app.quit()  # Chromium ended as asked
             else:
                 self.heal(code)
 
@@ -415,6 +428,13 @@ class Browser:
             if not self.windows["private"] and not self.sets["private"]:
                 params["newWindow"] = True
                 self.expect_private = time.monotonic()
+        elif not self.windows["normal"] and not self.sets["normal"] and not self.window_coming:
+            # The first everyday tab: its window, already where Mado puts it. The tabs asked for
+            # with it go into that window (Chromium does them in order).
+            self.window_coming = True
+            a = self.area()
+            top = a.y() + self.bar_h - self.ui_top
+            params.update(newWindow=True, left=a.x(), top=top, width=a.width(), height=a.height() - top + a.y())
 
         def made(result, error):
             tid = result.get("targetId")
@@ -450,6 +470,8 @@ class Browser:
         if url.startswith(("devtools://", "chrome-extension://")):
             return
         ctx = info.get("browserContextId", "")
+        if ctx and not self.contexts["normal"] and ctx != self.contexts["private"]:
+            self.contexts["normal"] = ctx  # Chromium starts with no page: the first one is Mado's own
         key = "private" if ctx and ctx == self.contexts["private"] else "normal"
         tid = info["targetId"]
         if tid in self.by_id:
@@ -509,7 +531,7 @@ class Browser:
 
     def on_target_gone(self, tid):
         tab = self.by_id.pop(tid, None)
-        if not tab:
+        if not tab or self.resting:
             return
         self.by_session.pop(tab.session, None)
         tabs = self.sets[tab.key]
@@ -526,8 +548,8 @@ class Browser:
             return
         if not tabs and tab.key == "normal" and not self.quitting:
             # Not closed in Mado (that is close_tab): its window was closed from the overview, or
-            # the page closed itself. Mado ends, and its tabs come back next time.
-            self.quit()
+            # the page closed itself. Mado rests, and its tabs come back next time.
+            self.rest()
             return
         if tab is self.current:
             self.current = None
@@ -622,7 +644,7 @@ class Browser:
         if tab is None or tab not in self.tabs:
             return
         if len(self.tabs) == 1 and tab.key == "normal":
-            self.quit(closed=True)
+            self.rest(closed=True)
             return
         if tab is self.current and len(self.tabs) > 1:
             i = self.tabs.index(tab)
@@ -943,6 +965,8 @@ class Browser:
                 self.take_window(w, "private")
 
     def take_window(self, w, key):
+        if key == "normal":
+            self.window_coming = False
         x = self.x
         x.no_decorations(w)
         x.set_class(w, "browser.py", "browser.py")
@@ -1094,7 +1118,7 @@ class Browser:
             "newTab": self.new_tab,
             "closeTab": self.close_tab,
             "closeAll": self.close_all,
-            "quit": self.quit,
+            "quit": self.rest,
             "private": lambda: self.set_mode("normal" if self.mode == "private" else "private"),
             "next": lambda: self.step(1),
             "previous": lambda: self.step(-1),
@@ -1142,7 +1166,7 @@ class Browser:
             "Ctrl+T": self.new_tab,
             "Ctrl+W": self.close_tab,
             "Ctrl+Shift+W": self.close_all,
-            "Ctrl+Q": self.quit,
+            "Ctrl+Q": self.rest,
             "Ctrl+Tab": lambda: self.step(1),
             "Ctrl+PgDown": lambda: self.step(1),
             "Ctrl+Shift+Tab": lambda: self.step(-1),
@@ -1289,7 +1313,7 @@ class Browser:
             if w:
                 self.x.iconify(w)
         elif kind == "quit":
-            self.quit()
+            self.rest()
         elif kind == "openDownloads" or kind == "showDownload":
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(browser_engine.DOWNLOADS)))
         elif kind == "openDownload":
@@ -1737,6 +1761,10 @@ class Browser:
     # --- opening, saving, quitting ----------------------------------------
     def open(self, urls, private=False):
         # Links from other apps open with the everyday tabs, never in private ones.
+        if self.resting:
+            self.come_back([u for u in urls if u] if not private else [])
+            if not private:
+                return
         if not self.ready:
             self.pending += [(u, private) for u in urls] or [("", private)]
             return
@@ -1758,12 +1786,86 @@ class Browser:
     def raise_(self):
         """Mado in front: also over the home screen (where links from Kūhaku are often clicked);
         a private window still on its way is brought forward when it comes (take_window)."""
+        if self.resting:
+            self.come_back([])
+            return
         w = self.windows.get(self.key())
         if w:
             self.x.map(w)
             self.x.activate(w)
             # The window manager's own way too: it also leaves "show the home screen".
             QTimer.singleShot(250, lambda: subprocess.Popen(["wmctrl", "-i", "-a", hex(w)], stderr=subprocess.DEVNULL))
+
+    # --- resting: closed, kept warm ---------------------------------------
+    def rest(self, closed=False, save=True):
+        """Mado closes as the user sees it: its tabs are saved and closed, its windows go, but
+        Chromium and Mado keep running (with nothing open, and nothing ticking) so it comes back
+        at once. If Mado's own files changed since it started (an update), it ends instead, and a
+        fresh one starts warm."""
+        if self.resting or self.quitting:
+            return
+        if save:
+            self.save(closed)
+        if code_time() != self.made:
+            self.restart_warm = True
+            self.quit(closed, save=False)
+            return
+        self.resting = True
+        if self.mode == "developer":
+            self.developer(False)
+        self.mode = "normal"
+        for t in list(self.by_id.values()):
+            self.cdp.call("Target.closeTarget", {"targetId": t.id})
+        ctx = self.contexts["private"]
+        if ctx:
+            self.cdp.call("Target.disposeBrowserContext", {"browserContextId": ctx})
+        for k in ("normal", "private"):
+            self.sets[k].clear()
+            self.front[k] = None
+            self.windows[k] = 0
+            self.window_ids[k] = None
+            self.stopped[k].clear()
+        self.contexts["private"] = ""
+        self.tabs = self.sets["normal"]
+        self.by_id.clear()
+        self.by_session.clear()
+        self.placing.clear()
+        self.waking.clear()
+        self.current = None
+        self.bar_parent = 0
+        self.window_coming = False
+        self.fullscreen = False
+        self.bar.hide()
+        if self.pane:
+            self.pane.hide()
+        self.save_timer.stop()
+        for t in self.ticking():
+            t.stop()
+
+    def come_back(self, urls):
+        """Opened again: last time's tabs (and any addresses given) in a new window."""
+        self.resting = False
+        for t in self.ticking():
+            t.start()
+        self.follow_theme()
+        urls = self.restore_list() + list(urls)
+        if not urls:
+            urls = [NEWTAB]
+        waited = time.monotonic()
+
+        def when_gone(result, _error):
+            # The window closed a moment ago may still be going: new tabs would land in it.
+            pages = [t for t in result.get("targetInfos", []) if t.get("type") == "page"]
+            if pages and time.monotonic() - waited < 2:
+                QTimer.singleShot(50, lambda: self.cdp.call("Target.getTargets", {}, done=when_gone))
+                return
+            for i, u in enumerate(urls):
+                self.create(u, "normal", focus=i == len(urls) - 1)
+
+        self.cdp.call("Target.getTargets", {}, done=when_gone)
+
+    def ticking(self):
+        return (self.x_timer, self.window_timer, self.notes_timer, self.theme_timer)
 
     def state(self):
         """What Mado shows, for the tests (asked over its socket)."""
@@ -1780,6 +1882,7 @@ class Browser:
             "engine": self.proc.pid if self.proc else 0,
             "windows": self.windows,
             "shown": self.bar.isVisible(),
+            "resting": self.resting,
         }
 
     def save(self, closed=False):
@@ -1792,10 +1895,11 @@ class Browser:
         keep_previous(STATE, urls)
         STATE.write_text(json.dumps({"tabs": urls}))
 
-    def quit(self, closed=False):
+    def quit(self, closed=False, save=True):
         if self.quitting:
             return
-        self.save(closed)
+        if save:
+            self.save(closed)
         self.quitting = True
         self.bar.hide()
         if self.pane:
@@ -1805,9 +1909,19 @@ class Browser:
         def end():
             if self.proc and self.proc.poll() is None:
                 self.proc.terminate()
+            if self.restart_warm:
+                os.execv(sys.executable, [sys.executable, str(HERE / "browser.py"), "--warm"])
             self.app.quit()
 
         QTimer.singleShot(4000, end)
+
+
+def code_time():
+    """When Mado's own files last changed (an update installs new ones)."""
+    try:
+        return max(p.stat().st_mtime for p in HERE.glob("browser*.py"))
+    except ValueError:
+        return 0.0
 
 
 def keep_previous(path, urls):
@@ -1845,6 +1959,8 @@ def main():
     sock = QLocalSocket()
     sock.connectToServer(SOCKET)
     if sock.waitForConnected(300):
+        if "--warm" in sys.argv[1:]:
+            return 0  # already running: a warm start shows nothing
         sock.write(json.dumps({"urls": urls, "private": True} if private else urls).encode())
         sock.waitForBytesWritten(1000)
         sock.disconnectFromServer()
@@ -1859,30 +1975,63 @@ def main():
     QLocalServer.removeServer(SOCKET)
     server.listen(SOCKET)
     Browser.startup = (urls, private)
+    Browser.warm = "--warm" in sys.argv[1:] and not urls
     b = Browser(app)
 
+    lines = set()  # the open connections, held here until Mado is done with each
+
+    def handle(got):
+        if isinstance(got, dict) and got.get("ask") == "state":
+            return json.dumps(b.state()).encode()  # for the tests: what Mado shows now
+        if isinstance(got, dict) and got.get("do"):
+            b.do(str(got["do"]))
+        elif isinstance(got, dict):
+            b.open(got.get("urls") or [], private=bool(got.get("private")))
+        elif got:
+            b.open(got)
+        else:
+            b.raise_()
+        return None
+
     def incoming():
-        c = server.nextPendingConnection()
+        while server.hasPendingConnections():
+            take(server.nextPendingConnection())
 
-        def read():
+    def take(c):
+        """One message per connection: the addresses from a second Mado (which hangs up at once)
+        or a test's question (answered on the same line). Read as it comes, so a line that is gone
+        is never read, and a message in pieces is read whole."""
+        buf = bytearray()
+        state = {"done": False}
+        lines.add(c)
+
+        def finish(gone):
+            if state["done"]:
+                return
+            buf.extend(bytes(c.readAll()))
             try:
-                got = json.loads(bytes(c.readAll()).decode() or "[]")
-            except Exception:
+                got = json.loads(bytes(buf).decode() or "[]")
+            except ValueError:
+                if not gone:
+                    return  # more is coming
                 got = []
-            if isinstance(got, dict) and got.get("ask") == "state":
-                c.write(json.dumps(b.state()).encode())  # for the tests: what Mado shows now
+            state["done"] = True
+            answer = handle(got)
+            if answer and not gone:
+                c.write(answer)
                 c.flush()
-            elif isinstance(got, dict) and got.get("do"):
-                b.do(str(got["do"]))
-            elif isinstance(got, dict):
-                b.open(got.get("urls") or [], private=bool(got.get("private")))
-            elif got:
-                b.open(got)
-            else:
-                b.raise_()
 
-        c.readyRead.connect(read)
-        c.disconnected.connect(c.deleteLater)
+        def gone():
+            finish(True)
+            lines.discard(c)
+            c.deleteLater()
+
+        c.readyRead.connect(lambda: finish(False))
+        c.disconnected.connect(gone)
+        if c.state() == QLocalSocket.LocalSocketState.UnconnectedState:
+            gone()  # hung up before Mado got to it: what it sent is still there
+        elif c.bytesAvailable():
+            finish(False)
 
     server.newConnection.connect(incoming)
     signal.signal(signal.SIGTERM, lambda *_: QTimer.singleShot(0, b.quit))

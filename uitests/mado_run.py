@@ -172,8 +172,11 @@ class Mado:
                 return None
             data = b""
             while True:
+                chunk = s.recv(1 << 16)
+                if not chunk:
+                    raise ConnectionError("Mado closed the line without an answer")
+                data += chunk
                 try:
-                    data += s.recv(1 << 16)
                     return json.loads(data)
                 except ValueError:
                     continue

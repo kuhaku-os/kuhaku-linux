@@ -278,13 +278,15 @@ def flags(width, height, x, y):
 
 
 def start(width, height, x, y):
-    """Chromium, started on a blank page (Mado opens the real tabs itself, so its scripts are in
+    """Chromium, started without a window (Mado opens the real tabs itself, so its scripts are in
     place before any page runs)."""
     exe = chromium()
     if not exe:
         raise FileNotFoundError("chromium")
     prepare_profile()
-    cmd = [exe, *flags(width, height, x, y), "about:blank"]
+    # No window of its own: Mado opens its tabs' window, and Chromium stays running with none,
+    # so a closed Mado can come back at once.
+    cmd = [exe, *flags(width, height, x, y), "--no-startup-window"]
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

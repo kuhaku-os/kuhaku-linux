@@ -98,6 +98,12 @@ python3 "$DIR/kuhaku-guard.py" install 2>/dev/null
 # Dropbox and Google Drive: keep the folders chosen in Miru in sync (does nothing until some are).
 ( while :; do python3 "$DIR/kumo.py" daemon; sleep 30; done ) >/dev/null 2>&1 &
 
+# Mado, warm: started hidden a little after login (Chromium with no window, nothing loaded),
+# so opening it is instant; closing it keeps it so (browser.py --warm).
+if [ -x /usr/bin/chromium ] || [ -x /usr/lib/chromium/chromium ]; then
+  ( sleep 30; python3 "$DIR/browser.py" --warm ) >/dev/null 2>&1 &
+fi
+
 # Health: once a week, a quiet notice if some fault keeps coming back (kuhaku-health.py).
 ( sleep 600; while :; do python3 "$DIR/kuhaku-health.py"; sleep 21600; done ) >/dev/null 2>&1 &
 

@@ -93,16 +93,47 @@ class Live(unittest.TestCase):
         m = self.start(names=("only",))
         self.wait_urls(m, m.pages)
         m.do("closeTab")
-        self.assertIsNotNone(wait_for(lambda: m.proc.poll() is not None, 15), "Mado did not end")
+        self.assertTrue(wait_for(lambda: m.state()["resting"], 15), "Mado did not close")
         self.assertEqual(m.saved(), [])
+        m.run().wait(10)  # opened again: one empty tab
+        self.assertTrue(wait_for(lambda: len(m.state()["normal"]) == 1 and not m.state()["resting"], 15))
 
-    def test_closing_mado_from_the_overview_keeps_its_tabs(self):
+    def test_closing_mado_from_the_overview_keeps_its_tabs_and_mado_warm(self):
         m = self.start()
         self.wait_urls(m, m.pages)
-        win = m.state()["windows"]["normal"]
+        engine = m.engine_pid()
+        # As a person would: once the pages are there (a window just made may not take a close yet).
+        wait_for(lambda: [t["title"] for t in m.state()["normal"]] == ["one", "two", "three"], 10)
+        time.sleep(0.5)
+        win = wait_for(lambda: m.state()["windows"]["normal"], 10)
         subprocess.run(["wmctrl", "-i", "-c", hex(win)], env=m.env, check=True)
-        self.assertIsNotNone(wait_for(lambda: m.proc.poll() is not None, 15), "Mado did not end")
+        self.assertTrue(wait_for(lambda: m.state()["resting"], 15), f"Mado did not close: {m.state()}")
         self.assertEqual(m.saved(), m.pages)
+        s = m.state()
+        self.assertEqual((s["normal"], s["shown"], s["windows"]["normal"]), ([], False, 0))
+        self.assertIsNone(m.proc.poll())
+        self.assertTrue(os.path.exists(f"/proc/{engine}"), "Chromium did not stay")
+        # Opened again: the same tabs, quickly, in the same Chromium.
+        t0 = time.monotonic()
+        m.run().wait(10)
+        self.wait_urls(m, m.pages)
+        self.assertTrue(wait_for(lambda: m.state()["windows"]["normal"] and m.state()["shown"], 10))
+        self.assertLess(time.monotonic() - t0, 3)
+        self.assertEqual(m.engine_pid(), engine)
+
+    def test_a_warm_start_shows_nothing_until_mado_is_opened(self):
+        m = self.start(args=("--warm",))
+        self.assertTrue(wait_for(lambda: m.state()["ready"] and m.state()["resting"], 30))
+        time.sleep(1)
+        s = m.state()
+        self.assertEqual((s["normal"], s["shown"], s["windows"]["normal"]), ([], False, 0))
+        extra = m.home / "extra.html"
+        extra.write_text("<title>extra</title>extra")
+        m.run(extra.as_uri()).wait(10)
+        self.wait_urls(m, [*m.pages, extra.as_uri()])
+        m.run("--warm").wait(10)  # a second warm start changes nothing
+        time.sleep(0.5)
+        self.assertFalse(m.state()["resting"])
 
     # --- memory saver -------------------------------------------------------
     def test_a_tab_that_slept_keeps_its_place(self):

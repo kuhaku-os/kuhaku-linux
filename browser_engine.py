@@ -159,20 +159,29 @@ def prepare_profile():
     tmp = prefs_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(prefs))
     os.replace(tmp, prefs_file)
-    battery_saver()
+    savers()
 
 
-def battery_saver():
-    """On battery, Chromium's energy saver: background pages' timers slowed and frames at 30 a
-    second, so a busy page left open in another tab does not empty the battery. Chromium keeps
-    this browser-wide setting in Local State (2 = whenever unplugged); set only where unset."""
+def savers():
+    """Chromium's two savers, browser-wide settings in Local State, each set only where unset.
+    Energy saver: on battery, background pages' timers slowed and frames at 30 a second, so a busy
+    page left open in another tab does not empty the battery (2 = whenever unplugged).
+    Memory saver: a tab left unseen for a while sleeps and gives its memory back; it loads again
+    when shown (2 = on, aggressiveness 1 = Chromium's balanced middle)."""
     path = PROFILE / "Local State"
     try:
         state = json.loads(path.read_text()) if path.exists() else {}
-        tuning = state.setdefault("performance_tuning", {}).setdefault("battery_saver_mode", {})
-        if "state" in tuning:
+        tuning = state.setdefault("performance_tuning", {})
+        wanted = {"battery_saver_mode": {"state": 2}, "high_efficiency_mode": {"state": 2, "aggressiveness": 1}}
+        changed = False
+        for name, values in wanted.items():
+            part = tuning.setdefault(name, {})
+            for k, v in values.items():
+                if k not in part:
+                    part[k] = v
+                    changed = True
+        if not changed:
             return
-        tuning["state"] = 2
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(state))
         os.replace(tmp, path)

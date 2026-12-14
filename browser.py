@@ -146,6 +146,7 @@ class Tab:
         self.popup = False  # a window of its own (a sign-in popup): not one of Mado's tabs
         self.tools = False  # developer tools opened for it
         self.requests = {}  # private tabs: request id -> host, to name what was stopped
+        self.born = time.monotonic()
 
 
 class Browser:
@@ -185,6 +186,7 @@ class Browser:
         self.jobs: dict[str, dict] = {}
         self.quitting = False
         self.emulated: Tab | None = None
+        self.waking: dict[str, Tab] = {}  # a slept tab's new id -> the old Tab whose place it takes
         self.boot_blanks: set[str] = set()  # the blank page Chromium starts with, never a Mado tab
         self.adopted: set[str] = set()  # ... and those already taken over (never twice)
         self.strays: set[str] = set()  # pages in Chromium's own incognito, on their way to Mado's private tabs
@@ -424,6 +426,9 @@ class Browser:
         if wid == known:
             if tab.id in self.boot_blanks:
                 return
+            if tab.id in self.waking:
+                self.wake(tab, self.waking.pop(tab.id))
+                return
             if tab not in self.sets[tab.key] and tab.id not in self.placing:
                 # Opened by the page (a link to a new tab) or by Chromium: beside its opener.
                 opener = self.by_id.get(tab.opener)
@@ -448,6 +453,8 @@ class Browser:
         if tab not in tabs:
             return
         i = tabs.index(tab)
+        if self.slept(tab):
+            return
         tabs.remove(tab)
         if self.front.get(tab.key) is tab:
             self.front[tab.key] = tabs[min(i, len(tabs) - 1)] if tabs else None
@@ -461,6 +468,57 @@ class Browser:
             self.current = None
             if tab.key == self.key() and tabs:
                 self.switch(tabs[min(i, len(tabs) - 1)])
+        self.changed_tabs()
+
+    def slept(self, tab):
+        """Memory saver put the tab to sleep: Chromium made a new tab for the same page just
+        before the old one went. The new one takes the old one's place, as if nothing happened."""
+        now = time.monotonic()
+        twin = next(
+            (
+                t
+                for t in self.by_id.values()
+                if t.key == tab.key
+                and not t.opener
+                and not t.popup
+                and t.url == tab.url
+                and now - t.born < 2
+                and t.id not in self.placing
+                and t.id not in self.waking
+            ),
+            None,
+        )
+        if not twin:
+            return False
+        if twin in self.sets[tab.key]:
+            self.wake(twin, tab)
+        else:
+            self.waking[twin.id] = tab  # its window is not known yet: the old tab keeps the place
+            QTimer.singleShot(3000, lambda: self.give_up_waking(twin.id))
+        return True
+
+    def give_up_waking(self, tid):
+        tab = self.waking.pop(tid, None)
+        if tab and tab in self.sets[tab.key]:
+            tabs = self.sets[tab.key]
+            i = tabs.index(tab)
+            tabs.remove(tab)
+            if self.front.get(tab.key) is tab:
+                self.front[tab.key] = tabs[min(i, len(tabs) - 1)] if tabs else None
+            self.changed_tabs()
+
+    def wake(self, twin: Tab, tab: Tab):
+        tabs = self.sets[tab.key]
+        if tab not in tabs:
+            return
+        if twin in tabs:
+            tabs.remove(twin)
+        tabs[tabs.index(tab)] = twin
+        twin.wanted, twin.title, twin.tools = tab.wanted, twin.title or tab.title, tab.tools
+        if self.front.get(tab.key) is tab:
+            self.front[tab.key] = twin
+        if self.current is tab:
+            self.current = twin
         self.changed_tabs()
 
     def forget_private(self):

@@ -257,9 +257,20 @@ def memory_mb(pid: int) -> float | None:
     """What a program and everything it started hold in memory now."""
     try:
         import psutil
-
+    except ImportError:
+        report()
+        return None
+    try:
         p = psutil.Process(pid)
-        return sum(x.memory_info().rss for x in [p] + p.children(recursive=True)) / 2**20
+        total = 0
+        for x in [p] + p.children(recursive=True):
+            try:
+                total += x.memory_info().rss
+            except psutil.Error:
+                pass  # a child that ended between being listed and being measured holds nothing
+        return total / 2**20
+    except psutil.NoSuchProcess:
+        return None
     except Exception:
         report()
         return None

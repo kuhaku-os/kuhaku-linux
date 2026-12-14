@@ -111,17 +111,19 @@ def notify(title, body, urgency="critical"):
 
 
 def withdraw(ids):
-    """Close cards that are no longer true (an urgent one would otherwise wait for a click)."""
+    """Close cards that are no longer true (an urgent one would otherwise wait for a click).
+    Asked over D-Bus directly: the gdbus tool is not always installed."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    except GLib.Error:
+        report()
+        return
     for i in ids:
-        try:
-            subprocess.Popen(
-                ["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
-                 "--object-path", "/org/freedesktop/Notifications",
-                 "--method", "org.freedesktop.Notifications.CloseNotification", str(i)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )  # fmt: skip
-        except OSError:
-            report()
+        bus.call(
+            "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications", "CloseNotification", GLib.Variant("(u)", (int(i),)),
+            None, Gio.DBusCallFlags.NONE, 5000, None, None,
+        )  # fmt: skip
 
 
 def load():

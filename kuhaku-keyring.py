@@ -248,6 +248,8 @@ class Prompter:
         try:
             bus.call_finish(result)
         except GLib.Error as e:
+            if method == "PromptDone" and "UnknownMethod" in e.message:
+                return  # gnome-keyring already ended this prompt on its side: nothing is lost
             report(f"keyring prompt {method}: {e.message}")
 
     def ready(self, reply, password=None):

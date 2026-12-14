@@ -159,6 +159,25 @@ def prepare_profile():
     tmp = prefs_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(prefs))
     os.replace(tmp, prefs_file)
+    battery_saver()
+
+
+def battery_saver():
+    """On battery, Chromium's energy saver: background pages' timers slowed and frames at 30 a
+    second, so a busy page left open in another tab does not empty the battery. Chromium keeps
+    this browser-wide setting in Local State (2 = whenever unplugged); set only where unset."""
+    path = PROFILE / "Local State"
+    try:
+        state = json.loads(path.read_text()) if path.exists() else {}
+        tuning = state.setdefault("performance_tuning", {}).setdefault("battery_saver_mode", {})
+        if "state" in tuning:
+            return
+        tuning["state"] = 2
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        os.replace(tmp, path)
+    except Exception:
+        report()
 
 
 def carry_over(default):

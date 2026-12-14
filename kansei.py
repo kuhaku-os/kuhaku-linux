@@ -243,6 +243,8 @@ class Collector:
                             rd = max(0, (io.read_bytes - last[0]) / max(0.2, now - last[2]))
                             wr = max(0, (io.write_bytes - last[1]) / max(0.2, now - last[2]))
                         self.prev_io[i["pid"]] = (io.read_bytes, io.write_bytes, now)
+                    except (psutil.AccessDenied, psutil.NoSuchProcess):
+                        pass  # our own uid, yet the system's (systemd --user) or already gone: no figures
                     except Exception:
                         report()
                 exe = os.path.basename(i["exe"] or "") or i["name"]

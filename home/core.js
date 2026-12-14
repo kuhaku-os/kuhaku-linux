@@ -3,12 +3,20 @@
 const $ = (id) => document.getElementById(id);
 // The pulsing dots breathe at 12 frames a second, not 60: every frame redraws the whole
 // screen, and a CSS animation kept the processor and X busy the whole time Claude worked.
+// Nothing breathing (or the screen hidden under an app): it looks again only twice a second.
 const pulseFrom = performance.now();
-setInterval(() => {
-  const dots = document.querySelectorAll('span.dot, .rdot, .jobtab i.run'); if (!dots.length) return;
-  const o = (0.575 + 0.425 * Math.cos((performance.now() - pulseFrom) / 1400 * 2 * Math.PI)).toFixed(2);
-  dots.forEach((d) => { if (d.offsetParent !== null && d.style.opacity !== o) d.style.opacity = o; });
-}, 83);
+(function breathe() {
+  let shown = false;
+  if (!document.hidden) {
+    const o = (0.575 + 0.425 * Math.cos((performance.now() - pulseFrom) / 1400 * 2 * Math.PI)).toFixed(2);
+    document.querySelectorAll('span.dot, .rdot, .jobtab i.run').forEach((d) => {
+      if (d.offsetParent === null) return;
+      shown = true;
+      if (d.style.opacity !== o) d.style.opacity = o;
+    });
+  }
+  setTimeout(breathe, shown ? 83 : 500);
+})();
 const ask = $('ask');
 const native = (msg) => {
   try { window.webkit.messageHandlers.kuhaku.postMessage(JSON.stringify(msg)); }
@@ -316,7 +324,12 @@ $('histBtn').addEventListener('click', (e) => { e.preventDefault(); openChat(); 
 $('answerPos').addEventListener('click', () => listAnswers($('answerList').hidden));
 $('prevAnswer').addEventListener('click', () => showAt(answerAt - 1));
 $('nextAnswer').addEventListener('click', () => showAt(answerAt + 1));
-$('closeAnswer').addEventListener('click', closeAnswer);
+// The × on a conversation closes its tab too, when there are tabs; Esc only steps back to home.
+$('closeAnswer').addEventListener('click', () => {
+  const quiet = phase === 'working' || !$('answerList').hidden || (!$('answerChat').hidden && answerAt >= 0);
+  if (!quiet && jobs.tabs.length > 1) { native({ type: 'dismiss' }); return tabDo('close', jobs.current); }
+  closeAnswer();
+});
 // Clicking the line beside the prompt shows earlier messages; again hides them.
 document.querySelector('#inputRow .line').addEventListener('click', (e) => {
   e.preventDefault();

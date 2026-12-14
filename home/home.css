@@ -276,7 +276,7 @@ textarea::placeholder { color:currentColor; opacity:.5; }
            font-weight:300; color:var(--muted); min-height:24px; flex-wrap:nowrap; min-width:0; }
 /* One line that scrolls sideways (wheel or swipe); the open tab is kept in view and + always stays visible. */
 .jobscroll { display:flex; align-items:center; gap:34px; min-width:0; overflow-x:auto; overflow-y:hidden;
-             scrollbar-width:none; padding:4px 20px 4px 0; overscroll-behavior-x:contain; }
+             scrollbar-width:none; padding:4px 56px 4px 0; overscroll-behavior-x:contain; }
 .jobscroll::-webkit-scrollbar { display:none; }
 .jobscroll.more { -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 48px), transparent);
                   mask-image:linear-gradient(to right, #000 calc(100% - 48px), transparent); }
@@ -296,7 +296,7 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .jobtab i.unseen { background:var(--accent); }
 .jobtab i.idle { display:none; }
 .jobtab .x { position:absolute; right:-18px; border:0; background:none; padding:0; color:var(--muted); cursor:pointer; opacity:0; display:grid; place-items:center; transition:opacity .15s; }
-.jobtab:hover .x { opacity:.8; }
+.jobtab:hover .x, .jobtab.on .x { opacity:.8; }
 .jobtab.busy .x { opacity:.45; }
 .jobtab .x:hover { color:var(--fg); }
 .jobtab small { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }

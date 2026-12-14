@@ -1,7 +1,7 @@
 // Jobs as tabs, the activity list, the red dot, the safety net's four dots, day and night.
 // Classic scripts sharing one page, loaded in order by index.html: core, tabs, panels, pages, settings, pictures.
 // ---- Jobs as tabs -------------------------------------------------------
-let jobs = { tabs: [], current: null, agents: [] }, renaming = null;
+let jobs = { tabs: [], current: null, agents: [] }, renaming = null, shownTab = null;
 const agentName = (id) => (jobs.agents.find((a) => a.id === (id || '')) || { name: 'Claude' }).name;
 const escT = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const curTab = () => jobs.tabs.find((t) => t.id === jobs.current);
@@ -9,7 +9,7 @@ const atTime = (ts) => new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '
 function drawTabs() {
   drawAgent();
   if (renaming) return;   // never pull the name field away while it is being typed
-  const nav = $('jobTabs');
+  const nav = $('jobTabs'), kept = $('jobScroll') ? $('jobScroll').scrollLeft : 0;
   nav.hidden = !(jobs.tabs.length > 1 || phase === 'working');
   nav.innerHTML = '<div class="jobscroll" id="jobScroll">' + (jobs.tabs.length > 1 || phase === 'working' ? jobs.tabs.map((t) => {
     const mark = t.status === 'running' ? 'run' : t.status === 'queued' ? 'queued' : t.unseen ? 'unseen' : 'idle';
@@ -20,8 +20,16 @@ function drawTabs() {
       `<i class="${mark}"></i><b>${escT(t.title || 'New')}</b>${extra}<button class="x" data-close="${t.id}" title="${t.anon ? 'Close and erase (Ctrl+W)' : busy ? 'Stop and close (Ctrl+W) · kept in Kiroku' : 'Close (Ctrl+W)'}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>`;
   }).join('') : '') + '</div>' +
     '<button class="jobplus" id="jobPlus" title="Another job, side by side (Ctrl+T)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>';
-  const on = nav.querySelector('.jobtab.on');
-  if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // Redrawing keeps where the line was scrolled to; only a newly opened tab is brought into view,
+  // with room for its × beside it (outside the faded edges).
+  const sc = $('jobScroll'), on = nav.querySelector('.jobtab.on');
+  sc.scrollLeft = kept;
+  if (on && jobs.current !== shownTab) {
+    const room = 56, l = on.offsetLeft - sc.offsetLeft, r = l + on.offsetWidth;
+    if (l - room < sc.scrollLeft) sc.scrollLeft = Math.max(0, l - room);
+    else if (r + room > sc.scrollLeft + sc.clientWidth) sc.scrollLeft = r + room - sc.clientWidth;
+  }
+  shownTab = jobs.current;
   tabFades();
   // The open tab waiting in line: why, and what can be done about it.
   const t = curTab(), waiting = phase === 'working' && t && t.status === 'queued';

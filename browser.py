@@ -462,7 +462,9 @@ class Browser:
             self.forget_private()
             return
         if not tabs and tab.key == "normal" and not self.quitting:
-            self.quit(closed=True)
+            # Not closed in Mado (that is close_tab): its window was closed from the overview, or
+            # the page closed itself. Mado ends, and its tabs come back next time.
+            self.quit()
             return
         if tab is self.current:
             self.current = None
@@ -1700,6 +1702,23 @@ class Browser:
             # The window manager's own way too: it also leaves "show the home screen".
             QTimer.singleShot(250, lambda: subprocess.Popen(["wmctrl", "-i", "-a", hex(w)], stderr=subprocess.DEVNULL))
 
+    def state(self):
+        """What Mado shows, for the tests (asked over its socket)."""
+
+        def row(key):
+            return [{"id": t.id, "url": t.url or t.wanted, "title": t.title} for t in self.sets[key]]
+
+        return {
+            "ready": self.ready,
+            "mode": self.mode,
+            "normal": row("normal"),
+            "private": row("private"),
+            "current": self.current.id if self.current else "",
+            "engine": self.proc.pid if self.proc else 0,
+            "windows": self.windows,
+            "shown": self.bar.isVisible(),
+        }
+
     def save(self, closed=False):
         """closed: the user closed the last everyday tab, so nothing comes back next time
         (the list before stays in browser.json.previous)."""
@@ -1787,7 +1806,12 @@ def main():
                 got = json.loads(bytes(c.readAll()).decode() or "[]")
             except Exception:
                 got = []
-            if isinstance(got, dict):
+            if isinstance(got, dict) and got.get("ask") == "state":
+                c.write(json.dumps(b.state()).encode())  # for the tests: what Mado shows now
+                c.flush()
+            elif isinstance(got, dict) and got.get("do"):
+                b.do(str(got["do"]))
+            elif isinstance(got, dict):
                 b.open(got.get("urls") or [], private=bool(got.get("private")))
             elif got:
                 b.open(got)

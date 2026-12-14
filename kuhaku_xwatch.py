@@ -82,6 +82,34 @@ class RootWatch:
         X.XFree(data)
         return out
 
+    def text(self, win, name):
+        """A text property (UTF-8 or Latin-1 string), as str; "" if unset."""
+        typ, fmt, n, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.POINTER(ctypes.c_ubyte)()
+        X.XGetWindowProperty(
+            self.dpy, win, self.atom(name), 0, 4096, 0, 0,
+            ctypes.byref(typ), ctypes.byref(fmt), ctypes.byref(n), ctypes.byref(after), ctypes.byref(data),
+        )  # fmt: skip
+        if not data:
+            return ""
+        raw = bytes(data[: n.value]) if fmt.value == 8 else b""
+        X.XFree(data)
+        utf8 = typ.value == self.atom("UTF8_STRING")
+        return raw.decode("utf-8" if utf8 else "latin-1", errors="replace")
+
+    def windows(self):
+        """The window manager's windows in the order they were opened, as wmctrl -lx prints them:
+        "0x… desktop instance.class host title" (the host is left out as "-")."""
+        lines = []
+        for w in self.longs(self.root, "_NET_CLIENT_LIST"):
+            desk = self.longs(w, "_NET_WM_DESKTOP")
+            d = -1 if desk and desk[0] & 0xFFFFFFFF == 0xFFFFFFFF else (desk[0] if desk else 0)
+            inst, _, cls = self.text(w, "WM_CLASS").rstrip("\0").partition("\0")
+            wmclass = f"{inst}.{cls}" if inst or cls else "N/A"
+            title = self.text(w, "_NET_WM_NAME") or self.text(w, "WM_NAME") or "N/A"
+            lines.append(f"0x{w:08x} {d:2d} {wmclass} - {title}")
+        return lines
+
     def active_window(self):
         got = self.longs(self.root, "_NET_ACTIVE_WINDOW")
         return got[0] if got else 0

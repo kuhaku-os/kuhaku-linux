@@ -98,6 +98,9 @@ python3 "$DIR/kuhaku-guard.py" install 2>/dev/null
 # Dropbox and Google Drive: keep the folders chosen in Miru in sync (does nothing until some are).
 ( while :; do python3 "$DIR/kumo.py" daemon; sleep 30; done ) >/dev/null 2>&1 &
 
+# Health: once a week, a quiet notice if some fault keeps coming back (kuhaku-health.py).
+( sleep 600; while :; do python3 "$DIR/kuhaku-health.py"; sleep 21600; done ) >/dev/null 2>&1 &
+
 # The screen's size: the one chosen in Settings, or the clearest comfortable one.
 python3 "$DIR/kuhaku-display" apply
 

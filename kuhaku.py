@@ -351,7 +351,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         return True
 
     def push_windows(self):
-        wins = open_windows()
+        watch = getattr(self, "window_watch", None)
+        wins = open_windows(watch.windows if watch and watch.ok else None)
         if wins != self.last_windows:
             self.last_windows = wins
             self.send("setWindows", wins)

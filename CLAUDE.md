@@ -9,3 +9,4 @@
 - Best-effort code never hides a fault: `except Exception: report()` (from `kuhaku_log`), never a bare `pass`.
 - The repository is public: no personal paths, names, accounts or tokens. `tests/test_static.py` checks for home paths.
 - Design: read `design/MANUAL.md` (the rules) before drawing an icon, panel or page; the standard is `design/codex.html` ("Kūhaku, the design of blank space"; where the code differs, the code is behind). After changing any icon, run `python3 dev/design.py` and look at `design/library.html`; `dev/check` fails if it is stale.
+- Energy: programs hear changes (X events, file monitors, D-Bus signals) instead of polling; `kuhaku_xwatch` hears X. Before and after a change that could cost battery, run `dev/energy` on an idle session (`--save` keeps a measurement to compare with). `kuhaku-health.py now` lists faults that keep coming back.

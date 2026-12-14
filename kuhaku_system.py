@@ -963,15 +963,25 @@ def app_index():
 HELPER_CLASSES = ("mado-bar.",)
 
 
-def open_windows():
-    """App windows in the order they were opened, with their app's name and icon."""
-    try:
-        out = subprocess.run(["wmctrl", "-lx"], capture_output=True, text=True, timeout=3).stdout
-    except Exception:
-        report()
-        return []
+def open_windows(listing=None):
+    """App windows in the order they were opened, with their app's name and icon. listing, when
+    given, reads the windows straight from X (kuhaku_xwatch.RootWatch.windows, the same lines
+    as wmctrl -lx); otherwise wmctrl is asked."""
+    lines = None
+    if listing:
+        try:
+            lines = listing()
+        except Exception:
+            report()
+    if lines is None:
+        try:
+            out = subprocess.run(["wmctrl", "-lx"], capture_output=True, text=True, timeout=3).stdout
+        except Exception:
+            report()
+            return []
+        lines = out.splitlines()
     index, wins = app_index(), []
-    for line in out.splitlines():
+    for line in lines:
         parts = line.split(None, 4)
         if len(parts) < 4 or parts[1] == "-1":
             continue  # Kūhaku itself and other desktop or sticky helpers

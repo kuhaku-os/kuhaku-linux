@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""How much Kūhaku's own programs cost while the computer sits idle: wake-ups a second, processor
+time and memory for each, measured on the running session.
+
+    dev/energy            measure 30 s, compare with the last saved measurement
+    dev/energy --save     measure and keep it as the measurement to compare with
+    dev/energy 60         measure 60 s
+
+Leave the computer alone while it measures (no typing, no Claude working: the pulsing dot is not
+idle). Wake-ups are what keep a laptop's processor from sleeping, so they matter most for battery.
+A program that got more than a third worse (and by more than a little) is called out, and the
+exit status is 1, so it can stand in a checklist before a release.
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "kuhaku" / "energy.json"
+TICK = os.sysconf("SC_CLK_TCK")
+
+
+def kuhaku_programs():
+    """pid -> name for every process running a file of Kūhaku's (the installed copy or this tree)."""
+    out = {}
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            args = (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        for a in args[:3]:
+            a = a.decode(errors="replace")
+            if "/kuhaku/" in a or "/kuhaku-linux/" in a:
+                name = Path(a).name
+                if name.endswith((".py", ".sh")) or name.startswith("kuhaku"):
+                    out[int(d.name)] = name
+                    break
+    return out
+
+
+def sample(pid):
+    """(context switches, processor ticks, resident MB) of a process and its threads."""
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+        stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except OSError:
+        return None
+    sw = sum(int(line.split()[1]) for line in status.splitlines() if "ctxt_switches" in line)
+    rss = next((int(line.split()[1]) for line in status.splitlines() if line.startswith("VmRSS")), 0) / 1024
+    return sw, int(stat[11]) + int(stat[12]), rss
+
+
+def measure(seconds):
+    progs = kuhaku_programs()
+    first = {p: sample(p) for p in progs}
+    time.sleep(seconds)
+    rows: dict[str, dict] = {}
+    for p, name in progs.items():
+        a, b = first.get(p), sample(p)
+        if not a or not b:
+            continue
+        r = rows.setdefault(name, {"wakeups": 0.0, "cpu": 0.0, "mb": 0.0})
+        r["wakeups"] += (b[0] - a[0]) / seconds
+        r["cpu"] += 100 * (b[1] - a[1]) / TICK / seconds
+        r["mb"] += b[2]
+    return rows
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    seconds = float(args[0]) if args else 30
+    print(f"Measuring Kūhaku's programs for {seconds:g} s; leave the computer alone…", flush=True)
+    now = measure(seconds)
+    before = json.loads(STATE.read_text()).get("programs", {}) if STATE.exists() else {}
+    worse = []
+    print(f"\n{'program':28} {'wake-ups/s':>10} {'cpu %':>7} {'MB':>6}   before (wake-ups/s, cpu %, MB)")
+    for name, r in sorted(now.items(), key=lambda kv: -kv[1]["wakeups"]):
+        b = before.get(name)
+        was = f"   {b['wakeups']:.1f}, {b['cpu']:.2f}, {b['mb']:.0f}" if b else ""
+        print(f"{name:28} {r['wakeups']:10.1f} {r['cpu']:7.2f} {r['mb']:6.0f}{was}")
+        if b:
+            if r["wakeups"] > b["wakeups"] * 1.33 + 2:
+                worse.append(f"{name}: {b['wakeups']:.1f} → {r['wakeups']:.1f} wake-ups a second")
+            if r["cpu"] > b["cpu"] * 1.33 + 0.2:
+                worse.append(f"{name}: {b['cpu']:.2f} → {r['cpu']:.2f} % processor")
+            if r["mb"] > b["mb"] * 1.33 + 30:
+                worse.append(f"{name}: {b['mb']:.0f} → {r['mb']:.0f} MB")
+    total = {k: sum(r[k] for r in now.values()) for k in ("wakeups", "cpu", "mb")}
+    print(f"{'all of Kūhaku':28} {total['wakeups']:10.1f} {total['cpu']:7.2f} {total['mb']:6.0f}")
+    if "--save" in sys.argv:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "programs": now}, indent=1))
+        print(f"\nSaved as the measurement to compare with ({STATE}).")
+    if worse:
+        print("\nWorse than before:\n  " + "\n  ".join(worse))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

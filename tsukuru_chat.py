@@ -452,8 +452,11 @@ def diff_lines(old, new, cap=400):
 
 
 def rel(root, p):
+    """A path shown inside its project; one outside the project (a screenshot, a file elsewhere) whole."""
     try:
         return str(Path(p).relative_to(root))
+    except ValueError:
+        return str(p or "")
     except Exception:
         report()
         return str(p or "")

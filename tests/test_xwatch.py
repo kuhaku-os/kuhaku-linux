@@ -3,6 +3,7 @@ real X server (CI runs it under Xvfb). Only a test property of its own is change
 window, so the live computer is never disturbed."""
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -77,6 +78,14 @@ class RootWatchTest(unittest.TestCase):
         )
         run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, cwd=ROOT)
         self.assertIn("alive", run.stdout, run.stderr)
+
+    @unittest.skipUnless(shutil.which("wmctrl"), "needs wmctrl to compare with")
+    def test_windows_read_from_x_match_wmctrl(self):
+        out = subprocess.run(["wmctrl", "-lx"], capture_output=True, text=True, timeout=5).stdout
+        theirs = [line.split(None, 4) for line in out.splitlines()]
+        mine = [line.split(None, 4) for line in self.watch.windows()]
+        strip = lambda rows: [(r[0], r[1], r[2], r[4] if len(r) > 4 else "") for r in rows]
+        self.assertEqual(strip(mine), strip(theirs))
 
     def test_reads_the_active_window(self):
         self.assertIsInstance(self.watch.active_window(), int)

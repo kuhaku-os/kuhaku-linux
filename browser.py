@@ -234,7 +234,11 @@ class Browser:
     def start_engine(self):
         browser_engine.write_extension(BLOCKED, H264_SCRIPT)
         a = self.area()
-        self.proc = browser_engine.start(a.width(), a.height() - self.bar_h + self.ui_top, a.x(), a.y())
+        # Mado's Chromium may still be running from a Mado that crashed: it is taken over as it is.
+        self.adopting = browser_engine.running()
+        self.proc = self.adopting or browser_engine.start(
+            a.width(), a.height() - self.bar_h + self.ui_top, a.x(), a.y()
+        )
         self.started = time.monotonic()
         self.connect_timer = QTimer()
         self.connect_timer.timeout.connect(self.try_connect)
@@ -280,6 +284,9 @@ class Browser:
         c.call("Target.getTargets", {}, done=self.first_targets)
 
     def first_targets(self, result, _error):
+        if self.adopting:
+            self.take_over(result)
+            return
         blanks = [t for t in result.get("targetInfos", []) if t.get("type") == "page"]
         for t in blanks:
             # Never shown in the tab row: two "New tab"s that then vanish is a flicker, not a tab.
@@ -312,6 +319,32 @@ class Browser:
 
         QTimer.singleShot(1500, drop_blanks)
 
+    def take_over(self, result):
+        """Chromium was already running: its pages are the tabs (they arrive as targets, as any
+        tab does); only the addresses Mado was started with are added."""
+        pages = [t for t in result.get("targetInfos", []) if t.get("type") == "page"]
+        if pages:
+            self.contexts["normal"] = pages[0].get("browserContextId", "")
+        # Chromium's own blank start page, if the crash came before it went, goes now.
+        blank = [t for t in pages if t.get("url") == "about:blank"]
+        if len(blank) < len(pages):
+            for t in blank:
+                self.boot_blanks.add(t["targetId"])
+                tab = self.by_id.get(t["targetId"])
+                if tab and tab in self.sets[tab.key]:
+                    self.sets[tab.key].remove(tab)
+                self.cdp.call("Target.closeTarget", {"targetId": t["targetId"]})
+        urls, private = self.startup
+        self.pending += [(u, private) for u in urls]
+        if private and not urls:
+            self.pending.append(("", True))
+        if not pages:
+            self.create(NEWTAB, "normal")
+        self.ready = True
+        for u, p in self.pending:
+            self.open([u] if u else [], private=p)
+        self.pending = []
+
     def restore_list(self):
         """The everyday tabs from last time, then the addresses Mado was started with
         (a private start opens those in a private tab once the everyday ones are back)."""
@@ -330,10 +363,40 @@ class Browser:
         return saved + urls
 
     def on_engine_gone(self):
-        if not self.quitting:
-            self.save()
+        if self.quitting:
+            QTimer.singleShot(0, self.app.quit)
+            return
+        self.save()
         self.quitting = True
-        QTimer.singleShot(0, self.app.quit)
+        self.bar.hide()
+        waited = time.monotonic()
+
+        def settle():
+            code = self.proc.poll() if self.proc else 0
+            if code is None and time.monotonic() - waited < 3:
+                QTimer.singleShot(100, settle)
+                return
+            if code == 0:
+                self.app.quit()  # Chromium ended as asked (its last window closed)
+            else:
+                self.heal(code)
+
+        settle()
+
+    def heal(self, code):
+        """Chromium crashed (or no longer answers): Mado starts again, with its tabs back. Not
+        twice within a minute, so a Chromium that cannot run never spins."""
+        last = float(os.environ.get("KUHAKU_MADO_HEALED") or 0)
+        report(f"Chromium went ({code}): Mado starts again")
+        if time.time() - last < 60:
+            report("Chromium went again within a minute: Mado stays closed")
+            if self.proc and self.proc.poll() is None:
+                self.proc.kill()
+            self.app.quit()
+            return
+        os.environ["KUHAKU_MADO_HEALED"] = str(time.time())
+        # A Chromium still running but silent is taken over by the new Mado (browser_engine.running).
+        os.execv(sys.executable, [sys.executable, str(HERE / "browser.py")])
 
     # --- tabs -------------------------------------------------------------
     def create(self, url, key, focus=True, after=None):

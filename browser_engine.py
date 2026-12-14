@@ -286,3 +286,49 @@ def start(width, height, x, y):
     prepare_profile()
     cmd = [exe, *flags(width, height, x, y), "about:blank"]
     return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class Running:
+    """Mado's Chromium, already running when Mado starts: left by a Mado that ended without it
+    (a crash). Mado takes it over, tabs and all, instead of starting a second one."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.returncode = None
+
+    def poll(self):
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            self.returncode = 0  # not Mado's child: how it ended is not known
+        except PermissionError:
+            pass
+        return self.returncode
+
+    def terminate(self):
+        self._signal(15)
+
+    def kill(self):
+        self._signal(9)
+
+    def _signal(self, sig):
+        try:
+            os.kill(self.pid, sig)
+        except ProcessLookupError:
+            pass
+
+
+def running():
+    """Mado's Chromium (its profile, its port) when one is already running, else None."""
+    want = (f"--user-data-dir={PROFILE}".encode(), f"--remote-debugging-port={PORT}".encode())
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            # Chromium rewrites its own title: the arguments may be one line with spaces.
+            line = (d / "cmdline").read_bytes().replace(b"\0", b" ")
+        except OSError:
+            continue  # gone meanwhile, or not ours to read
+        if all(w + b" " in line + b" " for w in want) and b" --type=" not in line:
+            return Running(int(d.name))
+    return None

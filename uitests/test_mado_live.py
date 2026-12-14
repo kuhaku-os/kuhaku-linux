@@ -5,6 +5,7 @@ xfwm4 or Chromium are missing (see uitests/mado_run.py).
 """
 
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -112,6 +113,26 @@ class Live(unittest.TestCase):
         self.assertTrue(wait_for(lambda: m.state()["normal"][0]["id"] != before, 10), "the tab never slept")
         time.sleep(1)
         self.assertEqual(m.urls(), m.pages)
+
+    # --- healing -------------------------------------------------------------
+    def test_a_crashed_chromium_comes_back_with_its_tabs(self):
+        m = self.start()
+        self.wait_urls(m, m.pages)
+        old = m.engine_pid()
+        os.kill(old, signal.SIGKILL)
+        self.assertTrue(wait_for(lambda: m.engine_pid() != old and m.urls() == m.pages, 30), "Mado did not heal")
+        self.assertIsNone(m.proc.poll())
+
+    def test_a_crashed_mado_leaves_chromium_and_the_next_takes_it_over(self):
+        m = self.start()
+        self.wait_urls(m, m.pages)
+        engine = m.engine_pid()
+        m.proc.kill()  # Mado alone, as a crash would end it: Chromium stays
+        m.proc.wait(5)
+        self.assertTrue(os.path.exists(f"/proc/{engine}"))
+        m.proc = m.run()
+        self.assertTrue(wait_for(lambda: sorted(m.urls()) == sorted(m.pages), 30), "the tabs were not taken over")
+        self.assertEqual(m.engine_pid(), engine)
 
     # --- private tabs -------------------------------------------------------
     def test_private_tabs_come_and_go_without_touching_the_others(self):

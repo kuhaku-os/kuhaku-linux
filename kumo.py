@@ -139,14 +139,29 @@ def rclone_path() -> str | None:
     return None
 
 
+_VERSIONS: dict[tuple[str, float, int], tuple[int, int]] = {}  # (path, mtime, size) -> version
+
+
 def rclone_version(path: str) -> tuple[int, int]:
+    """rclone's version, asked once per binary (an 85 MB program, slow to start just after waking):
+    remembered until the file changes."""
     try:
-        out = subprocess.run([path, "version"], capture_output=True, text=True, timeout=10).stdout
+        st = os.stat(path)
+        key = (path, st.st_mtime, st.st_size)
+    except OSError:
+        key = None  # not there to look at: asked anyway, as before, and not remembered
+    if key and key in _VERSIONS:
+        return _VERSIONS[key]
+    try:
+        out = subprocess.run([path, "version"], capture_output=True, text=True, timeout=30).stdout
         m = re.search(r"v(\d+)\.(\d+)", out)
-        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        found = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
     except Exception:
         report()
-        return (0, 0)
+        return (0, 0)  # not remembered: asked again next time
+    if key:
+        _VERSIONS[key] = found
+    return found
 
 
 def install_rclone() -> str:

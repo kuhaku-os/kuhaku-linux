@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import shutil
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -297,6 +298,14 @@ class SyncLogic(KumoCase):
         with mock.patch.object(kumo, "rclone_path", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "not installed"):
                 kumo.rclone("version")
+
+    def test_rclone_version_asked_once_per_binary(self):
+        with tempfile.NamedTemporaryFile() as f:
+            run = mock.Mock(return_value=fake_completed("rclone v1.70.1\n"))
+            with mock.patch.object(kumo.subprocess, "run", run):
+                self.assertEqual(kumo.rclone_version(f.name), (1, 70))
+                self.assertEqual(kumo.rclone_version(f.name), (1, 70))
+            self.assertEqual(run.call_count, 1)
 
     def test_rclone_version_parse(self):
         with mock.patch.object(kumo.subprocess, "run", return_value=fake_completed("rclone v1.66.0\n- os")):

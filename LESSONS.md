@@ -16,7 +16,7 @@ Each lesson: what happened, the rule, the guard.
 
 The bar over apps started `xprop` two or three times every 0.8 s, all day; the home screen ran
 `wmctrl` every 1.5 s and read the tablet flag every second; the on-screen level read the
-brightness every 150 ms; the touch keyboard checked for a password window every 0.4 s. Each one
+brightness every 150 ms; the touch keyboard checked for a password window every 0.4 s; Mado looked for its browser window every 0.2 s forever (23 wake-ups a second, now 5). Each one
 is small; together they kept the processor awake.
 
 Rule: anything that waits for a change hears it: X property events (`kuhaku_xwatch.RootWatch`),

@@ -432,6 +432,7 @@ class Browser:
             if not self.windows["private"] and not self.sets["private"]:
                 params["newWindow"] = True
                 self.expect_private = time.monotonic()
+                self.look_for_windows()
         elif not self.windows["normal"] and not self.sets["normal"] and not self.window_coming:
             # The first everyday tab: its window, already where Mado puts it. The tabs asked for
             # with it go into that window (Chromium does them in order).
@@ -967,6 +968,14 @@ class Browser:
             elif self.expect_private and not self.windows["private"] and time.monotonic() - self.expect_private < 30:
                 self.expect_private = 0.0
                 self.take_window(w, "private")
+        # Looked for often only while a window is awaited; once found, now and then (LESSONS.md, 1).
+        waiting = not self.windows["normal"] or (self.expect_private and time.monotonic() - self.expect_private < 30)
+        self.look_for_windows(fast=bool(waiting))
+
+    def look_for_windows(self, fast=True):
+        want = 200 if fast else 3000
+        if self.window_timer.interval() != want:
+            self.window_timer.setInterval(want)
 
     def take_window(self, w, key):
         if key == "normal":
@@ -1097,6 +1106,7 @@ class Browser:
                     if self.windows[k] == ev.any.window:
                         self.windows[k] = 0
                         self.known_xids.discard(ev.any.window)
+                        self.look_for_windows()
 
     def check_fullscreen(self):
         w = self.windows.get(self.key())
@@ -1869,6 +1879,7 @@ class Browser:
         self.resting = False
         for t in self.ticking():
             t.start()
+        self.look_for_windows()  # its window comes at once
         self.follow_theme()
         urls = self.restore_list() + list(urls)
         if not urls:

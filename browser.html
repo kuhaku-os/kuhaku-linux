@@ -341,7 +341,11 @@
     if (mode === 'address') { const t = $('input').value; mode = null; done(); send({ type: 'go', text: t }); }
     else send({ type: 'find', text: $('input').value, next: true, backwards: e.shiftKey });
   });
-  $('input').addEventListener('input', () => { if (mode === 'find') send({ type: 'find', text: $('input').value }); });
+  let typing = 0;  // an address being typed: Mado looks its name up a moment after the typing stops
+  $('input').addEventListener('input', () => {
+    if (mode === 'find') send({ type: 'find', text: $('input').value });
+    else if (mode === 'address') { clearTimeout(typing); typing = setTimeout(() => send({ type: 'typing', text: $('input').value }), 250); }
+  });
   $('input').addEventListener('blur', () => { if (mode === 'address') setTimeout(() => { if (mode === 'address' && document.activeElement !== $('input')) done(); }, 100); });
 
   $('back').addEventListener('click', () => send({ type: 'back' }));

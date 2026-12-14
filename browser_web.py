@@ -165,6 +165,19 @@ def to_url(text):
     return SEARCH + urllib.parse.quote_plus(text)
 
 
+def host_to_warm(text):
+    """The web host an address being typed would go to, when it already looks whole (a name
+    with a dot and a two-letter-or-longer ending), so its name can be looked up before Enter.
+    Searches, files and half-typed names give None."""
+    url = to_url(text)
+    if not url or not url.startswith(("https://", "http://")) or url.startswith(SEARCH):
+        return None
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", host):
+        return None
+    return host
+
+
 def load_json(p):
     try:
         return json.loads(p.read_text())

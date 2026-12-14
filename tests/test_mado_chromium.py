@@ -178,3 +178,14 @@ class Keys(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(browser_engine is None, "no PyQt6")
+class Typing(unittest.TestCase):
+    def test_only_whole_web_names_are_looked_up_while_typing(self):
+        from browser_web import host_to_warm
+
+        self.assertEqual(host_to_warm("example.com"), "example.com")
+        self.assertEqual(host_to_warm("https://News.Example.org/a?b"), "news.example.org")
+        for text in ("example", "example.c", "two words.com", "what is dns", "/tmp/x.html", "localhost:8000", ""):
+            self.assertIsNone(host_to_warm(text), text)

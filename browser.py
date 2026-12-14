@@ -27,8 +27,10 @@ import base64
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -56,6 +58,7 @@ from browser_web import (
     Bridge,
     download_file,
     host,
+    host_to_warm,
     load_json,
     recent_downloads,
     save_json,
@@ -193,6 +196,7 @@ class Browser:
         self.strays: set[str] = set()  # pages in Chromium's own incognito, on their way to Mado's private tabs
         self.ready = False
         self.restart_warm = False
+        self.warmed = ""  # the last host looked up while an address was typed
         self.window_coming = False  # the everyday tabs' window is asked for, not there yet
         self.resting = False  # closed, but kept warm: Chromium runs with no window, Mado waits
         self.made = code_time()  # Mado's own files then: changed files mean a fresh start
@@ -1259,6 +1263,22 @@ class Browser:
         self.js(f"window.update && update({json.dumps(state)})")
         self.push_pane()
 
+    def warm_up(self, text):
+        """An address being typed: its name is looked up now, so Enter goes straight to the site
+        (the computer's resolver keeps the answer for Chromium, as its own address bar does)."""
+        host = host_to_warm(text)
+        if not host or host == self.warmed:
+            return
+        self.warmed = host
+
+        def look():
+            try:
+                socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            except OSError:
+                pass  # no such name (yet): typing goes on
+
+        threading.Thread(target=look, daemon=True).start()
+
     def on_chrome(self, text):
         try:
             msg = json.loads(text)
@@ -1270,6 +1290,8 @@ class Browser:
             url = to_url(msg.get("text", ""))
             if url and v:
                 self.navigate(v, url)
+        elif kind == "typing":
+            self.warm_up(msg.get("text", ""))
         elif kind == "back" and v:
             self.go_history(v, -1)
         elif kind == "forward" and v:

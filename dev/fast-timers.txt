@@ -1,0 +1,55 @@
+# Timers under a second that are allowed (tests/test_lessons.py, LESSONS.md lesson 1).
+# Each is an animation, a one-shot, bounded in time, or a fallback. Reason after '  #'.
+# A new one fails the tests: make it hear the change instead, or add it here with its reason.
+
+browser.py: self.connect_timer.start(150)  # until Chromium answers at start, then stopped
+browser.py: self.window_timer.start(200)  # TO FIX: looks for Chromium's window forever; should stop once found (lesson 1)
+browser.py: self.x_timer.start(250)  # TO FIX: X events Xlib already read; should be drained after each X call instead
+corner.py: GLib.timeout_add(800, self.poll)  # only without X events (fallback)
+corner.py: Gdk.Screen.get_default().connect("monitors-changed", lambda *_: GLib.timeout_add(300, self.refit))  # one-shot or bounded
+corner.py: Gtk.Settings.get_default().connect("notify::gtk-xft-dpi", lambda *_: GLib.timeout_add(300, self.refit))  # one-shot or bounded
+corner.py: self.blink = GLib.timeout_add(400, blink)  # only while recording
+gestures_overview.py: GLib.timeout_add(120, self.hide)  # one-shot or bounded
+gestures_overview.py: GLib.timeout_add(900, self.deck.remember)  # one-shot or bounded
+gestures_overview.py: self.anim = GLib.timeout_add(16, self.step)  # animation frames, while animating
+kuhaku-gestures.py: GLib.timeout_add(120, self.hide)  # one-shot or bounded
+kuhaku-gestures.py: GLib.timeout_add(150, check)  # one-shot or bounded
+kuhaku-gestures.py: GLib.timeout_add(160, self.photograph)  # one-shot or bounded
+kuhaku-gestures.py: GLib.timeout_add(30, self.switch)  # one-shot or bounded
+kuhaku-gestures.py: GLib.timeout_add(60, self.hide)  # one-shot or bounded
+kuhaku-gestures.py: GLib.timeout_add(700, self.remember)  # one-shot or bounded
+kuhaku-gestures.py: GLib.timeout_add(900, self.remember)  # one-shot or bounded
+kuhaku-gestures.py: self.anim = GLib.timeout_add(16, self.step)  # animation frames, while animating
+kuhaku-keyring.py: GLib.timeout_add(150, lambda: (self.grab(), False)[1])  # one-shot or bounded
+kuhaku-lock.py: GLib.timeout_add(100, self.grab)  # one-shot or bounded
+kuhaku-lock.py: GLib.timeout_add(500, lambda: Gtk.main_quit() if not lock.win else True)  # only while locked
+kuhaku-lock.py: w.connect("map-event", lambda *_: GLib.timeout_add(120, self.shown))  # one-shot or bounded
+kuhaku-polkit.py: GLib.timeout_add(150, lambda: (self.grab(), False)[1])  # one-shot or bounded
+kuhaku-shot.py: GLib.timeout_add(400, lambda: cb.connect("owner-change", lambda *a: Gtk.main_quit()) and False)  # one-shot or bounded
+kuhaku-shot.py: self.connect("map-event", lambda *a: GLib.timeout_add(30, self.grab) and False)  # one-shot or bounded
+kuhaku-tasks.py: GLib.timeout_add(300, refresh)  # only while the task window is open
+kuhaku-tasks.py: GLib.timeout_add(400, refresh)  # only while the task window is open
+kuhaku-tasks.py: GLib.timeout_add(500, lambda: refresh() and False)  # one-shot: the first processor reading
+kuhaku-unlock-setup.py: GLib.timeout_add(500, check)  # only during unlock setup
+kuhaku.py: GLib.timeout_add(400, self.capture, "area")  # one-shot or bounded
+kuhaku.py: GLib.timeout_add(600, self.capture, "record")  # one-shot or bounded
+kuhaku_xwatch.py: GLib.timeout_add(40, self.fire)  # one-shot: a burst of changes is one redraw
+miru.py: self.watch_due = GLib.timeout_add(400, fire)  # one-shot or bounded
+os/package/usr/share/kuhaku/installer/preview.py: GLib.timeout_add(900, tick)  # animation frames, while animating
+osd.py: self.fade_id = GLib.timeout_add(16, step)  # animation frames, while animating
+osd.py: self.fast_bright = GLib.timeout_add(100, fast)  # three seconds after a brightness key, then ends
+rundot.py: win.connect("focus-out-event", lambda *a: GLib.timeout_add(150, self.close) and False)  # one-shot or bounded
+tablet_ink.py: self.hold_id = GLib.timeout_add(480, self.on_hold, ev.x_root, ev.y_root)  # one-shot or bounded
+tablet_ink.py: self.recog_id = GLib.timeout_add(820, self.read)  # one-shot or bounded
+tablet_ink.py: self.tick_id = GLib.timeout_add(16, self.tick)  # animation frames, while animating
+tablet_keyboard.py: p["timer"] = GLib.timeout_add(650, self.pad_recognize)  # one-shot or bounded
+tablet_keyboard.py: self.repeat_id = GLib.timeout_add(75, again)  # one-shot or bounded
+tablet_keyboard.py: self.tick_id = GLib.timeout_add(16, self.tick)  # animation frames, while animating
+tablet_keyboard.py: tc["timer"] = GLib.timeout_add(330, self.open_alts, sid)  # one-shot or bounded
+tablet_keyboard.py: tc["timer"] = GLib.timeout_add(420, self.start_repeat, sid)  # one-shot or bounded
+tablet_x11.py: GLib.timeout_add(700, self.poll)  # the accelerometers have no events; only on convertibles
+tablet_x11.py: self.settle_id = GLib.timeout_add(600, now)  # one-shot or bounded
+tegami.py: GLib.timeout_add(600, lambda: self.app.eval("document.querySelector('[data-open]')?.click()") and False)  # one-shot or bounded
+touchkeys.py: tick = GLib.timeout_add(800, self.follow_mode)  # only while a password window is open; removed with it
+tsukuru.py: GLib.timeout_add(900, lambda: self.read(os.environ["TSUKURU_OPEN"]) or False)  # one-shot or bounded
+tsukuru.py: self.inbox_monitor.connect("changed", lambda *_: GLib.timeout_add(150, lambda: self.take_tasks() or False))  # one-shot or bounded

@@ -106,6 +106,7 @@ def main():
         written[f] = sha(dst)
     (TARGET / ".project").write_text(str(PROJECT) + "\n")     # kuhaku-backup saves settings there
     (TARGET / "CLAUDE.md").write_text(NOTE.format(project=str(PROJECT).replace(str(Path.home()), "~", 1)))
+    (TARGET / ".project").write_text(str(PROJECT) + "\n")  # where kuhaku-health.py sends a fix
     MANIFEST.write_text(json.dumps(written, indent=0, sort_keys=True))
     head = subprocess.run(["git", "-C", str(PROJECT), "describe", "--tags", "--always", "--dirty"],
                           capture_output=True, text=True).stdout.strip()

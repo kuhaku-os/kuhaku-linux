@@ -31,7 +31,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import GLib, Gtk
+from gi.repository import Gio, GLib, Gtk
 
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from tablet_base import MODE_FILE, PASSWORD_FRONT, PID_FILE, THEMES, current_theme, log, settings
@@ -49,7 +49,17 @@ class App:
         self.asked_up = False
         self.last_pen = 0.0
         self.password_up = self.was_visible = False
-        GLib.timeout_add(400, self.watch_password)
+        # A password window coming up is heard (its file appears); while one is up, it is looked at
+        # often, to notice it ending even if its file stays behind; otherwise only now and then.
+        self.password_tick = 0
+        try:
+            self.password_monitor = Gio.File.new_for_path(str(PASSWORD_FRONT)).monitor_file(
+                Gio.FileMonitorFlags.NONE, None
+            )
+            self.password_monitor.connect("changed", lambda *_: self.watch_password())
+        except GLib.Error:
+            report()
+        GLib.idle_add(lambda: self.watch_password() and False)  # once the keyboard below exists
         self.typer = Typer()
         self.props = Props()
         self.keyboard = Keyboard(self)
@@ -132,7 +142,15 @@ class App:
                 self.keyboard.show()
             else:
                 self.keyboard_changed()
-        return True
+        if self.password_tick:
+            GLib.source_remove(self.password_tick)
+        self.password_tick = GLib.timeout_add(400 if self.password_up else 5000, self.password_tick_done)
+        return False
+
+    def password_tick_done(self):
+        self.password_tick = 0
+        self.watch_password()
+        return False
 
     def write_mode(self):
         try:

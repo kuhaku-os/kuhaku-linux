@@ -57,7 +57,10 @@ class TouchKeys(Gtk.Box):
         self.layer, self.shift = "abc", False
         self.build()
         GLib.idle_add(lambda: self.follow_mode() and False)
-        GLib.timeout_add(800, self.follow_mode)
+        # Follows tablet mode while shown; the timer ends with the keys (a lock screen in a
+        # long-lived process would otherwise leave one ticking behind each time it locks).
+        tick = GLib.timeout_add(800, self.follow_mode)
+        self.connect("destroy", lambda *_: GLib.source_remove(tick))
 
     def build(self):
         for c in self.get_children():

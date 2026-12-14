@@ -20,9 +20,10 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
 
 from kuhaku_log import report  # faults go to the log instead of vanishing
+from kuhaku_xwatch import RootWatch
 
 # Outside apps that should open filling the screen, as Kūhaku's own apps do (WM_CLASS parts).
 FILL_CLASSES = ("com.anthropic.Claude", "\"slack\"", "io.tangencylabs.solidcraft", "\"Spotify\"")
@@ -116,7 +117,24 @@ class Corner:
         self.shown = False
         self.tablet = tablet_mode()
         self.filled = set()
-        GLib.timeout_add(800, self.poll)
+        # Heard, not asked: the window in front, "showing desktop" and that window going fullscreen
+        # come from X the moment they change; tablet mode when kuhaku-tablet writes it. Without
+        # X events (they failed to start) it looks every 0.8 s as before.
+        self.watch = RootWatch(
+            ("_NET_ACTIVE_WINDOW", "_NET_SHOWING_DESKTOP"), self.poll, active_names=("_NET_WM_STATE",)
+        )
+        if self.watch.ok:
+            GLib.timeout_add_seconds(5, self.poll)  # a missed event is put right soon after
+            try:
+                self.tablet_monitor = Gio.File.new_for_path(str(TABLET_MODE)).monitor_file(
+                    Gio.FileMonitorFlags.NONE, None
+                )
+                self.tablet_monitor.connect("changed", lambda *_: self.poll())
+            except GLib.Error:
+                report()
+            self.tick_clock()
+        else:
+            GLib.timeout_add(800, self.poll)
         GLib.timeout_add_seconds(20, self.read_status)
         self.read_status()
 
@@ -157,13 +175,39 @@ class Corner:
         self.win.queue_draw()
         return True
 
+    def recording_changed(self):
+        """While recording, the red dot on the bar breathes: redrawn a few times a second, then not."""
+        self.win.queue_draw()
+        if getattr(self, "blink", None) or not (self.rec_fn and self.rec_fn()):
+            return
+
+        def blink():
+            if not (self.rec_fn and self.rec_fn()):
+                self.blink = None
+                return False
+            if self.shown:
+                self.win.queue_draw()
+            return True
+
+        self.blink = GLib.timeout_add(400, blink)
+
+    def tick_clock(self):
+        """The time on the bar turns over on the minute (the bar only redraws when shown)."""
+        if self.shown:
+            self.win.queue_draw()
+        GLib.timeout_add(int((60.2 - time.time() % 60) * 1000), self.tick_clock)
+        return False
+
     def poll(self):
         """Shown when an app is in front; away when Kūhaku is."""
-        out = root_prop("_NET_ACTIVE_WINDOW") + root_prop("_NET_SHOWING_DESKTOP")
-        try:
-            active = int(out.split("#")[1].split()[0].strip(","), 16)
-        except Exception:
-            active = 0
+        if self.watch.ok:
+            active = self.watch.active_window()
+        else:
+            out = root_prop("_NET_ACTIVE_WINDOW") + root_prop("_NET_SHOWING_DESKTOP")
+            try:
+                active = int(out.split("#")[1].split()[0].strip(","), 16)
+            except Exception:
+                active = 0
         own = self.own_xid_fn()
         mine = self.win.get_window().get_xid() if self.win.get_window() else -1
         # The "showing desktop" flag can stay set after an app opens; what is in front decides.
@@ -187,6 +231,8 @@ class Corner:
         return True
 
     def fullscreen(self, xid):
+        if self.watch.ok:
+            return self.watch.has_state(xid, "_NET_WM_STATE_FULLSCREEN")
         try:
             out = subprocess.run(
                 ["xprop", "-id", str(xid), "_NET_WM_STATE"], capture_output=True, text=True, timeout=2

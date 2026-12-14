@@ -26,7 +26,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, WebKit2
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_accounts as accounts
@@ -67,7 +67,9 @@ from kuhaku_system import (
     wifi_signal,
 )
 from kuhaku_voice import Voice
+from kuhaku_xwatch import RootWatch
 
+TABLET_MODE = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kuhaku-tablet-mode"  # written by kuhaku-tablet
 BEAT = Path.home() / ".local/state/kuhaku/alive"  # touched every 2 s; see kuhaku-watchdog
 
 
@@ -159,13 +161,24 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         GLib.timeout_add_seconds(30, self.push_status)
         self.heartbeat()
         GLib.timeout_add_seconds(2, self.heartbeat)  # kuhaku-watchdog restarts us if this stops
-        GLib.timeout_add(1000, self.push_tablet)
+        # Tablet mode: heard when kuhaku-tablet writes it; a slow look besides, in case a write is missed.
+        GLib.timeout_add(1000, lambda: self.push_tablet() and False)
+        try:
+            self.tablet_monitor = Gio.File.new_for_path(str(TABLET_MODE)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.tablet_monitor.connect("changed", lambda *_: self.push_tablet())
+        except GLib.Error:
+            report()
+        GLib.timeout_add_seconds(10, self.push_tablet)
         GLib.timeout_add_seconds(15, self.schedule)
         GLib.timeout_add_seconds(20, lambda: (self.check_sign_ins(), False)[1])
         GLib.timeout_add_seconds(3600, self.check_sign_ins)  # a sign-in's last day is never a surprise
         GLib.timeout_add(1500, lambda: (self.schedule(), False)[1])
         self.last_windows = None
-        GLib.timeout_add(1500, self.push_windows)
+        # Open windows: redrawn the moment the window manager's list or the active window changes;
+        # a look every 4 seconds besides keeps the names (titles) current.
+        self.window_watch = RootWatch(("_NET_CLIENT_LIST", "_NET_ACTIVE_WINDOW"), self.push_windows)
+        GLib.timeout_add(1500, lambda: self.push_windows() and False)
+        GLib.timeout_add_seconds(4 if self.window_watch.ok else 1, self.push_windows)
         GLib.timeout_add_seconds(60, self.push_theme)
         self.recording = None
         self.rec_mic = None  # while recording: True (microphone heard), False (muted), None (no microphone)
@@ -259,6 +272,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
     def on_load(self, _view, event):
         if event == WebKit2.LoadEvent.FINISHED:
             self.last_windows = None
+            self.tablet_on = None  # a reloaded page is told again
             self.push_theme()
             self.push_status()
             # Answers survive restarts: the list comes back, and the last one
@@ -328,7 +342,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
     def push_tablet(self):
         """Folded into a tablet: the home screen is told (kuhaku-tablet.py writes the mode)."""
         try:
-            on = (Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "kuhaku-tablet-mode").read_text().strip() == "1"
+            on = TABLET_MODE.read_text().strip() == "1"
         except OSError:
             on = False
         if on != getattr(self, "tablet_on", None):
@@ -436,7 +450,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         """The home screen and the bar over apps show the same: recording, the microphone, and how to stop."""
         self.send("setRecording", {"on": bool(self.recording), "mic": self.rec_mic})
         if getattr(self, "corner", None):
-            self.corner.win.queue_draw()
+            self.corner.recording_changed()
         return False
 
     def overview(self, _msg=None):

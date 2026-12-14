@@ -19,7 +19,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
 
 from kuhaku_log import report  # faults go to the log instead of vanishing
 
@@ -113,8 +113,39 @@ class Osd:
             None,
         )
         self.plugged = self.read_plugged()
-        GLib.timeout_add(150, self.poll_brightness)
-        GLib.timeout_add(700, self.poll_power)
+        # Few wake-ups when nothing happens: the brightness is read quickly only for the few
+        # seconds after someone asks for a change (kuhaku-brightness marks it), slowly otherwise;
+        # the charger is heard from UPower the moment it changes, with a slow look as a fallback.
+        self.fast_bright = None
+        GLib.timeout_add(2000, self.poll_brightness)
+        try:
+            self.mark_monitor = Gio.File.new_for_path(str(BRIGHT_MARK)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+            self.mark_monitor.connect("changed", lambda *_: self.brightness_asked())
+        except GLib.Error:
+            report()
+        try:
+            Gio.bus_get_sync(Gio.BusType.SYSTEM).signal_subscribe(
+                "org.freedesktop.UPower", "org.freedesktop.DBus.Properties", "PropertiesChanged", None, None,
+                Gio.DBusSignalFlags.NONE, lambda *_: self.poll_power(), None,
+            )  # fmt: skip
+        except GLib.Error:
+            report()
+        GLib.timeout_add_seconds(5, self.poll_power)
+
+    def brightness_asked(self):
+        """A change was asked for: follow the level closely for three seconds."""
+        if self.fast_bright:
+            return
+        until = time.time() + 3
+
+        def fast():
+            self.poll_brightness()
+            if time.time() < until:
+                return True
+            self.fast_bright = None
+            return False
+
+        self.fast_bright = GLib.timeout_add(100, fast)
 
     # --- sources ------------------------------------------------------------
     def watch_volume(self):

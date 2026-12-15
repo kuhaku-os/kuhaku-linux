@@ -65,7 +65,7 @@ window.browse = (d) => {
   arrive(d.path);
   const same = dir && dir.path === d.path;
   const keep = same ? $('stage').scrollTop : 0;
-  mode = 'folder'; dir = d; renaming = false;
+  mode = 'folder'; dir = d; renaming = false; closeFind();
   document.body.classList.add('folder');
   document.body.classList.remove('cloudpage');
   document.body.classList.toggle('incloud', !!d.cloud);
@@ -227,7 +227,7 @@ const CARET = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" strok
 let cloudKey = null, cl = null, cTree = {}, cOpen = new Set(), cChosen = new Set(), cHad = 0, cSure = false;
 window.cloud = (d) => {
   const fresh = cloudKey !== d.key || mode !== 'cloud';
-  mode = 'cloud'; dir = null; item = null; cloudKey = d.key; cl = d; cSure = false;
+  mode = 'cloud'; closeFind(); dir = null; item = null; cloudKey = d.key; cl = d; cSure = false;
   arrive('cloud:' + d.key);
   document.body.classList.add('folder', 'cloudpage'); document.body.classList.remove('incloud');
   $('meta').innerHTML = ''; $('count').textContent = '';
@@ -329,6 +329,7 @@ const DRIVE_ICONS = {
 function show(it) {
   mode = 'file'; document.body.classList.remove('folder', 'cloudpage', 'incloud');
   item = it; zoom = 1;
+  document.body.classList.toggle('textfile', it.kind === 'text');
   $('name').textContent = it.name;
   $('folder').textContent = it.inFolder ? 'Back' : 'Folder';
   $('count').textContent = it.count > 1 ? `${it.index} of ${it.count}` : '';
@@ -352,8 +353,8 @@ function show(it) {
       `<div class="pg" style="width:${w}px;height:${Math.round(w * it.ratio)}px"><img loading="lazy" src="${esc(it.src)}&n=${n + 1}&w=${px}" alt=""></div>`).join('') + '</div>';
     meta = [it.type, it.pages + (it.pages === 1 ? ' page' : ' pages'), it.size, it.when];
   } else if (it.kind === 'text') {
-    st.innerHTML = '<pre>' + it.text.split('\n').map((l) => `<span class="l">${esc(l) || ' '}</span>`).join('') + '</pre>' +
-      (it.cut ? '<div class="note">Only the first megabyte is shown.</div>' : '');
+    st.innerHTML = '<pre id="text"></pre>' + (it.cut ? '<div class="note">Only the first megabyte is shown.</div>' : '');
+    paintText('');
   } else if (it.kind === 'model') {
     st.innerHTML = '<div class="center"><div class="note">Loading the model…</div></div>';
   } else if (it.kind === 'archive') {
@@ -368,7 +369,71 @@ function show(it) {
     other(it);
   }
   $('meta').innerHTML = it.kind === 'text' || it.kind === 'other' ? '' : `<span>${esc(meta.join('  ·  '))}</span>`;
+  if (it.kind === 'text' && !$('findbar').hidden) runFind(); else closeFind();
 }
+
+// Find in a text preview (Ctrl+F): every match marked, Enter and Shift+Enter walk them, Esc closes.
+let hits = [], hit = -1, findWait;
+const MAX_HITS = 20000;
+function paintText(q) {
+  const pre = $('text'); if (!pre || !item) return;
+  const re = q ? new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') : null;
+  let n = 0;
+  pre.innerHTML = item.text.split('\n').map((l) => {
+    if (!re || n >= MAX_HITS) return `<span class="l">${esc(l) || ' '}</span>`;
+    let out = '', at = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(l)) && n < MAX_HITS) {
+      out += esc(l.slice(at, m.index)) + `<mark>${esc(m[0])}</mark>`; at = m.index + m[0].length; n++;
+    }
+    return `<span class="l">${out + esc(l.slice(at)) || ' '}</span>`;
+  }).join('');
+  hits = [...pre.querySelectorAll('mark')];
+}
+function runFind() {
+  const q = $('fq').value;
+  paintText(q);
+  hit = -1;
+  if (!q) { $('fn').textContent = ''; return; }
+  if (!hits.length) { $('fn').textContent = 'None'; return; }
+  // Start at the first match at or below what is on screen.
+  const top = $('stage').getBoundingClientRect().top;
+  const i = hits.findIndex((h) => h.getBoundingClientRect().top >= top);
+  goHit(i < 0 ? 0 : i);
+}
+function goHit(i) {
+  if (!hits.length) return;
+  if (hits[hit]) hits[hit].classList.remove('on');
+  hit = (i + hits.length) % hits.length;
+  hits[hit].classList.add('on');
+  hits[hit].scrollIntoView({ block: 'center' });
+  $('fn').textContent = `${hit + 1} of ${hits.length}${hits.length >= MAX_HITS ? '+' : ''}`;
+}
+function openFind() {
+  if (mode !== 'file' || !item || item.kind !== 'text') return;
+  $('findbar').hidden = false; $('fq').focus(); $('fq').select();
+}
+function closeFind() {
+  if ($('findbar').hidden) return;
+  $('findbar').hidden = true; $('fn').textContent = '';
+  if (hits.length) paintText('');
+  hits = []; hit = -1;
+}
+$('findb').onclick = openFind;
+$('fx').onclick = closeFind;
+$('fnext').onclick = () => goHit(hit + 1);
+$('fprev').onclick = () => goHit(hit - 1);
+$('fq').addEventListener('input', () => { clearTimeout(findWait); findWait = setTimeout(() => { findWait = null; runFind(); }, 120); });
+$('fq').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); return closeFind(); }
+  if (e.key === 'Enter' || e.key === 'F3') {
+    e.preventDefault();
+    if (findWait) { clearTimeout(findWait); findWait = null; return runFind(); }
+    return goHit(hit + (e.shiftKey ? -1 : 1));
+  }
+  if ((e.ctrlKey || e.metaKey) && /^f$/i.test(e.key)) { e.preventDefault(); $('fq').select(); }
+});
 
 // A calm 3D look at STL, 3MF and OBJ: drag to turn, Shift+drag to move, scroll to zoom,
 // double-click to look again from the start.
@@ -497,6 +562,11 @@ document.addEventListener('keydown', (e) => {
       if (i >= 0) choose(i);
     }
     return;
+  }
+  if ((e.ctrlKey || e.metaKey) && /^f$/i.test(e.key) && item && item.kind === 'text') { e.preventDefault(); return openFind(); }
+  if (!$('findbar').hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); return closeFind(); }
+    if (e.key === 'F3' || (e.key === 'Enter' && hits.length)) { e.preventDefault(); return goHit(hit + (e.shiftKey ? -1 : 1)); }
   }
   if (item && item.inFolder && (e.key === 'Escape' || ((e.key === ' ' || e.key === 'Backspace') && !document.querySelector('video, audio')))) {
     e.preventDefault(); return send({ type: 'folder' });

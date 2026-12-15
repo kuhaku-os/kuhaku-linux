@@ -13,6 +13,7 @@
   <button id="cfold" title="Choose which folders live on this computer">Choose folders</button>
   <button id="hid" title="Show hidden files (Cmd+H)">Hidden</button>
   <button id="newf" title="New folder (Cmd+Shift+N)">New folder</button>
+  <button id="findb" title="Find in this file (Ctrl+F)">Find</button>
   <button id="open" title="Open in its app (Enter)"></button>
   <button id="folder" title="Show in its folder">Folder</button>
   <button class="icon" id="min" title="Minimise"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
@@ -23,6 +24,7 @@
 <div class="toast" id="toast"></div>
 <div class="copying" id="copying" hidden><div class="cline"><span id="cwords"></span><a id="cstop">Stop</a></div><div class="cbar"><i id="cfill"></i></div></div>
 <div class="ctx" id="ctx" hidden></div>
+<div class="findbar" id="findbar" hidden><input id="fq" placeholder="Find" spellcheck="false" autocomplete="off"><span id="fn"></span><button class="icon" id="fprev" title="Previous (Shift+Enter)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 15l7-7 7 7"/></svg></button><button class="icon" id="fnext" title="Next (Enter)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 9l7 7 7-7"/></svg></button><button class="icon" id="fx" title="Close (Esc)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
 <div class="edge l" id="prev" title="Previous (Left)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M15 5l-7 7 7 7"/></svg></div>
 <div class="edge r" id="next" title="Next (Right)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 5l7 7-7 7"/></svg></div>
 <div class="meta" id="meta"></div>

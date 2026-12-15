@@ -172,3 +172,46 @@ class CloudChooser(PageCase):
         self.assertNotIn("cloud-disconnect", [m.get("type") for m in self.page.messages])
         self.page.click("#cout")
         self.assertEqual(self.page.messages[-1], {"type": "cloud-disconnect", "key": "drive"})
+
+
+TEXT = {
+    "name": "q.json",
+    "uri": "file:///h/q.json",
+    "kind": "text",
+    "mime": "application/json",
+    "type": "JSON",
+    "size": "1 KB",
+    "when": "today",
+    "index": 1,
+    "count": 1,
+    "inFolder": False,
+    "app": "",
+    "text": '{\n  "a": "fix me",\n  "b": "fine",\n  "c": "FIX this <too>"\n}',
+    "cut": False,
+}
+
+
+class FindInText(PageCase):
+    def setUp(self):
+        html = (ROOT / "miru" / "miru.html").read_text(encoding="utf-8").replace("{THEME}", "day")
+        self.page = Page("miru/miru.html", "miru", html=html)
+        self.page.js(f"show({json.dumps(TEXT)}); return true;")
+        self.page.wait(100)
+
+    def test_ctrl_f_finds_and_walks_the_matches(self):
+        p = self.page
+        p.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', ctrlKey: true})); return true;")
+        self.assertFalse(p.js("return document.getElementById('findbar').hidden;"))
+        p.js(
+            "const q = document.getElementById('fq'); q.value = 'fix'; q.dispatchEvent(new Event('input')); return true;"
+        )
+        p.wait(250)
+        self.assertEqual(p.js("return document.querySelectorAll('pre mark').length;"), 2)
+        self.assertEqual(p.js("return document.getElementById('fn').textContent;"), "1 of 2")
+        p.js("document.getElementById('fq').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'})); return true;")
+        self.assertEqual(p.js("return document.querySelector('pre mark.on').textContent;"), "FIX")
+        self.assertIn("&lt;too&gt;", p.js("return document.getElementById('text').innerHTML;"))
+        p.js("document.getElementById('fq').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})); return true;")
+        self.assertTrue(p.js("return document.getElementById('findbar').hidden;"))
+        self.assertEqual(p.js("return document.querySelectorAll('pre mark').length;"), 0)
+        self.assertNotIn("close", [m.get("type") for m in p.messages])

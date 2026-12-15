@@ -11,7 +11,8 @@ several, Shift+click a range, Cmd+A all, Enter opens, Space looks, Backspace goe
 Delete moves to the Trash, F2 renames, Cmd+Shift+N new folder, Cmd+H hidden
 files, typing jumps to a name.
 Preview keys: Left/Right previous or next file, Enter opens in its app,
-Space or Esc goes back (or closes), Cmd+plus/minus/0 zoom pictures.
+Space or Esc goes back (or closes), Cmd+plus/minus/0 zoom pictures,
+Cmd+F finds in text (Enter next, Shift+Enter previous, Esc closes).
 
     miru [FOLDER | FILE]
 """

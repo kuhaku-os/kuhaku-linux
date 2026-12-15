@@ -45,12 +45,15 @@ from miru_files import (
     WEB_IMAGES,
     Copier,
     MediaServer,
+    archive_list,
     human_size,
+    is_archive,
     kind_of,
     load_mesh,
     mime_of,
     natural,
     pdf_pages,
+    unpack,
     usb_drives,
 )
 
@@ -479,6 +482,39 @@ class Miru:
         except Exception as e:
             self.js("toast", f"Could not do that: {getattr(e, 'strerror', None) or e}"[:140])
 
+    def unpack(self, path):
+        """Unpack an archive beside itself on a thread, then show the folder with the result chosen."""
+        path = Path(path)
+        if self.copying:
+            return self.js("toast", "Still busy. One thing at a time.")
+        self.copying = Copier()  # holds the one-at-a-time place; nothing to stop halfway
+        folder = path.parent
+        self.js("toast", f"Unpacking {path.name}…")
+
+        def work():
+            made, err = None, None
+            try:
+                made = unpack(path, folder, self.unique)
+            except PermissionError as e:
+                err = str(e) if "password" in str(e) else (e.strerror or str(e))
+            except Exception as e:
+                report()
+                err = getattr(e, "strerror", None) or str(e)
+
+            def finish():
+                self.copying = None
+                if err or made is None:
+                    self.js("toast", f"Could not unpack {path.name}: {err}"[:140])
+                else:
+                    self.js("toast", f"Unpacked into {made.name}")
+                    self.browse(folder, select=[made.name])
+                return False
+
+            GLib.idle_add(finish)
+
+        kumo.nudge(folder)
+        threading.Thread(target=work).start()  # not a daemon: closing the window lets it end whole
+
     # --- files -------------------------------------------------------------
     def siblings(self):
         try:
@@ -524,6 +560,13 @@ class Miru:
         if path.suffix.lower() in MESH_TYPES:
             kind = item["kind"] = "model"
             self.load_model(path)
+        elif is_archive(path):
+            kind = item["kind"] = "archive"
+            try:
+                names, count, unpacked = archive_list(path)
+                item["names"], item["files"], item["unpacked"] = names, count, human_size(unpacked) if unpacked else ""
+            except Exception as e:
+                item["names"], item["files"], item["error"] = [], 0, f"It cannot be read: {e}"[:140]
         elif kind == "image" and mime not in WEB_IMAGES:
             item["src"] = "miru://image?" + urllib.parse.urlencode({"p": str(path)})
         elif kind == "image":
@@ -792,6 +835,7 @@ MESSAGES = {
     "eject": lambda m, msg: m.eject(msg.get("dev", "")),
     "stopcopy": lambda m, msg: m.copying and m.copying.stop(),
     "preview": lambda m, msg: m.show(Path(msg["path"])),
+    "unpack": lambda m, msg: m.unpack(msg.get("path") or m.path),
     "trash": lambda m, msg: m.trash(msg.get("paths") or [msg["path"]]),
     **{
         k: (lambda m, msg: m.file_op(msg))

@@ -87,3 +87,15 @@ Rule: a repeating timer belongs to an object; remove it when the object goes (`d
 False when it has nothing left to do.
 
 Guard: `tests/test_lessons.py` lists every fast timer; review the reason when adding one.
+
+## 8. Kūhaku does not lean on programs the computer may not have (2026-12)
+
+Miru could not open a zip: it handed archives to "their app", and this computer has no archive
+app and no `unzip`, so nothing happened.
+
+Rule: everyday file work (archives, pictures, PDFs) is done with what Kūhaku itself carries
+(Python's own `zipfile`, `tarfile`, `gzip`), or the program is a dependency in packaging. Never
+assume an outside tool is installed just because most desktops have one.
+
+Guard: `tests/test_miru.py` (`Archives`) unpacks zip, tar.gz and .gz with Python alone, keeps bad
+names inside, and leaves nothing behind when it fails.

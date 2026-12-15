@@ -192,6 +192,7 @@ $('stage').addEventListener('contextmenu', (e) => {
   if (!picked.has(+r.dataset.i)) choose(+r.dataset.i); else sel = +r.dataset.i;
   const x = dir.entries[sel];
   const img = !x.dir && /\.(png|jpe?g|webp|gif|bmp)$/i.test(x.name);
+  const pack = !x.dir && /\.(zip|tar|tgz|tbz2|txz|gz|bz2|xz|cbz)$/i.test(x.name);
   if (picked.size > 1) {
     const n = picked.size;
     return menu(e.clientX, e.clientY, dir.trash ? [['restore', `Put back ${n} items`], '-', ['forget', `Delete ${n} items for good`, 'bad']] : [
@@ -199,7 +200,7 @@ $('stage').addEventListener('contextmenu', (e) => {
       ['trash', `Move ${n} items to Trash`, 'bad']]);
   }
   menu(e.clientX, e.clientY, dir.trash ? [['restore', 'Put back'], '-', ['forget', 'Delete for good', 'bad']] : [
-    ['open', x.dir ? 'Open' : 'Open'], ...(x.dir ? [] : [['openapp', 'Open in app']]), ...(img ? [['markup', 'Mark up']] : []), '-',
+    ['open', x.dir ? 'Open' : 'Open'], ...(x.dir ? [] : [['openapp', 'Open in app']]), ...(img ? [['markup', 'Mark up']] : []), ...(pack ? [['unpack', 'Unpack here']] : []), '-',
     ['rename', 'Rename'], ['duplicate', 'Duplicate'], ['copy', 'Copy'], ['cut', 'Move…'], ['copypath', 'Copy path'], '-',
     ['trash', 'Move to Trash', 'bad']]);
 });
@@ -355,6 +356,14 @@ function show(it) {
       (it.cut ? '<div class="note">Only the first megabyte is shown.</div>' : '');
   } else if (it.kind === 'model') {
     st.innerHTML = '<div class="center"><div class="note">Loading the model…</div></div>';
+  } else if (it.kind === 'archive') {
+    const many = it.files > it.names.length ? `<div class="note">and ${(it.files - it.names.length).toLocaleString()} more</div>` : '';
+    st.innerHTML = `<div class="archive"><div class="other"><div class="big">${esc(it.name)}</div>
+      <div class="sub">${esc(it.error || [it.files === 1 ? '1 file' : it.files.toLocaleString() + ' files', it.unpacked && it.unpacked + ' unpacked'].filter(Boolean).join('  ·  '))}</div>
+      ${it.error ? '' : '<button id="unpack">Unpack here</button>'}</div>
+      <pre>${it.names.map((n) => `<span class="l">${esc(n)}</span>`).join('')}</pre>${many}</div>`;
+    if ($('unpack')) $('unpack').onclick = () => send({ type: 'unpack' });
+    meta = [it.type, it.size, it.when];
   } else {
     other(it);
   }

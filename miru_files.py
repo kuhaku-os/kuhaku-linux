@@ -11,6 +11,7 @@ import subprocess
 import time
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 from gi.repository import Gio, GLib
 
@@ -468,3 +469,112 @@ class Copier:
             shutil.copystat(src, dst)
         except OSError:
             report()  # some drives keep no permissions: the copy is still whole
+
+
+# --- archives: zip and tar, unpacked by Python itself (no unzip or archive app is needed) ---
+ARCHIVES = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".txz", ".tar", ".zip")
+SINGLES = {".gz": "gzip", ".bz2": "bz2", ".xz": "lzma"}  # one squeezed file, not a folder
+
+
+def archive_stem(path):
+    """The name the unpacked folder gets: "photos.tar.gz" -> "photos"."""
+    name = Path(path).name
+    low = name.lower()
+    for ext in ARCHIVES + tuple(SINGLES):
+        if low.endswith(ext) and len(name) > len(ext):
+            return name[: -len(ext)]
+    return Path(name).stem or name
+
+
+def is_archive(path):
+    import tarfile
+    import zipfile
+
+    low = Path(path).name.lower()
+    if low.endswith(tuple(SINGLES)) and not low.endswith(ARCHIVES):
+        return True
+    if not low.endswith(ARCHIVES) and not low.endswith((".jar", ".cbz", ".epub")):
+        return False
+    try:
+        return zipfile.is_zipfile(path) or tarfile.is_tarfile(path)
+    except OSError:
+        return False
+
+
+def archive_list(path, limit=300):
+    """What is inside: (names (at most limit), how many files, their unpacked size)."""
+    import tarfile
+    import zipfile
+
+    path = Path(path)
+    low = path.name.lower()
+    if low.endswith(tuple(SINGLES)) and not low.endswith(ARCHIVES):
+        return [archive_stem(path)], 1, 0
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            return [i.filename for i in infos[:limit]], len(infos), sum(i.file_size for i in infos)
+    with tarfile.open(path) as t:
+        members = [m for m in t.getmembers() if not m.isdir()]
+        return [m.name for m in members[:limit]], len(members), sum(m.size for m in members)
+
+
+def unpack(path, folder, unique):
+    """Unpack an archive into folder, beside it. One thing at its top stays itself; several go
+    into a folder named after the archive. Nothing is written outside that place (names with
+    ".." or "/" are kept inside), and a failure leaves nothing half-done. Returns what was made."""
+    import bz2
+    import gzip
+    import lzma
+    import tarfile
+    import zipfile
+
+    path, folder = Path(path), Path(folder)
+    low = path.name.lower()
+    if low.endswith(tuple(SINGLES)) and not low.endswith(ARCHIVES):
+        how = SINGLES[Path(low).suffix]
+        dst = unique(folder, archive_stem(path))
+        try:
+            opener: Any = {"gzip": gzip.open, "bz2": bz2.open, "lzma": lzma.open}[how]
+            with opener(path, "rb") as src, open(dst, "xb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+        except BaseException:
+            dst.unlink(missing_ok=True)
+            raise
+        return dst
+    work = folder / f".{path.name}.unpacking"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                for info in z.infolist():
+                    if info.flag_bits & 0x1:
+                        raise PermissionError("it is locked with a password")
+                    if not info.flag_bits & 0x800:
+                        # Old zips (Windows) store names in the PC's own code page, not UTF-8.
+                        raw = info.filename.encode("cp437")
+                        try:
+                            info.filename = raw.decode("utf-8")
+                        except UnicodeDecodeError:
+                            info.filename = raw.decode("cp852", "replace")
+                    made = Path(z.extract(info, work))  # extract() keeps ".." and "/" names inside
+                    mode = (info.external_attr >> 16) & 0o777
+                    if mode and not info.is_dir():
+                        made.chmod(mode | 0o600)
+        else:
+            with tarfile.open(path) as t:
+                t.extractall(work, filter="data")  # "data": nothing outside, no devices, no setuid
+        top = [p for p in work.iterdir() if p.name != "__MACOSX"]
+        if len(top) == 1:
+            dst = unique(folder, top[0].name)
+            os.rename(top[0], dst)
+            shutil.rmtree(work)
+        else:
+            shutil.rmtree(work / "__MACOSX", ignore_errors=True)
+            dst = unique(folder, archive_stem(path))
+            os.rename(work, dst)
+        return dst
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise

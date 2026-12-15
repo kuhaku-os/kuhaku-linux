@@ -370,6 +370,80 @@ class FileOps(TempDirCase):
         self.m.browse.assert_called_with(self.tmp, select="Photos 2")
 
 
+class Archives(TempDirCase):
+    """Zips and tars unpack with Python alone: the computer has no unzip or archive app."""
+
+    def unique(self, folder, name):
+        return miru.Miru.unique(None, folder, name)
+
+    def test_names(self):
+        self.assertEqual(miru_files.archive_stem("photos.tar.gz"), "photos")
+        self.assertEqual(miru_files.archive_stem("Report.ZIP"), "Report")
+        self.assertEqual(miru_files.archive_stem("notes.txt.gz"), "notes.txt")
+
+    def test_zip_with_several_things_gets_its_own_folder(self):
+        z = self.tmp / "pack.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("a.txt", "a")
+            f.writestr("sub/b.txt", "b")
+            f.writestr("__MACOSX/._a.txt", "junk")
+        self.assertTrue(miru_files.is_archive(z))
+        names, count, size = miru_files.archive_list(z)
+        self.assertEqual(count, 3)
+        made = miru_files.unpack(z, self.tmp, self.unique)
+        self.assertEqual(made, self.tmp / "pack")
+        self.assertEqual((made / "sub/b.txt").read_text(), "b")
+        self.assertFalse((made / "__MACOSX").exists())
+        again = miru_files.unpack(z, self.tmp, self.unique)
+        self.assertEqual(again, self.tmp / "pack 2")
+
+    def test_one_folder_inside_stays_itself(self):
+        z = self.tmp / "x.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("project/readme.md", "hi")
+        self.assertEqual(miru_files.unpack(z, self.tmp, self.unique), self.tmp / "project")
+
+    def test_bad_names_stay_inside(self):
+        z = self.tmp / "evil.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("../../escaped.txt", "x")
+            f.writestr("/abs.txt", "x")
+        out = self.tmp / "out"
+        out.mkdir()
+        miru_files.unpack(z, out, self.unique)
+        self.assertFalse((self.tmp / "escaped.txt").exists())
+        self.assertEqual(sorted(p.name for p in out.rglob("*.txt")), ["abs.txt", "escaped.txt"])
+
+    def test_tar_gz_and_single_gz(self):
+        import gzip
+        import tarfile
+
+        (self.tmp / "d").mkdir()
+        (self.tmp / "d/f.txt").write_text("f")
+        t = self.tmp / "d.tar.gz"
+        with tarfile.open(t, "w:gz") as f:
+            f.add(self.tmp / "d", arcname="d")
+        (self.tmp / "d/f.txt").unlink()
+        (self.tmp / "d").rmdir()
+        self.assertEqual(miru_files.unpack(t, self.tmp, self.unique), self.tmp / "d")
+        self.assertEqual((self.tmp / "d/f.txt").read_text(), "f")
+        g = self.tmp / "log.txt.gz"
+        g.write_bytes(gzip.compress(b"hello"))
+        self.assertEqual(miru_files.unpack(g, self.tmp, self.unique).read_text(), "hello")
+
+    def test_a_broken_archive_leaves_nothing(self):
+        z = self.tmp / "broken.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("a.txt", "a" * 1000)
+        data = bytearray(z.read_bytes())
+        data[40:60] = b"\0" * 20  # spoil the packed bytes, keep the index
+        z.write_bytes(bytes(data))
+        before = set(self.tmp.iterdir())
+        with self.assertRaises((zipfile.BadZipFile, OSError, EOFError)):
+            miru_files.unpack(z, self.tmp, self.unique)
+        self.assertEqual(set(self.tmp.iterdir()), before)
+
+
 class MediaServing(TempDirCase):
     """Video and sound reach WebKit's sandboxed player over 127.0.0.1, with byte ranges for seeking."""
 

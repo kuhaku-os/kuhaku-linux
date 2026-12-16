@@ -242,7 +242,9 @@ def user_text(content):
     keep = []
     for p in parts:
         p = re.sub(r"<system-reminder>.*?</system-reminder>", "", p, flags=re.S).strip()
-        if p and not p.startswith(("<command-", "<local-command", "Caveat:", "[Request interrupted")):
+        if p and not p.startswith(
+            ("<command-", "<local-command", "Caveat:", "[Request interrupted", "<task-notification")
+        ):
             keep.append(p)
     return "\n\n".join(keep)
 
@@ -562,37 +564,71 @@ def _epoch(ts):
         return None
 
 
-class Helpers:
-    """Claude's helpers (its Agent tool calls), as Claude started them: one block per message, so the
-    helpers fanned out together show together. Each helper is a row: its job, model, state (waiting,
-    working, done, failed), its time and steps. Fed from the live stream or from a transcript.
+PLAN_PART = re.compile(r"^\s*(\d{1,2})[.)]\s+(.+)$")
 
-    Block: {k:'helpers', id, items:[{id, job, model, state, t0, t1, steps, tokens}]}"""
+
+class Helpers:
+    """Claude's helpers (its Agent tool calls): one block per turn, so the helpers of one split show
+    together, also when they start in batches (no more than the cap at once). When Claude wrote its
+    plan as numbered parts, the parts not yet started show as waiting in line. Each helper is a row:
+    its job, fork or fresh, model, state (queued, waiting, working, done, failed, skipped), its time
+    and steps. Fed from the live stream or from a transcript. Once all are done, `sum` holds what the
+    split saved (tsukuru_cost.splits).
+
+    Block: {k:'helpers', id, items:[{id, job, kind, model, state, t0, t1, steps, tokens}], sum?}"""
 
     def __init__(self, main_model=""):
-        self.blocks = {}  # message id -> block
+        self.blocks = {}  # turn -> block
         self.of = {}  # tool use id -> (block, item)
         self.main = main_model
+        self.turn = 0
+        self.parts: list = []  # the numbered parts of this turn's plan
+
+    def new_turn(self):
+        self.turn += 1
+        self.parts = []
+
+    def saw_text(self, text):
+        """Claude's words: a plan ('Plan:' then numbered lines) names the parts to come."""
+        if "Plan:" not in text:
+            return
+        parts = [m.groups() for m in map(PLAN_PART.match, text.split("Plan:", 1)[1].splitlines()) if m]
+        if len(parts) >= 2:
+            self.parts = [(int(n), short(job, 80)) for n, job in parts]
 
     def start(self, mid, b, at=None):
         """An Agent call: (its block, True when the block is new)."""
         i = b.get("input") or {}
-        item = {
-            "id": b.get("id"),
-            "job": short(i.get("description") or i.get("prompt"), 80),
-            "model": i.get("model") or self.main or "",
-            "state": "waiting",
-            "t0": at or time.time(),
-            "t1": None,
-            "steps": 0,
-            "tokens": 0,
-        }
-        key = mid or b.get("id")
-        new = key not in self.blocks
+        fork = i.get("subagent_type") == "fork"
+        job = short(i.get("description") or i.get("prompt"), 80)
+        new = self.turn not in self.blocks
         if new:
-            self.blocks[key] = {"k": "helpers", "id": "h-" + str(b.get("id")), "items": []}
-        blk = self.blocks[key]
-        blk["items"].append(item)
+            blk = self.blocks[self.turn] = {"k": "helpers", "id": "h-" + str(b.get("id")), "items": []}
+            blk["items"] += [
+                {"id": None, "n": n, "job": j, "kind": "", "model": "", "state": "queued", "t0": None, "t1": None}
+                for n, j in self.parts
+            ]
+        blk = self.blocks[self.turn]
+        m = PLAN_PART.match(job)
+        num = int(m.group(1)) if m else None
+        item = next(
+            (x for x in blk["items"] if x["state"] == "queued" and (num is None or x.get("n") == num)),
+            None,
+        )
+        if item is None:
+            item = {}
+            blk["items"].append(item)
+        item.update(
+            id=b.get("id"),
+            job=m.group(2) if m else job,
+            kind="fork" if fork else "fresh",
+            model=self.main if fork else (i.get("model") or self.main or ""),
+            state="waiting",
+            t0=at or time.time(),
+            t1=None,
+            steps=0,
+            tokens=0,
+        )
         self.of[b.get("id")] = (blk, item)
         return blk, new
 
@@ -650,14 +686,71 @@ class Helpers:
         return blk
 
     def end(self, at=None):
-        """The turn ended: helpers that never reported are failed. The blocks that changed."""
+        """The turn ended: helpers that never reported are failed, parts never started are skipped.
+        The blocks that changed."""
         out = []
         for blk, item in self.of.values():
             if item["state"] in ("waiting", "working"):
                 item["state"], item["t1"] = "failed", at or time.time()
                 if blk not in out:
                     out.append(blk)
+        for blk in self.blocks.values():
+            for item in blk["items"]:
+                if item["state"] == "queued":
+                    item["state"] = "skipped"
+                    if blk not in out:
+                        out.append(blk)
         return out
+
+
+def split_sums(f, blocks):
+    """Put on each helpers block what its split saved and spent (`sum`: saved, wall and summed
+    seconds, tokens), read from the transcript `f` by tsukuru_cost.py in its own process, with the
+    same counts as History. The blocks that got one."""
+    blocks = [b for b in blocks if b.get("k") == "helpers" and not b.get("sum")]
+    if not f or not blocks:
+        return []
+    try:
+        r = subprocess.run(
+            ["nice", sys.executable, str(Path(__file__).with_name("tsukuru_cost.py")), str(f)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        found = (json.loads(r.stdout or "{}").get(str(f)) or {}).get("splits") or []
+    except Exception:
+        report()
+        return []
+    out = []
+    for b in blocks:
+        ids = {x["id"] for x in b["items"] if x.get("id")}
+        s = next((s for s in found if ids & set(s.get("ids") or [])), None)
+        if s and all(x["state"] in ("done", "failed", "skipped") for x in b["items"]):
+            b["sum"] = {k: s.get(k, 0) for k in ("saved", "wall", "busy", "tokens")}
+            out.append(b)
+    return out
+
+
+def notification(content):
+    """A helper in the background ended: Claude Code's <task-notification> message, as the stream's
+    task_notification event ({tool_use_id, status, usage}), or None for any other message."""
+    text = content if isinstance(content, str) else user_text_raw(content)
+    if "<task-notification>" not in text:
+        return None
+
+    def tag(name):
+        m = re.search(rf"<{name}>(.*?)</{name}>", text, re.S)
+        return m.group(1).strip() if m else ""
+
+    def num(name):
+        return int(tag(name)) if tag(name).isdigit() else 0
+
+    usage = {"total_tokens": num("subagent_tokens"), "tool_uses": num("tool_uses"), "duration_ms": num("duration_ms")}
+    return {"tool_use_id": tag("tool-use-id"), "status": tag("status"), "usage": usage}
+
+
+def user_text_raw(content):
+    return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
 
 
 def history(root, sid):
@@ -700,13 +793,19 @@ def history(root, sid):
                     continue
                 if e.get("isMeta"):
                     continue
+                note = notification(content)
+                if note:
+                    helpers.notified(note, _epoch(e.get("timestamp")))
+                    continue
                 t = user_text(content)
                 if t:
                     blocks.append({"k": "user", "t": t})
+                    helpers.new_turn()
             else:
                 for b in content or []:
                     if b.get("type") == "text" and b.get("text", "").strip():
                         blocks.append({"k": "text", "t": b["text"].strip()})
+                        helpers.saw_text(b["text"])
                     elif b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
                         helpers.main = msg.get("model") or helpers.main
                         blk, fresh = helpers.start(msg.get("id"), b, _epoch(e.get("timestamp")))
@@ -728,6 +827,9 @@ def history(root, sid):
     for it in (x for b in blocks if b["k"] == "helpers" for x in b["items"]):
         if it["state"] in ("waiting", "working"):
             it["state"] = "failed"  # never reported back: its session ended first
+        elif it["state"] == "queued":
+            it["state"] = "skipped"
+    split_sums(f, blocks[-400:])
     return blocks[-400:]
 
 
@@ -821,9 +923,10 @@ class Runner:
         self.emit("busy", {"root": root, "sid": sid, "busy": True, "cwd": cwd})
 
         def show(blk):
-            self.emit(
-                "update", {"root": root, "sid": sid, "upd": {"id": blk["id"], "items": [dict(x) for x in blk["items"]]}}
-            )
+            upd = {"id": blk["id"], "items": [dict(x) for x in blk["items"]]}
+            if blk.get("sum"):
+                upd["sum"] = blk["sum"]
+            self.emit("update", {"root": root, "sid": sid, "upd": upd})
 
         try:
             proc = self.procs[sid] = subprocess.Popen(
@@ -879,6 +982,7 @@ class Runner:
                 for b in msg.get("content") or []:
                     if b.get("type") == "text" and b.get("text", "").strip():
                         last_text = b["text"].strip()
+                        helpers.saw_text(last_text)
                         self.emit("block", {"root": root, "sid": sid, "block": {"k": "text", "t": last_text}})
                     elif b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
                         blk, fresh = helpers.start(msg.get("id"), b)
@@ -917,6 +1021,9 @@ class Runner:
                 self.emit("update", {"root": root, "sid": sid, "upd": {"id": b["id"], "running": False}})
         for blk in helpers.end():
             show(blk)
+        if helpers.blocks:  # what the split saved and spent, read from the transcripts it left
+            for blk in split_sums(session_file(cwd, sid)[0], list(helpers.blocks.values())):
+                show(blk)
         if denied:
             self.emit("block", {"root": root, "sid": sid, "block": {"k": "denied", "items": denied[:8]}})
         said = (error or "") + err

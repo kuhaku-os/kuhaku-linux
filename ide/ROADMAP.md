@@ -47,14 +47,24 @@ Tsukuru and hands it work; it does not run its own agents.
   at once, memory, the plan's limits) the next one starts on its own branch. A task like one a
   session is working on is marked so, and Give to it sends it to that session when its turn ends.
 - **Helpers**: a switch per task (off by default). Claude first judges whether the task has truly
-  independent parts; if so it writes its plan and starts them at once with Claude Code's own Agent
-  tool, Haiku for simple gathering, Sonnet for parts that need judgement, keeping the judgement and
-  the merging; if the parts share files or must agree, it works as one and says why.
-- **Parallel work, in view**: helpers as quiet rows under the plan (job, model, waiting, working,
-  done or failed, time), live from Claude Code's stream and read back from its transcripts; a page
-  per project (the "branches · queued" line under its sessions) with the queue, each branch and where
-  it stands, and about how much of the plan's session limit went to branches and helpers (counted
-  from the transcripts, as History counts). Now shows queued tasks too.
+  independent parts; if so it writes its plan as numbered parts and starts them with Claude Code's
+  own Agent tool, all in one reply (in the foreground), keeping the judgement and the merging. A
+  part that needs what the session knows goes to a **fork** (subagent_type 'fork': the cached
+  context, starts at once); one that does not to a fresh **Haiku** agent. Briefs are short and
+  exact; helpers return only their result, and write big results to a file in the project, returning
+  its path and a line. If the parts share files or must agree, it works as one and says why.
+- **Helpers at once**: no more than Settings › AI says (4 by default), and fewer when the home
+  screen's free room (memory, other sessions) or the plan's limits are short (two near the limit,
+  none when there is no room); the other parts wait in line, shown as waiting, and start in the next
+  batch.
+- **Parallel work, in view**: helpers as quiet rows under the plan, one block per turn (job, fork or
+  fresh, model, waiting, working, done, failed or not started, time), live from Claude Code's stream
+  and read back from its transcripts, also those that ran in the background. Once all are done the
+  block says what the split saved and spent ("about 6 min saved · 40k tokens": the helpers' summed
+  time minus the wall time, tokens counted as History counts them). A page per project (the
+  "branches · queued" line under its sessions) with the queue, each branch and where it stands, the
+  recent splits with their time saved and tokens (and a plain word when splits keep saving little
+  for what they spend), and about how much of the plan's session limit went to branches and helpers.
 
 ## From Tōryō, to rebuild here (in this order)
 

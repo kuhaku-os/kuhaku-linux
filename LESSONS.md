@@ -136,3 +136,18 @@ reached for the project's index instead.
 Rule: tests that run git in a repository of their own remove git's `GIT_*` variables first.
 
 Guard: `tests/test_tsukuru_lanes.py` (`Repo.setUp`); the pre-commit hook itself runs them that way.
+
+## 12. Claude Code's defaults move: say what you need, and read every way an end is told (2026-12)
+
+Helpers were asked to start "in the foreground", at most N at once. Claude Code now runs Agent calls
+in the background by default: Claude started them all at once, past the cap, and each ended later
+with a `<task-notification>` message instead of a tool result. History knew only tool results, so
+every background helper showed as failed, and the notification's XML showed as if the person had
+typed it.
+
+Rule: a brief names the tool's parameter itself (`run_in_background false`), not a word for it.
+Whatever reads a transcript reads every way a helper can end: its tool result and its
+notification; Claude Code's own messages are never the person's words.
+
+Guard: `tests/test_tsukuru_lanes.py` (`Splitting.test_a_helper_in_the_background_ends_by_its_notification`
+and `test_the_cap_follows_settings_room_and_plan`, which holds the brief to the parameter).

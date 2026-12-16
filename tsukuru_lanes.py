@@ -39,17 +39,67 @@ APART_NOTE = (
     "branch after each turn; the person lands it (merge, checks, push) when it is ready."
 )
 # A task with helpers allowed: Claude judges first, and splits only what is truly independent.
+# `{cap}` is how many may work at once (Settings, the home screen's free room, the plan's limits).
 SPLIT_NOTE = (
     "Helpers are allowed for this task. First judge it. If it has parts that are truly independent "
     "(each can be done without the others' results, and they change different files or none, such "
-    "as gathering the same facts for many countries), write the plan first in a short paragraph "
-    "that starts with 'Plan:' and names each helper's job, then start all the helpers at once: "
-    "several Agent tool calls in one message, in the foreground. Give each helper a complete brief "
-    "that stands on its own. Choose each helper's model by what its job needs: model 'haiku' for "
-    "simple gathering or lookups, 'sonnet' for parts that need some judgement. Keep the judgement, "
-    "the merging and the final answer for yourself. If the parts share files, depend on each other "
-    "or must agree on decisions, do not split: do it as one, and say in one line why. At most 8 helpers."
+    "as gathering the same facts for many countries), write the plan first: a line 'Plan:', then one "
+    "numbered line per part ('1. Prices in France'). Then start the helpers with the Agent tool: "
+    "several Agent calls in one reply, each with run_in_background false, and never more than {cap} "
+    "in one reply, however many parts the plan has. When those return, start the next ones "
+    "(again no more than {cap}) the same way, until every part is done. Begin each "
+    "helper's description with its part's number ('2. Prices in Spain'). Choose each helper's kind: "
+    "subagent_type 'fork' when the part needs what this session already knows (files read, decisions "
+    "made): it reuses the cached context and starts at once; for a part that does not, a fresh agent "
+    "(subagent_type 'general-purpose', model 'haiku'). Briefs are short and exact: what to do, where, "
+    "and what to return; a fork already knows the context, so do not repeat it. Tell each helper to "
+    "return only its result, without narration; a big result (data, lists, many lines) it writes "
+    "straight to a file in the project (name the path in its brief) and returns that path and a "
+    "one-line summary. Keep the judgement, the merging and the final answer for yourself. If the parts "
+    "share files, depend on each other or must agree on decisions, do not split: do it as one, and say "
+    "in one line why."
 )
+# When there is no room for helpers this turn.
+NO_ROOM_NOTE = (
+    "Helpers were asked for, but there is no room for them now (memory, other sessions or the plan's "
+    "limits): do the task as one, without the Agent tool, and say so in one line."
+)
+HELPERS_AT_ONCE = 4  # the default; Settings can change it
+
+
+def helper_cap(setting, room):
+    """How many helpers may work at once this turn: the person's number (Settings), but no more than the
+    home screen's free room allows (`room` from Tsukuru.room(): this session already counted), and
+    only two when the plan's limits are near."""
+    try:
+        most = max(1, int(setting))
+    except (TypeError, ValueError):
+        most = HELPERS_AT_ONCE
+    free = int((room or {}).get("free") or 0)
+    if (room or {}).get("why") == "plan":
+        free = min(free, 1)
+    return max(1, min(most, free + 1))
+
+
+def split_note(cap):
+    """The words for Claude when helpers are allowed, with this turn's cap."""
+    return SPLIT_NOTE.format(cap=cap) if cap >= 2 else NO_ROOM_NOTE
+
+
+def split_verdict(splits, last=6):
+    """Whether splitting pays in a project, from its past splits (tsukuru_cost.splits): '' while it
+    does or while there are too few to say, else a calm sentence. A split pays poorly when it saved
+    under a minute, or under a quarter of the time its helpers worked, for the tokens it spent."""
+    recent = sorted(splits, key=lambda s: s.get("at") or 0)[-last:]
+    if len(recent) < 3:
+        return ""
+    poor = [s for s in recent if s.get("saved", 0) < 60 or s.get("saved", 0) < 0.25 * s.get("busy", 0)]
+    if len(poor) * 2 <= len(recent):
+        return ""
+    return (
+        f"{len(poor)} of the last {len(recent)} splits saved little for the tokens they spent: "
+        "for tasks like these, leaving Helpers off is likely cheaper."
+    )
 
 
 class LaneError(Exception):

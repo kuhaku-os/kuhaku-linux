@@ -199,6 +199,7 @@ class Tsukuru:
                 "acctId": acct["id"],
                 "model": self.state.get("model") or "",
                 "autoCommit": self.state.get("autoCommit", True),
+                "helpersAtOnce": self.state.get("helpersAtOnce") or lanes.HELPERS_AT_ONCE,
                 "agents": chat.agents_ready(),
                 "builders": chat.builders(),
             },
@@ -928,6 +929,9 @@ class Tsukuru:
         elif kind == "gitRefresh":
             self.refresh_git()
             self.refresh_connections()
+        elif kind == "helpersAtOnce":
+            self.state["helpersAtOnce"] = max(2, min(8, int(msg.get("n") or lanes.HELPERS_AT_ONCE)))
+            save_state(self.state)
         elif kind == "autoCommit":
             self.state["autoCommit"] = bool(msg.get("on"))
             save_state(self.state)
@@ -1180,7 +1184,9 @@ class Tsukuru:
         if self.runner.busy(sid) or sid in self.starting:
             return
         rec = self.lanes["trees"].get(sid)
-        notes = [lanes.SPLIT_NOTE] if split else []
+        self.starting.add(sid)  # counted as at work from now, so the queue never starts more than there is room for
+        # Helpers at once: the person's number, within the home screen's free room and the plan's limits.
+        notes = [lanes.split_note(lanes.helper_cap(self.state.get("helpersAtOnce"), self.room()))] if split else []
         go = dict(
             mode=mode,
             new=new,
@@ -1191,7 +1197,6 @@ class Tsukuru:
             model=load_prefs()["model"].get(str(root), ""),
         )
         here = " ".join([chat.TOGETHER_NOTE, *notes]) if notes else ""  # in the project's folder, with others
-        self.starting.add(sid)  # counted as at work from now, so the queue never starts more than there is room for
         if not (apart or rec):
             self.runner.send(root, sid, text, notes=here, **go)
             return
@@ -1427,6 +1432,25 @@ class Tsukuru:
 
         self.in_thread(lambda: attempt(work_), done)
 
+    def send_splits(self, root):
+        """What splitting into helpers did in a project: each split's time saved and tokens, read from
+        the transcripts by tsukuru_cost.py in its own process (the same counts as History), and a
+        word when splits keep costing more than they save."""
+        root = Path(root)
+        trees = {r["sid"]: r["path"] for r in self.lanes["trees"].values() if r["root"] == str(root)}
+
+        def work_():
+            lst = chat.with_digests(root, self.sessions(root, limit=400, with_closed=True), trees)
+            return [dict(s, sid=x["id"]) for x in lst for s in (x.get("d") or {}).get("splits") or []]
+
+        def done(found):
+            if isinstance(found, Exception):
+                return
+            found.sort(key=lambda s: s["at"])
+            self.js("splits", {"root": str(root), "splits": found[-12:], "verdict": lanes.split_verdict(found)})
+
+        self.in_thread(lambda: attempt(work_), done)
+
     # --- tasks handed over from the home screen (tsukuru --task) ---------------------------------
     def watch_inbox(self):
         INBOX.mkdir(parents=True, exist_ok=True)
@@ -1509,6 +1533,7 @@ class Tsukuru:
         elif kind == "lanes" and self.root:
             self.send_lanes(self.root)
             self.send_share()
+            self.send_splits(self.root)
         elif kind == "land" and msg.get("sid") in self.lanes["trees"]:
             self.land(msg["sid"])
         elif kind == "dropTree" and msg.get("sid") in self.lanes["trees"]:

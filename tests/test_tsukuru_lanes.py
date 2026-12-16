@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import tests  # noqa: F401  (a throwaway HOME)
@@ -269,6 +270,131 @@ class Helpers(unittest.TestCase):
         h.finished("t1", {"content": "x"}, {"status": "completed", "totalDurationMs": 2500, "totalToolUseCount": 4})
         item = blk["items"][0]
         self.assertEqual((item["state"], item["t1"], item["steps"]), ("done", 102.5, 4))
+
+
+class Splitting(unittest.TestCase):
+    """Helpers: how many at once, the plan's parts in line, fork or fresh, and what a split saved."""
+
+    def test_the_cap_follows_settings_room_and_plan(self):
+        self.assertEqual(lanes.helper_cap(None, {"free": 9}), lanes.HELPERS_AT_ONCE)
+        self.assertEqual(lanes.helper_cap(6, {"free": 2}), 3, "the home screen's free room, plus this session")
+        self.assertEqual(lanes.helper_cap(6, {"free": 5, "why": "plan"}), 2, "near the plan's limit: two")
+        self.assertEqual(lanes.helper_cap("x", {"free": 0}), 1)
+        self.assertIn("never more than 3 in one reply", lanes.split_note(3))
+        self.assertIn("'fork'", lanes.split_note(3))
+        self.assertIn("run_in_background false", lanes.split_note(3), "LESSONS 12: background is the default")
+        self.assertEqual(lanes.split_note(1), lanes.NO_ROOM_NOTE)
+
+    def test_a_verdict_only_when_splits_keep_costing_more_than_they_save(self):
+        good = {"saved": 300, "busy": 600, "tokens": 9000}
+        poor = {"saved": 20, "busy": 300, "tokens": 90000}
+        self.assertEqual(lanes.split_verdict([poor, poor]), "", "too few to say")
+        self.assertEqual(lanes.split_verdict([good, poor, good, poor]), "")
+        self.assertIn("3 of the last 4", lanes.split_verdict([dict(poor, at=i) for i in range(3)] + [good]))
+
+    def test_parts_wait_in_line_and_batches_share_one_block(self):
+        h = chat.Helpers("claude-opus-5-5")
+        h.saw_text("Plan:\n1. France\n2. Spain\n3. Peru")
+        blk, new = h.start("m1", {"id": "a", "input": {"description": "2. Spain", "subagent_type": "fork"}}, at=1.0)
+        self.assertTrue(new)
+        self.assertEqual([x["state"] for x in blk["items"]], ["queued", "waiting", "queued"])
+        spain = blk["items"][1]
+        self.assertEqual((spain["job"], spain["kind"], spain["model"]), ("Spain", "fork", "claude-opus-5-5"))
+        blk2, new = h.start("m2", {"id": "b", "input": {"description": "1. France", "model": "haiku"}}, at=2.0)
+        self.assertIs(blk2, blk, "a later batch of the same turn joins its block")
+        self.assertFalse(new)
+        self.assertEqual((blk["items"][0]["kind"], blk["items"][0]["model"]), ("fresh", "haiku"))
+        h.end()
+        self.assertEqual(blk["items"][2]["state"], "skipped", "a part never started")
+        h.new_turn()
+        _, new = h.start("m3", {"id": "c", "input": {"description": "Again"}})
+        self.assertTrue(new, "a new turn, a new block")
+
+    def test_a_helper_in_the_background_ends_by_its_notification(self):
+        """LESSONS 12: a background helper ends with a <task-notification> message, not a tool result."""
+        note = (
+            "<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n"
+            "<result>Lima</result>\n<usage><subagent_tokens>17243</subagent_tokens><tool_uses>2</tool_uses>"
+            "<duration_ms>4165</duration_ms></usage>\n</task-notification>"
+        )
+        lines = [
+            {"type": "user", "timestamp": "2026-12-16T10:00:00Z", "message": {"content": "Capitals"}},
+            {
+                "type": "assistant",
+                "timestamp": "2026-12-16T10:00:01Z",
+                "message": {"id": "m", "content": [{"type": "tool_use", "id": "t1", "name": "Agent", "input": {}}]},
+            },
+            {
+                "type": "user",
+                "timestamp": "2026-12-16T10:00:01Z",
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "launched"}]},
+                "toolUseResult": {"status": "async_launched", "agentId": "a1"},
+            },
+            {"type": "user", "timestamp": "2026-12-16T10:00:05Z", "message": {"content": note}},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "s.jsonl"
+            f.write_text("".join(json.dumps(e) + "\n" for e in lines))
+            with mock.patch.object(chat, "session_file", return_value=(f, None)), mock.patch.object(chat, "split_sums"):
+                blocks = chat.history(d, "s")
+        self.assertEqual([b["k"] for b in blocks], ["user", "helpers"], "the notification is not the person's words")
+        item = blocks[1]["items"][0]
+        self.assertEqual((item["state"], item["steps"], item["tokens"]), ("done", 2, 17243))
+        self.assertAlmostEqual(item["t1"] - item["t0"], 4.165, places=2)
+
+    def test_what_a_split_saved_from_the_transcripts(self):
+        import tsukuru_cost as cost
+
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "s.jsonl"
+            subs = Path(d) / "s" / "subagents"
+            subs.mkdir(parents=True)
+
+            def line(**e):
+                return json.dumps(e) + "\n"
+
+            def use(i, kind):
+                return {"type": "tool_use", "id": i, "name": "Agent", "input": {"subagent_type": kind}}
+
+            def result(i, agent, ts):
+                return line(
+                    type="user",
+                    timestamp=ts,
+                    message={"content": [{"type": "tool_result", "tool_use_id": i}]},
+                    toolUseResult={"status": "completed", "agentId": agent},
+                )
+
+            f.write_text(
+                line(type="user", timestamp="2026-12-16T10:00:00Z", message={"content": "Gather prices"})
+                + line(
+                    type="assistant",
+                    timestamp="2026-12-16T10:00:01Z",
+                    message={"id": "m", "content": [use("t1", "fork"), use("t2", "general-purpose")]},
+                )
+                + result("t1", "x1", "2026-12-16T10:03:01Z")
+                + result("t2", "x2", "2026-12-16T10:05:01Z")
+            )
+            for agent, end in (("x1", "10:03:01"), ("x2", "10:05:01")):
+                u = {"input_tokens": 10, "output_tokens": 990, "cache_read_input_tokens": 50000}
+                (subs / f"agent-{agent}.jsonl").write_text(
+                    line(type="user", timestamp="2026-12-16T10:00:01Z", message={"content": "brief"})
+                    + line(
+                        type="assistant",
+                        timestamp=f"2026-12-16T{end}Z",
+                        message={"id": agent, "model": "claude-haiku-5-5", "usage": u},
+                    )
+                )
+            (got,) = cost.splits(f)
+            self.assertEqual((got["n"], got["fork"], got["fresh"]), (2, 1, 1))
+            self.assertEqual((got["wall"], got["busy"], got["saved"]), (300.0, 480.0, 180.0))
+            self.assertEqual(got["tokens"], 2000, "counted as History counts: no cache reads")
+            blk = {"k": "helpers", "items": [{"id": "t1", "state": "done"}, {"id": "t2", "state": "done"}]}
+            with mock.patch.object(cost, "CACHE", Path(d) / "cache.json"):
+                found = {str(f): cost.digest(f)}
+            with mock.patch.object(chat.subprocess, "run") as run:
+                run.return_value = mock.Mock(stdout=json.dumps(found))
+                chat.split_sums(f, [blk])
+            self.assertEqual(blk["sum"], {"saved": 180.0, "wall": 300.0, "busy": 480.0, "tokens": 2000})
 
 
 class Share(unittest.TestCase):

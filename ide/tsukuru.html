@@ -410,11 +410,14 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
 .chip.tog { color:var(--dim); } .chip.tog:hover { color:var(--muted); } .chip.tog.on { color:var(--fg); }
 .helpers { padding:10px 16px 8px; }
 .helpers .top { display:flex; font-size:12px; color:var(--muted); margin-bottom:4px; }
-.hp { display:grid; grid-template-columns:14px minmax(0,1fr) 84px 72px 52px; align-items:center; gap:10px; min-height:30px; font-size:13.5px; box-shadow:inset 0 1px 0 var(--line); }
+.hp { display:grid; grid-template-columns:14px minmax(0,1fr) 118px 84px 52px; align-items:center; gap:10px; min-height:30px; font-size:13.5px; box-shadow:inset 0 1px 0 var(--line); }
 .hp:nth-child(2) { box-shadow:none; }
 .hp .j { color:var(--fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .hp .w, .hp .s { font-size:12.5px; color:var(--muted); white-space:nowrap; } .hp .tm { font-size:12.5px; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
-.hp.done .j { color:var(--muted); } .hp.failed .s { color:var(--fg); }
+.hp.done .j, .hp.skipped .j { color:var(--muted); } .hp.failed .s { color:var(--fg); }
+.hsplit { font-size:12.5px; color:var(--muted); padding:6px 0 0; }
+.setrow { display:flex; align-items:center; gap:14px; font-size:13.5px; color:var(--fg2); margin-top:28px; }
+.setrow .sub { margin:0; }
 .landbar { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:13.5px; color:var(--fg2); padding:2px 0; }
 .landbar .c { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--dim); }
 .wsec { display:flex; align-items:baseline; gap:14px; font-size:12.5px; color:var(--fg); margin:34px 0 6px; }
@@ -562,7 +565,7 @@ let S = {
   view: 'chat', side: true, panel: false, term: false, mode: 0, agents: [{ id: 'claude', label: 'Claude' }], agent: 'claude', agentOf: {}, builders: [], pick: '', defOf: {}, modelOf: {}, whoOf: {}, folded: {}, reviewFiles: [], inask: null, showAll: false, renaming: null, setSec: 'ai', back: 'chat',
   git: { repo: false, changes: [] }, conn: {}, repos: null, chOpen: {}, diffs: {},
   pages: [], urls: {}, page: null, device: 'desktop',
-  lanes: {}, queue: [], qPaused: false, room: null, apartOn: {}, apartWhy: {}, splitOf: {}, land: {}, share: null, apartSid: {},
+  lanes: {}, queue: [], qPaused: false, room: null, apartOn: {}, apartWhy: {}, splitOf: {}, land: {}, share: null, splits: null, helpersAtOnce: 4, apartSid: {},
 };
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._h); el._h = setTimeout(() => el.classList.remove('show'), 2400); }
 window.toast = toast;
@@ -679,6 +682,8 @@ function drawSettings() {
 }
 $('setNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) { S.setSec = b.dataset.sec; drawSettings(); } };
 $('setBody').addEventListener('click', (e) => {
+  const hn = e.target.closest('[data-hn]');
+  if (hn) { S.helpersAtOnce = +hn.dataset.hn; drawSettings(); return send({ type: 'helpersAtOnce', n: S.helpersAtOnce }); }
   const r = e.target.closest('[data-rule]');
   if (r) { const x = S.rules.find((y) => y.key === r.dataset.rule); x.on = !x.on; drawSettings(); return send({ type: 'setRule', key: x.key, on: x.on }); }
   const b = e.target.closest('[data-a]'); if (!b) return;
@@ -692,7 +697,9 @@ function aiHtml() {
     ai.map((a) => `<div class="svc${a.signedIn ? ' on' : ''}${a.works ? '' : ' off'}"><div style="display:flex;align-items:center;gap:12px"><span class="ic" style="font-size:14px">${esc(a.label.split(' ').pop()[0])}</span><div style="min-width:0"><div class="nm">${esc(a.label)}</div>
       <div class="stt"><span class="dot" style="background:currentColor"></span>${a.signedIn ? (a.works ? 'Signed in · works in projects' : 'Signed in') : 'Not signed in'}</div></div></div>
       <div class="ds">${esc(a.note || (a.kind === 'codex' ? 'ChatGPT, through OpenAI’s Codex: reads, edits and runs commands in the project, like Claude.' : 'Claude Code: the main worker in every project.'))}</div>
-      ${!a.signedIn && a.works ? `<div><button class="btn" data-s="ai:${esc(a.id)}" data-a="connect">Sign in</button></div>` : ''}</div>`).join('') + '</div>';
+      ${!a.signedIn && a.works ? `<div><button class="btn" data-s="ai:${esc(a.id)}" data-a="connect">Sign in</button></div>` : ''}</div>`).join('') + '</div>' +
+    `<div class="setrow"><span>Helpers at once</span>${[2, 3, 4, 6, 8].map((n) => `<button class="chip tog${S.helpersAtOnce === n ? ' on' : ''}" data-hn="${n}">${n}</button>`).join('')}</div>` +
+    '<div class="sub" style="margin-top:6px">When Helpers is on, no more than this many work at once, and fewer when the computer or the plan has little room; the other parts wait in line.</div>';
 }
 // --- the auditor: a fresh Claude reads each change before it is committed -----------------------------
 window.audit = (d) => {
@@ -1056,7 +1063,7 @@ function togglePanel(on = !S.panel) { setView(on ? 'changes' : (S.back === 'chan
 
 // --- project and sessions ----------------------------------------------------------------------
 window.init = (d) => {
-  Object.assign(S, { home: d.home, user: d.user, account: d.account, model: d.model || '', autoCommit: d.autoCommit !== false });
+  Object.assign(S, { home: d.home, user: d.user, account: d.account, model: d.model || '', autoCommit: d.autoCommit !== false, helpersAtOnce: d.helpersAtOnce || 4 });
   $('meAv').textContent = (d.user[0] || '?').toUpperCase(); $('meName').textContent = d.user; $('meAcct').textContent = d.account;
   S.accounts = d.accounts || []; S.acctId = d.acctId; S.agents = d.agents || S.agents;
   S.builders = d.builders && d.builders.length ? d.builders : [{ id: 'claude:', agent: 'claude', acct: '', label: 'Claude' }];
@@ -1114,7 +1121,8 @@ function blockHtml(b, i) {
   if (b.k === 'helpers') {
     const n = b.items.length, done = b.items.filter((x) => x.state === 'done').length;
     return `<div class="card helpers"><div class="top"><span>${n === 1 ? 'A helper' : n + ' helpers'}</span><span style="margin-left:auto">${done} of ${n} done</span></div>` +
-      b.items.map((x) => `<div class="hp ${esc(x.state)}" title="${esc(x.job)}${x.steps ? ' · ' + plural(x.steps, 'step', 'steps') : ''}${x.tokens ? ' · ' + x.tokens.toLocaleString() + ' tokens' : ''}"><span>${x.state === 'working' ? '<span class="pulse"></span>' : ''}</span><span class="j">${esc(x.job)}</span><span class="w">${esc(modelWord(x.model))}</span><span class="s">${HSTATE[x.state] || esc(x.state)}</span><span class="tm">${x.state === 'waiting' ? '' : secs(x.t0, x.t1)}</span></div>`).join('') + '</div>';
+      b.items.map((x) => `<div class="hp ${esc(x.state)}" title="${esc(x.job)}${x.kind === 'fork' ? ' · a fork: knows what the session knows' : x.kind ? ' · fresh: starts from its brief' : ''}${x.steps ? ' · ' + plural(x.steps, 'step', 'steps') : ''}${x.tokens ? ' · ' + x.tokens.toLocaleString() + ' tokens' : ''}"><span>${x.state === 'working' ? '<span class="pulse"></span>' : ''}</span><span class="j">${esc(x.job)}</span><span class="w">${esc([x.kind === 'fork' ? 'Fork' : x.kind ? 'Fresh' : '', modelWord(x.model)].filter(Boolean).join(' · '))}</span><span class="s">${HSTATE[x.state] || esc(x.state)}</span><span class="tm">${['waiting', 'queued', 'skipped'].includes(x.state) || !x.t0 ? '' : secs(x.t0, x.t1)}</span></div>`).join('') +
+      (b.sum ? `<div class="hsplit" title="The helpers worked ${secs(0, b.sum.busy)} in all, ${secs(0, b.sum.wall)} from the first start to the last end; tokens counted as History counts them">${esc(splitWords(b.sum))}</div>` : '') + '</div>';
   }
   if (b.k === 'denied') {
     return `<div class="card denied"><div class="w">Claude needs your go-ahead for:</div>${b.items.map((x) => `<div class="x">${esc(x)}</div>`).join('')}
@@ -1278,7 +1286,11 @@ window.chat = (d) => {
 // A new session can work in its own git worktree and branch (Own branch), so several never step on each
 // other; Land brings a branch home. Tasks can be queued (Ctrl+Enter); they start on their own branch when
 // there is room. Helpers: Claude may split a task into helpers it starts with its Agent tool.
-const HSTATE = { waiting: 'Waiting', working: 'Working', done: 'Done', failed: 'Failed' };
+const HSTATE = { queued: 'Waiting', waiting: 'Waiting', working: 'Working', done: 'Done', failed: 'Failed', skipped: 'Not started' };
+// What a split saved and spent, calmly: 'about 6 min saved · 40k tokens'.
+function tokWord(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n)); }
+function savedWord(s) { return s >= 90 ? `about ${Math.round(s / 60)} min saved` : s >= 10 ? `about ${Math.round(s)}s saved` : 'no time saved'; }
+function splitWords(x) { return `${savedWord(x.saved)} · ${tokWord(x.tokens)} tokens`; }
 const LSTEP = { commit: 'Committing what is left', merge: 'Merging', checks: 'Checking the branch', push: 'Pushing', home: 'Landing' };
 const ROOMWHY = { plan: 'for the plan to reset', memory: 'for memory', busy: 'for room' };
 function modelWord(m) { if (!m) return ''; const x = String(m).match(/(opus|sonnet|haiku|fable|mythos)(?:-(\d+)-(\d+))?/i); return x ? x[1][0].toUpperCase() + x[1].slice(1).toLowerCase() + (x[2] ? ` ${x[2]}.${x[3]}` : '') : String(m); }
@@ -1313,6 +1325,7 @@ window.land = (d) => {
   drawSide(); drawNow(); drawWork(); if (d.sid === S.sid) { drawLog(); scrollLog(); }
 };
 window.share = (d) => { S.share = d; drawWork(); };
+window.splits = (d) => { if (d.root === S.root) { S.splits = d; drawWork(); } };
 // A queued task began: a new session (or the one it was given to), at work in its project.
 window.queuedStart = (d) => {
   if (d.title) { S.logs[d.sid] = S.logs[d.sid] || []; S.titles[d.sid] = d.title; S.apartSid[d.sid] = true; }
@@ -1366,6 +1379,7 @@ function drawWork() {
     sum.push(`about ${all}% of the session limit went to parallel work` + (sh.trees && sh.helpers ? ` (branches ${pc(sh.trees)}%, helpers ${pc(sh.helpers)}%)` : sh.helpers ? ' (helpers)' : sh.trees ? ' (branches)' : ''));
   }
   if (sum.length) h += `<div class="hsum">${esc(sum.join(' · '))}</div>`;
+  h += splitsHtml();
   h += `<div class="wsec"><span>Queue</span>${S.qPaused ? '<span style="color:var(--muted)">Paused</span>' : ''}<span style="flex:1"></span>${queue.length || S.qPaused ? `<button class="btn ghost" data-qpause>${S.qPaused ? 'Go on' : 'Pause'}</button>` : ''}</div>`;
   h += queue.map((q, i) => `<div class="wl${q.held ? ' held' : ''}" data-q="${esc(q.id)}"><span class="t" title="${esc(q.text)}">${esc(q.text)}</span>${q.like ? `<span class="w" title="A session at work was asked something like it">like ${esc(q.likeTitle || 'a session at work')}</span>` : ''}` +
     `<span class="s">${q.give ? 'After that session' : q.held ? 'Held' : q.split ? 'Helpers allowed' : ''}</span><span class="a">${q.like && !q.give ? '<button class="btn" data-qa="give" title="Send it to that session when its turn ends, instead of a new one">Give to it</button>' : ''}` +
@@ -1387,7 +1401,18 @@ function drawWork() {
   }).join('') || '<div class="wl" style="color:var(--muted);font-size:13.5px;box-shadow:none">No branches. Switch on Own branch in a new session, or queue a task.</div>';
   $('workIn').innerHTML = h;
 }
+// Splits into helpers in this project: each one's time saved and tokens, and a word if they do not pay.
+function splitsHtml() {
+  const sp = S.splits && S.splits.root === S.root ? S.splits : null;
+  if (!sp || !sp.splits.length) return '';
+  const all = sp.splits, saved = all.reduce((n, x) => n + x.saved, 0), tok = all.reduce((n, x) => n + x.tokens, 0);
+  let h = `<div class="wsec"><span>Helpers</span><span style="color:var(--muted)">${esc(`${plural(all.length, 'split', 'splits')}: ${savedWord(saved)} · ${tokWord(tok)} tokens`)}</span></div>`;
+  if (sp.verdict) h += `<div class="wl" style="color:var(--fg2);font-size:13.5px;box-shadow:none">${esc(sp.verdict)}</div>`;
+  return h + all.slice().reverse().slice(0, 6).map((x) => `<div class="wl" data-split="${esc(x.sid)}"><span class="t">${esc(S.names[x.sid] || S.titles[x.sid] || 'A session')}</span>` +
+    `<span class="w">${esc([x.fork ? plural(x.fork, 'fork', 'forks') : '', x.fresh ? x.fresh + ' fresh' : ''].filter(Boolean).join(', '))}</span><span class="w">${esc(ago(x.at))}</span><span class="s">${esc(splitWords(x))}</span></div>`).join('');
+}
 $('workIn').addEventListener('click', (e) => {
+  const sp = e.target.closest('[data-split]'); if (sp) return openSession(sp.dataset.split);
   if (e.target.closest('[data-qpause]')) return send({ type: 'queueMove', how: 'pause' });
   const qa = e.target.closest('[data-qa]'); if (qa) return send({ type: 'queueMove', id: qa.closest('[data-q]').dataset.q, how: qa.dataset.qa });
   const row = e.target.closest('[data-t]'); if (!row) return;

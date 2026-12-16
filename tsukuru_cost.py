@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 CACHE = Path.home() / ".cache" / "kuhaku" / "tsukuru-digests.json"
-VERSION = 4
+VERSION = 5
 
 # Dollars per million tokens: (input, output, cache read). Cache writes cost 1.25x input
 # (five minutes) or 2x input (an hour). The first matching name wins, so longer names come first.
@@ -158,7 +158,105 @@ def digest(f):
         "cost": round(cost, 4),
         "tokens": tokens,
         "model": max(models, key=lambda m: models[m]) if models else "",
+        "splits": splits(f),
     }
+
+
+def _helper(f):
+    """One helper's transcript: (first time, last time, tokens as History counts them)."""
+    first = last = 0.0
+    replies: dict = {}
+    with open(f, errors="ignore") as fh:
+        for line in fh:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            t = _when(e.get("timestamp")) if e.get("timestamp") else 0.0
+            if t:
+                first, last = first or t, t
+            msg = e.get("message") or {}
+            if e.get("type") == "assistant" and msg.get("usage") and msg.get("model") != "<synthetic>":
+                replies[msg.get("id") or id(e)] = msg["usage"]
+    tokens = sum(
+        sum(u.get(k) or 0 for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
+        for u in replies.values()
+    )
+    return first, last, tokens
+
+
+def splits(f):
+    """The turns in which Claude split its work into helpers: when, how many (forks and fresh ones),
+    the wall time from the first helper's start to the last one's end, the helpers' summed time, the
+    time saved (summed minus wall) and the helpers' tokens, counted as History counts them."""
+    f = Path(f)
+    turns: list = []
+    calls: dict = {}  # tool use id -> what is known of that helper
+    cur: list | None = None
+    with open(f, errors="ignore") as fh:
+        for line in fh:
+            if '"user"' not in line and '"assistant"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("isSidechain"):
+                continue
+            kind, at = e.get("type"), _when(e.get("timestamp"))
+            msg = e.get("message") or {}
+            if kind == "user" and ask_text(e):
+                cur = None
+            elif kind == "assistant":
+                for b in msg.get("content") or []:
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
+                        if cur is None:
+                            cur = []
+                            turns.append(cur)
+                        fork = (b.get("input") or {}).get("subagent_type") == "fork"
+                        calls[b.get("id")] = {"start": at, "end": 0.0, "fork": fork, "agent": ""}
+                        cur.append(b.get("id"))
+            elif kind == "user" and isinstance(msg.get("content"), list):
+                r = e.get("toolUseResult") if isinstance(e.get("toolUseResult"), dict) else {}
+                for c in msg["content"]:
+                    h = calls.get(c.get("tool_use_id")) if isinstance(c, dict) else None
+                    if h is None:
+                        continue
+                    h["agent"] = r.get("agentId") or h["agent"]
+                    if r.get("totalDurationMs"):
+                        h["end"] = h["start"] + r["totalDurationMs"] / 1000
+                    elif r.get("status") not in ("async_launched", "running"):
+                        h["end"] = at
+    out = []
+    for ids in turns:
+        busy = tokens = 0.0
+        starts, ends = [], []
+        for i in ids:
+            h = calls[i]
+            sub = f.parent / f.stem / "subagents" / f"agent-{h['agent']}.jsonl"
+            first, last, n = _helper(sub) if h["agent"] and sub.is_file() else (0.0, 0.0, 0)
+            start, end = first or h["start"], last or h["end"]
+            if end < start:
+                end = start
+            starts.append(start)
+            ends.append(end)
+            busy += end - start
+            tokens += n
+        wall = max(ends) - min(starts)
+        out.append(
+            {
+                "at": min(starts),
+                "n": len(ids),
+                "fork": sum(1 for i in ids if calls[i]["fork"]),
+                "fresh": sum(1 for i in ids if not calls[i]["fork"]),
+                "ids": ids,
+                "wall": round(wall, 1),
+                "busy": round(busy, 1),
+                "saved": round(max(0.0, busy - wall), 1),
+                "tokens": int(tokens),
+            }
+        )
+    return out
 
 
 def stamp(f):

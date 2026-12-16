@@ -35,30 +35,45 @@ Tsukuru and hands it work; it does not run its own agents.
   is defined (Alt+Left back); select code and Ctrl K tells the AI what to change there; every change
   the AI made since its turn began shows in place, with Keep or Undo, and a dot in the file tree.
 
+- **Parallel sessions on their own branch**: Own branch (in a new session's composer, remembered per
+  project) runs it in a git worktree of its own (`~/.local/share/kuhaku/worktrees`, branch
+  `tsukuru/<words>`), so sessions in one project never step on each other. Its turns are checked and
+  committed there, never pushed. **Land** commits what is left, merges the project's branch in, runs
+  the checks, fast-forwards the project's branch, pushes and removes the worktree; a conflict or a
+  failed check stops it in place, with Ask Claude to fix. Drop throws a branch away, after asking.
+  Asked again after landing, a session gets its worktree back, and its conversation with it.
+- **Queue**: Ctrl+Enter (or Queue) puts a task in line; `tsukuru --queue FOLDER "what"` does it from
+  anywhere. Up, Later, Hold, Drop and Pause. When there is room (the home screen's own measure: jobs
+  at once, memory, the plan's limits) the next one starts on its own branch. A task like one a
+  session is working on is marked so, and Give to it sends it to that session when its turn ends.
+- **Helpers**: a switch per task (off by default). Claude first judges whether the task has truly
+  independent parts; if so it writes its plan and starts them at once with Claude Code's own Agent
+  tool, Haiku for simple gathering, Sonnet for parts that need judgement, keeping the judgement and
+  the merging; if the parts share files or must agree, it works as one and says why.
+- **Parallel work, in view**: helpers as quiet rows under the plan (job, model, waiting, working,
+  done or failed, time), live from Claude Code's stream and read back from its transcripts; a page
+  per project (the "branches · queued" line under its sessions) with the queue, each branch and where
+  it stands, and about how much of the plan's session limit went to branches and helpers (counted
+  from the transcripts, as History counts). Now shows queued tasks too.
+
 ## From Tōryō, to rebuild here (in this order)
 
-1. **Parallel sessions in worktrees.** Each new task can run in its own git worktree and branch,
-   so several sessions in one project never step on each other. A **Land** button: checks, merge,
-   push, remove the worktree. This is the real speed.
-2. **Queue.** Fire tasks at a project at any time; they become a list (move up, put off, drop,
-   pause). Free capacity takes the next one into its own worktree. A task that arrives while a
-   similar one runs is offered to that session instead.
-3. **Notes to a working session.** A PostToolUse hook hands your note to Claude after its next tool
+1. **Notes to a working session.** A PostToolUse hook hands your note to Claude after its next tool
    call, without stopping it (Tōryō's toryo_hook.py: a shell test first, so a call with no notes
    costs nothing).
-4. **Second opinion before landing.** A different model (Codex CLI, or Claude with a fresh context)
+2. **Second opinion before landing.** A different model (Codex CLI, or Claude with a fresh context)
    reviews the diff and ends with "Verdict: pass" or "Verdict: fail - reason". Fail blocks Land
    until you say otherwise.
-5. **Questions without stopping.** Claude states what it assumes and carries on; your answer reaches
+3. **Questions without stopping.** Claude states what it assumes and carries on; your answer reaches
    it later. Only a question it truly cannot work around parks that task.
-6. **Rules, each a switch.** No flattery, no faked success, proof of done (what was run, what it
+4. **Rules, each a switch.** No flattery, no faked success, proof of done (what was run, what it
    showed), no destructive actions without asking. Written into the session's system prompt.
-7. **Night queue.** Tasks marked for tonight run within a reserve of the plan's limits, each in
+5. **Night queue.** Tasks marked for tonight run within a reserve of the plan's limits, each in
    its worktree, and never merge. In the morning, Now shows what is ready to land.
-8. **Numbers.** Tokens and time per session and project, from Claude Code's transcripts (Kiroku
+6. **Numbers.** Tokens and time per session and project, from Claude Code's transcripts (Kiroku
    already counts every job; read it, do not count twice).
-9. **Inbox.** Issues on the project's own private GitHub repository become queue items.
-10. **Stuck work.** Sessions whose process died are marked, not left "working" forever.
+7. **Inbox.** Issues on the project's own private GitHub repository become queue items.
+8. **Stuck work.** Sessions whose process died are marked, not left "working" forever.
 
 ## Left behind, on purpose
 

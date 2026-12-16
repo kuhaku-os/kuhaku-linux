@@ -4,6 +4,8 @@
 Reading transcripts is slow pure-Python work, so Tsukuru runs this file as its own process:
 
     tsukuru_cost.py <transcript.jsonl> ...   prints {path: digest} as JSON
+    tsukuru_cost.py --share SINCE PROJECTS '{"trees": [...], "mine": [...]}'
+                                             prints how the plan's window divides (see share)
 
 A digest is kept in a small cache keyed by the transcript's size and time, so only new or
 grown sessions are read again. Subagents' transcripts (<session>/subagents/*.jsonl) count
@@ -198,5 +200,64 @@ def digests(files):
     return out
 
 
+def _when(ts):
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def window_cost(f, since):
+    """What the replies in one transcript written since `since` cost at API prices, each reply once."""
+    replies: dict = {}
+    with open(f, errors="ignore") as fh:
+        for line in fh:
+            if '"assistant"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            msg = e.get("message") or {}
+            if e.get("type") != "assistant" or not msg.get("usage") or msg.get("model") == "<synthetic>":
+                continue
+            if _when(e.get("timestamp")) >= since:
+                replies[msg.get("id") or id(e)] = price(msg.get("model"), msg["usage"])
+    return sum(replies.values())
+
+
+def share(since, projects, trees=(), mine=()):
+    """How the work since `since` (the plan's session window) divides: everything in this account's
+    transcripts, the sessions on their own branch (`trees`, by transcript folder name) with their
+    helpers, and the helpers of the sessions in Tsukuru's projects (`mine`). Dollars at API prices,
+    which weigh the models roughly as the plan does."""
+    out = {"all": 0.0, "trees": 0.0, "helpers": 0.0}
+    for d in Path(projects).iterdir() if Path(projects).is_dir() else []:
+        for f in d.glob("*.jsonl"):
+            subs = list((d / f.stem / "subagents").glob("*.jsonl"))
+            try:
+                if max([f.stat().st_mtime] + [s.stat().st_mtime for s in subs]) < since:
+                    continue
+                main = window_cost(f, since)
+                helpers = sum(window_cost(s, since) for s in subs if s.stat().st_mtime >= since)
+            except OSError:
+                continue
+            out["all"] += main + helpers
+            if d.name in trees:
+                out["trees"] += main + helpers
+            elif d.name in mine:
+                out["helpers"] += helpers
+    return {k: round(v, 4) for k, v in out.items()}
+
+
 if __name__ == "__main__":
-    json.dump(digests(sys.argv[1:]), sys.stdout)
+    if sys.argv[1:2] == ["--share"]:
+        opts = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}
+        json.dump(
+            share(float(sys.argv[2]), sys.argv[3], set(opts.get("trees") or ()), set(opts.get("mine") or ())),
+            sys.stdout,
+        )
+    else:
+        json.dump(digests(sys.argv[1:]), sys.stdout)

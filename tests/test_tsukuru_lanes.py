@@ -1,0 +1,328 @@
+"""Tsukuru's parallel work, with real git: sessions on their own worktree and branch, Land, the queue,
+and Claude's helpers read from its stream and its transcripts."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import tests  # noqa: F401  (a throwaway HOME)
+import tsukuru_chat as chat
+import tsukuru_lanes as lanes
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        # Run from a git hook (the pre-commit check), git's own variables point every git call at the
+        # project's repository; these tests make repositories of their own.
+        for k in [k for k in os.environ if k.startswith("GIT_") and k not in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL")]:
+            self.addCleanup(os.environ.__setitem__, k, os.environ.pop(k))
+        for k, v in (("NAME", "Test"), ("EMAIL", "test@example.invalid")):
+            os.environ[f"GIT_AUTHOR_{k}"] = os.environ[f"GIT_COMMITTER_{k}"] = v
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.remote = base / "remote.git"
+        git(base, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        self.root = base / "project"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        (self.root / "a.txt").write_text("one\n")
+        (self.root / ".gitignore").write_text("node_modules/\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "start")
+        git(self.root, "remote", "add", "origin", str(self.remote))
+        git(self.root, "push", "-q", "-u", "origin", "main")
+        self.trees = base / "trees"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def new(self, title="Fix the first line"):
+        return lanes.create(self.root, "sid-1", title, trees=self.trees)
+
+    @staticmethod
+    def push(root):
+        return lanes.run(["git", "push", "-q"], cwd=root)
+
+    def test_a_session_gets_its_own_worktree_and_branch(self):
+        rec = self.new()
+        self.assertEqual(rec["branch"], "tsukuru/fix-the-first-line")
+        self.assertEqual(rec["onto"], "main")
+        self.assertTrue((Path(rec["path"]) / "a.txt").is_file())
+        self.assertEqual(git(rec["path"], "branch", "--show-current"), "tsukuru/fix-the-first-line")
+        # A second one with the same words gets a branch of its own.
+        other = lanes.create(self.root, "sid-2", "Fix the first line", trees=self.trees)
+        self.assertEqual(other["branch"], "tsukuru/fix-the-first-line-2")
+
+    def test_not_every_folder_can_have_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("not a git repository", lanes.ready(d))
+            git(d, "init", "-q")
+            self.assertIn("no commits", lanes.ready(d))
+            with self.assertRaises(lanes.LaneError):
+                lanes.create(d, "x", "anything", trees=self.trees)
+
+    def test_ignored_packages_are_shared_and_never_committed(self):
+        (self.root / "node_modules").mkdir()
+        (self.root / "node_modules" / "lib.js").write_text("x")
+        rec = self.new()
+        link = Path(rec["path"]) / "node_modules"
+        self.assertTrue(link.is_symlink())
+        # A link to a folder does not match "node_modules/": the exclude line keeps it out of commits.
+        self.assertEqual(git(rec["path"], "status", "--porcelain"), "")
+
+    def test_land_brings_the_branch_home_and_pushes(self):
+        rec = self.new()
+        (Path(rec["path"]) / "a.txt").write_text("two\n")
+        st = lanes.status(rec)
+        self.assertEqual((st["ahead"], st["dirty"]), (0, 1))
+        # Meanwhile the project's own folder moved on, elsewhere in the tree.
+        (self.root / "b.txt").write_text("b\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "b")
+        steps = []
+        res = lanes.land(rec, lambda p: {"ok": True}, lambda p: "Second line", self.push, steps.append)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["pushed"])
+        self.assertEqual((self.root / "a.txt").read_text(), "two\n")
+        self.assertEqual(
+            git(self.remote, "log", "-1", "--format=%s", "main"), "Merge branch 'main' into tsukuru/fix-the-first-line"
+        )
+        self.assertFalse(Path(rec["path"]).exists())
+        self.assertEqual(git(self.root, "branch", "--list", "tsukuru/*"), "")
+        self.assertTrue(rec.get("landed"))
+        self.assertIn("checks", steps)
+        # Asked again later, the session gets its worktree back at the same place.
+        lanes.ensure(rec)
+        self.assertTrue((Path(rec["path"]) / ".git").exists())
+        self.assertFalse(rec.get("landed"))
+
+    def test_a_conflict_stops_landing_and_leaves_everything_as_it_was(self):
+        rec = self.new()
+        (Path(rec["path"]) / "a.txt").write_text("branch\n")
+        lanes.commit_all(rec["path"], "on the branch")
+        (self.root / "a.txt").write_text("main\n")
+        git(self.root, "commit", "-q", "-am", "on main")
+        res = lanes.land(rec, lambda p: {"ok": True}, lambda p: "x", self.push)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["step"], "merge")
+        self.assertEqual(res["files"], ["a.txt"])
+        self.assertEqual(git(rec["path"], "status", "--porcelain"), "")
+        self.assertEqual((self.root / "a.txt").read_text(), "main\n")
+        self.assertTrue(Path(rec["path"]).exists())
+
+    def test_failed_checks_keep_the_branch_out(self):
+        rec = self.new()
+        (Path(rec["path"]) / "a.txt").write_text("two\n")
+        res = lanes.land(rec, lambda p: {"ok": False, "out": "1 failed"}, lambda p: "x", self.push)
+        self.assertEqual((res["ok"], res["step"], res["out"]), (False, "checks", "1 failed"))
+        self.assertEqual((self.root / "a.txt").read_text(), "one\n")
+        self.assertEqual(lanes.status(rec)["ahead"], 1)
+
+    def test_a_branch_that_adds_nothing_just_goes(self):
+        rec = self.new()
+        res = lanes.land(rec, lambda p: {"ok": False}, lambda p: "x", self.push)
+        self.assertTrue(res["ok"])
+        self.assertIn("Nothing to land", res["said"])
+        self.assertFalse(Path(rec["path"]).exists())
+
+    def test_drop_throws_the_work_away(self):
+        rec = self.new()
+        (Path(rec["path"]) / "a.txt").write_text("two\n")
+        lanes.commit_all(rec["path"], "unwanted")
+        lanes.remove(rec, force=True)
+        self.assertFalse(Path(rec["path"]).exists())
+        self.assertEqual(git(self.root, "branch", "--list", "tsukuru/*"), "")
+        self.assertEqual((self.root / "a.txt").read_text(), "one\n")
+
+
+class Queue(unittest.TestCase):
+    def test_order_and_moves(self):
+        q = [lanes.task("/p", t) for t in ("one", "two", "three")]
+        ids = [x["id"] for x in q]
+        lanes.move(q, ids[2], "up")
+        self.assertEqual([x["text"] for x in q], ["one", "three", "two"])
+        lanes.move(q, ids[0], "later")
+        self.assertEqual([x["text"] for x in q], ["three", "two", "one"])
+        lanes.move(q, ids[2], "hold")
+        self.assertEqual([x["text"] for x in lanes.next_tasks(q, 5, set())], ["two", "one"])
+        self.assertEqual(lanes.next_tasks(q, 1, set())[0]["text"], "two")
+        self.assertEqual(lanes.next_tasks(q, 5, set(), paused=True), [])
+        lanes.move(q, ids[1], "drop")
+        self.assertEqual([x["text"] for x in q], ["three", "one"])
+
+    def test_a_task_given_to_a_session_waits_for_it(self):
+        q = [lanes.task("/p", "more on the login page")]
+        q[0]["give"] = "s1"
+        self.assertEqual(lanes.next_tasks(q, 3, {"s1"}), [])
+        self.assertEqual(len(lanes.next_tasks(q, 3, set())), 1)
+
+    def test_alike_tasks_are_noticed(self):
+        working = {"s1": "Fix the login page layout on mobile", "s2": "Write the release notes"}
+        self.assertEqual(lanes.like("fix the login page on mobile, the layout breaks", working), "s1")
+        self.assertIsNone(lanes.like("Add dark mode to settings", working))
+
+    def test_kept_in_a_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "lanes.json"
+            data = lanes.load(f)
+            self.assertEqual((data["trees"], data["queue"], data["paused"]), ({}, [], False))
+            data["queue"].append(lanes.task("/p", "x"))
+            lanes.save(data, f)
+            self.assertEqual(lanes.load(f)["queue"][0]["text"], "x")
+
+
+# Claude Code's stream when Claude starts two helpers at once (trimmed from a real run).
+STREAM = [
+    {"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
+    {
+        "type": "assistant",
+        "message": {
+            "id": "m1",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "t1",
+                    "name": "Agent",
+                    "input": {"description": "Prices in France", "model": "haiku"},
+                }
+            ],
+        },
+    },
+    {"type": "system", "subtype": "task_started", "tool_use_id": "t1"},
+    {
+        "type": "assistant",
+        "message": {
+            "id": "m1",
+            "content": [{"type": "tool_use", "id": "t2", "name": "Agent", "input": {"description": "Prices in Spain"}}],
+        },
+    },
+    {"type": "user", "parent_tool_use_id": "t2", "message": {"content": [{"type": "text", "text": "brief"}]}},
+    {
+        "type": "system",
+        "subtype": "task_notification",
+        "tool_use_id": "t2",
+        "status": "completed",
+        "usage": {"total_tokens": 900, "tool_uses": 3, "duration_ms": 4000},
+    },
+    {
+        "type": "user",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "ok"}]},
+        "tool_use_result": {"status": "completed", "resolvedModel": "claude-sonnet-5-5", "totalDurationMs": 4000},
+    },
+    {
+        "type": "user",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "no", "is_error": True}]},
+        "tool_use_result": {"status": "failed", "resolvedModel": "claude-haiku-5-5"},
+    },
+    {"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": "Both done."}]}},
+    {"type": "result", "subtype": "success"},
+]
+
+
+class Helpers(unittest.TestCase):
+    def run_stream(self, events):
+        """Run the Runner over a recorded stream, as if Claude Code had printed it."""
+        out = []
+        runner = chat.Runner(lambda kind, d: out.append((kind, json.loads(json.dumps(d)))))
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "fake"
+            data = Path(d) / "stream.jsonl"
+            data.write_text("".join(json.dumps(e) + "\n" for e in events))
+            script.write_text(f"#!/bin/sh\ncat {data}\n")
+            script.chmod(0o755)
+            runner._run("/p", "s", [str(script)], dict(os.environ), cwd=d)
+        return out
+
+    def test_helpers_from_the_stream(self):
+        out = self.run_stream(STREAM)
+        blocks = [d["block"] for k, d in out if k == "block" and d["block"]["k"] == "helpers"]
+        self.assertEqual(len(blocks), 1, "helpers started together show together")
+        last = [d["upd"] for k, d in out if k == "update" and d["upd"]["id"] == blocks[0]["id"]][-1]
+        by = {x["job"]: x for x in last["items"]}
+        self.assertEqual(by["Prices in France"]["state"], "failed")
+        self.assertEqual(by["Prices in France"]["model"], "claude-haiku-5-5")
+        spain = by["Prices in Spain"]
+        self.assertEqual((spain["state"], spain["model"], spain["steps"]), ("done", "claude-sonnet-5-5", 3))
+        self.assertAlmostEqual(spain["t1"] - spain["t0"], 4.0, places=1)
+        busy = [d for k, d in out if k == "busy"]
+        self.assertEqual(busy[0]["root"], "/p", "events name the project, wherever the session works")
+        self.assertNotEqual(busy[0]["cwd"], "/p")
+
+    def test_a_helper_that_never_reports_is_failed_when_the_turn_ends(self):
+        out = self.run_stream(STREAM[:3] + [{"type": "result", "subtype": "success"}])
+        last = [d["upd"] for k, d in out if k == "update"][-1]
+        self.assertEqual(last["items"][0]["state"], "failed")
+
+    def test_helpers_from_a_transcript(self):
+        h = chat.Helpers()
+        blk, new = h.start("m1", {"id": "t1", "input": {"description": "Gather", "model": "haiku"}}, at=100.0)
+        self.assertTrue(new)
+        h.finished("t1", {"content": "x"}, {"status": "completed", "totalDurationMs": 2500, "totalToolUseCount": 4})
+        item = blk["items"][0]
+        self.assertEqual((item["state"], item["t1"], item["steps"]), ("done", 102.5, 4))
+
+
+class Share(unittest.TestCase):
+    def test_parallel_work_is_counted_from_the_transcripts(self):
+        import tsukuru_cost as cost
+
+        with tempfile.TemporaryDirectory() as d:
+            projects = Path(d)
+
+            def reply(f, mid, ts, model="claude-sonnet-5-5"):
+                f.parent.mkdir(parents=True, exist_ok=True)
+                with open(f, "a") as fh:
+                    u = {"input_tokens": 0, "output_tokens": 100000}
+                    fh.write(
+                        json.dumps(
+                            {"type": "assistant", "timestamp": ts, "message": {"id": mid, "model": model, "usage": u}}
+                        )
+                        + "\n"
+                    )
+
+            now, old = "2026-12-16T20:00:00Z", "2026-12-16T10:00:00Z"
+            reply(projects / "main-folder" / "a.jsonl", "1", now)
+            reply(projects / "main-folder" / "a.jsonl", "2", old)  # before the window: not counted
+            reply(projects / "main-folder" / "a" / "subagents" / "agent-x.jsonl", "3", now)
+            reply(projects / "a-tree" / "b.jsonl", "4", now)
+            reply(projects / "elsewhere" / "c.jsonl", "5", now)
+            since = cost._when("2026-12-16T15:00:00Z")
+            got = cost.share(since, projects, {"a-tree"}, {"main-folder"})
+            self.assertEqual(got, {"all": 4.0, "trees": 1.0, "helpers": 1.0})
+
+
+class SideBySide(unittest.TestCase):
+    """LESSONS 9: what runs side by side is counted and kept by session."""
+
+    def test_room_counts_sessions_still_starting(self):
+        try:
+            import tsukuru
+        except (ImportError, ValueError) as e:  # no GTK, WebKit or VTE here
+            self.skipTest(str(e))
+        t = tsukuru.Tsukuru.__new__(tsukuru.Tsukuru)
+        t.runner = chat.Runner(lambda *a: None)
+        t.starting = set()
+        free = t.room()["free"]
+        t.starting = {"a", "b"}
+        r = t.room()
+        self.assertEqual(r["running"], 2)
+        self.assertLessEqual(r["free"], free)
+
+    def test_the_page_keeps_checks_and_audits_by_session(self):
+        page = (Path(__file__).resolve().parent.parent / "ide" / "tsukuru.html").read_text()
+        for name in ("checks", "audit"):
+            self.assertNotIn(f"S.{name}[S.root]", page)
+            self.assertNotIn(f"S.{name}[d.root] =", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

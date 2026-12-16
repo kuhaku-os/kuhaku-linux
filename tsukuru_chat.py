@@ -326,9 +326,11 @@ def sessions(root, limit=14, names=None, closed=(), with_closed=False):
     return out
 
 
-def with_digests(root, lst):
+def with_digests(root, lst, trees=None):
     """History's sessions with what each did and its cost at API prices. Transcripts are read in
-    their own process (tsukuru_cost.py), cached, so Tsukuru never stalls on them."""
+    their own process (tsukuru_cost.py), cached, so Tsukuru never stalls on them. `trees` maps a
+    session on its own branch to the worktree Claude keeps it by."""
+    trees = trees or {}
     files = {}
     named = ai_titles()
     for x in lst:
@@ -338,7 +340,7 @@ def with_digests(root, lst):
             data = stored(root, x["id"]) or {}
             x["d"] = {"asks": sum(1 for b in data.get("blocks") or [] if b.get("k") == "user")}
             continue
-        f, _ = session_file(root, x["id"])
+        f, _ = session_file(trees.get(x["id"], root), x["id"])
         if f:
             files[str(f)] = x
     if files:
@@ -551,6 +553,113 @@ def apply_result(block, r, extra=None):
     return upd
 
 
+def _epoch(ts):
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+class Helpers:
+    """Claude's helpers (its Agent tool calls), as Claude started them: one block per message, so the
+    helpers fanned out together show together. Each helper is a row: its job, model, state (waiting,
+    working, done, failed), its time and steps. Fed from the live stream or from a transcript.
+
+    Block: {k:'helpers', id, items:[{id, job, model, state, t0, t1, steps, tokens}]}"""
+
+    def __init__(self, main_model=""):
+        self.blocks = {}  # message id -> block
+        self.of = {}  # tool use id -> (block, item)
+        self.main = main_model
+
+    def start(self, mid, b, at=None):
+        """An Agent call: (its block, True when the block is new)."""
+        i = b.get("input") or {}
+        item = {
+            "id": b.get("id"),
+            "job": short(i.get("description") or i.get("prompt"), 80),
+            "model": i.get("model") or self.main or "",
+            "state": "waiting",
+            "t0": at or time.time(),
+            "t1": None,
+            "steps": 0,
+            "tokens": 0,
+        }
+        key = mid or b.get("id")
+        new = key not in self.blocks
+        if new:
+            self.blocks[key] = {"k": "helpers", "id": "h-" + str(b.get("id")), "items": []}
+        blk = self.blocks[key]
+        blk["items"].append(item)
+        self.of[b.get("id")] = (blk, item)
+        return blk, new
+
+    def working(self, tool_id):
+        hit = self.of.get(tool_id)
+        if hit and hit[1]["state"] == "waiting":
+            hit[1]["state"] = "working"
+            return hit[0]
+        return None
+
+    def progress(self, tool_id, usage):
+        hit = self.of.get(tool_id)
+        if not hit:
+            return None
+        item = hit[1]
+        if item["state"] == "waiting":
+            item["state"] = "working"
+        item["steps"] = (usage or {}).get("tool_uses") or item["steps"]
+        item["tokens"] = (usage or {}).get("total_tokens") or item["tokens"]
+        return hit[0]
+
+    def finished(self, tool_id, result, extra=None, at=None):
+        """The helper's result; a helper sent to the background is only launched by it."""
+        hit = self.of.get(tool_id)
+        if not hit:
+            return None
+        blk, item = hit
+        x = extra if isinstance(extra, dict) else {}
+        status = x.get("status")
+        if status in ("async_launched", "running"):
+            item["state"] = "working"
+            return blk
+        failed = bool(result.get("is_error")) or status in ("failed", "killed", "error")
+        item["state"] = "failed" if failed else "done"
+        item["model"] = x.get("resolvedModel") or item["model"]
+        item["steps"] = x.get("totalToolUseCount") or item["steps"]
+        item["tokens"] = x.get("totalTokens") or item["tokens"]
+        if x.get("totalDurationMs"):
+            item["t1"] = item["t0"] + x["totalDurationMs"] / 1000
+        else:
+            item["t1"] = at or time.time()
+        return blk
+
+    def notified(self, ev, at=None):
+        """A task_notification: a helper (also one in the background) ended."""
+        hit = self.of.get(ev.get("tool_use_id"))
+        if not hit or hit[1]["state"] in ("done", "failed"):
+            return None
+        blk, item = hit
+        u = ev.get("usage") or {}
+        item["state"] = "done" if ev.get("status") == "completed" else "failed"
+        item["steps"] = u.get("tool_uses") or item["steps"]
+        item["tokens"] = u.get("total_tokens") or item["tokens"]
+        item["t1"] = item["t0"] + u["duration_ms"] / 1000 if u.get("duration_ms") else at or time.time()
+        return blk
+
+    def end(self, at=None):
+        """The turn ended: helpers that never reported are failed. The blocks that changed."""
+        out = []
+        for blk, item in self.of.values():
+            if item["state"] in ("waiting", "working"):
+                item["state"], item["t1"] = "failed", at or time.time()
+                if blk not in out:
+                    out.append(blk)
+        return out
+
+
 def history(root, sid):
     """A past session as blocks, read from its transcript."""
     data = stored(root, sid)
@@ -561,6 +670,7 @@ def history(root, sid):
         return []
     blocks: list = []
     tools: dict = {}
+    helpers = Helpers()
     try:
         fh = open(f, errors="ignore")  # noqa: SIM115  closed by the `with fh` below
     except OSError:
@@ -583,6 +693,10 @@ def history(root, sid):
                         if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in tools:
                             b = tools[c["tool_use_id"]]
                             b.update(apply_result(b, c, e.get("toolUseResult")))
+                        elif isinstance(c, dict) and c.get("type") == "tool_result":
+                            helpers.finished(
+                                c.get("tool_use_id"), c, e.get("toolUseResult"), _epoch(e.get("timestamp"))
+                            )
                     continue
                 if e.get("isMeta"):
                     continue
@@ -593,6 +707,11 @@ def history(root, sid):
                 for b in content or []:
                     if b.get("type") == "text" and b.get("text", "").strip():
                         blocks.append({"k": "text", "t": b["text"].strip()})
+                    elif b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
+                        helpers.main = msg.get("model") or helpers.main
+                        blk, fresh = helpers.start(msg.get("id"), b, _epoch(e.get("timestamp")))
+                        if fresh:
+                            blocks.append(blk)
                     elif b.get("type") == "tool_use" and b.get("name") not in SKIP_TOOLS:
                         tb = tool_block(root, b)
                         if tb["k"] == "todo":
@@ -606,6 +725,9 @@ def history(root, sid):
                         blocks.append(tb)
     for b in blocks:
         b.pop("running", None)
+    for it in (x for b in blocks if b["k"] == "helpers" for x in b["items"]):
+        if it["state"] in ("waiting", "working"):
+            it["state"] = "failed"  # never reported back: its session ended first
     return blocks[-400:]
 
 
@@ -638,10 +760,24 @@ class Runner:
                 pass
 
     def send(
-        self, root, sid, text, mode="auto", new=False, autocommit=False, rules="", agent="claude", acct=None, model=""
+        self,
+        root,
+        sid,
+        text,
+        mode="auto",
+        new=False,
+        autocommit=False,
+        rules="",
+        agent="claude",
+        acct=None,
+        model="",
+        cwd=None,
+        notes="",
     ):
         """Ask Claude in a session. A new session gets its id now, so the page can follow it. A new session
-        starts with the account named (acct), older ones carry on with the one they were made with."""
+        starts with the account named (acct), older ones carry on with the one they were made with.
+        `cwd` is where it works when that is not the project's folder (its own worktree); events still
+        name the project (root) and say where (cwd). `notes` are more words for its system prompt."""
         if self.busy(sid):
             return sid
         sid = sid or str(uuid.uuid4())
@@ -654,7 +790,7 @@ class Runner:
             named = accounts.pick(ident=acct) if acct else None
             acct = named if named and accounts.kind(named) == "claude" and accounts.signed_in(named) else account()
         else:
-            acct = session_file(root, sid)[1]
+            acct = session_file(cwd or root, sid)[1]
         argv = [
             self.claude,
             "-p",
@@ -670,22 +806,29 @@ class Runner:
             argv += ["--model", model]
         argv += [
             "--append-system-prompt",
-            " ".join(x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE, rules) if x),
+            " ".join(x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), notes or TOGETHER_NOTE, rules) if x),
         ]
         self.asked[sid] = text
         env = accounts.env(ident=acct["id"])
-        self.roots[sid] = str(root)
-        threading.Thread(target=self._run, args=(root, sid, argv, env, acct["id"]), daemon=True).start()
+        self.roots[sid] = str(cwd or root)
+        threading.Thread(target=self._run, args=(root, sid, argv, env, acct["id"], cwd), daemon=True).start()
         return sid
 
-    def _run(self, root, sid, argv, env, acct_id=""):
-        root = str(root)
+    def _run(self, root, sid, argv, env, acct_id="", cwd=None):
+        root, cwd = str(root), str(cwd or root)
         tools, denied, error, last_text = {}, [], None, ""
-        self.emit("busy", {"root": root, "sid": sid, "busy": True})
+        helpers = Helpers()
+        self.emit("busy", {"root": root, "sid": sid, "busy": True, "cwd": cwd})
+
+        def show(blk):
+            self.emit(
+                "update", {"root": root, "sid": sid, "upd": {"id": blk["id"], "items": [dict(x) for x in blk["items"]]}}
+            )
+
         try:
             proc = self.procs[sid] = subprocess.Popen(
                 kuhaku_cap.capped(argv),
-                cwd=root,
+                cwd=cwd,
                 env=env,
                 text=True,
                 stdout=subprocess.PIPE,
@@ -697,7 +840,7 @@ class Runner:
             self.emit(
                 "block", {"root": root, "sid": sid, "block": {"k": "error", "t": "Claude Code is not installed yet."}}
             )
-            self.emit("busy", {"root": root, "sid": sid, "busy": False})
+            self.emit("busy", {"root": root, "sid": sid, "busy": False, "cwd": cwd})
             return
         for line in proc.stdout or []:
             try:
@@ -714,15 +857,37 @@ class Runner:
                     self.emit("limits", {"acct": acct_id, "limits": lim})
                 continue
             if ev.get("subtype") == "init" and ev.get("model"):
-                self.model = ev["model"]
+                self.model = helpers.main = ev["model"]
                 self.emit("model", {"model": ev["model"]})
+            if t == "system" and ev.get("subtype") in ("task_started", "task_progress", "task_notification"):
+                sub = ev["subtype"]
+                if sub == "task_started":
+                    blk = helpers.working(ev.get("tool_use_id"))
+                elif sub == "task_notification":
+                    blk = helpers.notified(ev)
+                else:
+                    blk = helpers.progress(ev.get("tool_use_id"), ev.get("usage"))
+                if blk:
+                    show(blk)
+                continue
+            if ev.get("parent_tool_use_id"):
+                blk = helpers.working(ev["parent_tool_use_id"])
+                if blk:
+                    show(blk)
             if t == "assistant" and not ev.get("parent_tool_use_id"):
-                for b in (ev.get("message") or {}).get("content") or []:
+                msg = ev.get("message") or {}
+                for b in msg.get("content") or []:
                     if b.get("type") == "text" and b.get("text", "").strip():
                         last_text = b["text"].strip()
                         self.emit("block", {"root": root, "sid": sid, "block": {"k": "text", "t": last_text}})
+                    elif b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
+                        blk, fresh = helpers.start(msg.get("id"), b)
+                        if fresh:
+                            self.emit("block", {"root": root, "sid": sid, "block": dict(blk, items=list(blk["items"]))})
+                        else:
+                            show(blk)
                     elif b.get("type") == "tool_use" and b.get("name") not in SKIP_TOOLS:
-                        tb = tool_block(root, b)
+                        tb = tool_block(cwd, b)
                         tools[b.get("id")] = tb
                         self.emit("block", {"root": root, "sid": sid, "block": tb})
             elif t == "user" and not ev.get("parent_tool_use_id"):
@@ -732,10 +897,14 @@ class Runner:
                         self.emit(
                             "update", {"root": root, "sid": sid, "upd": apply_result(b, c, ev.get("tool_use_result"))}
                         )
+                    elif isinstance(c, dict) and c.get("type") == "tool_result":
+                        blk = helpers.finished(c.get("tool_use_id"), c, ev.get("tool_use_result"))
+                        if blk:
+                            show(blk)
             elif t == "result":
                 for d in ev.get("permission_denials") or []:
                     i = d.get("tool_input") or {}
-                    what = i.get("command") or rel(root, i.get("file_path")) or d.get("tool_name")
+                    what = i.get("command") or rel(cwd, i.get("file_path")) or d.get("tool_name")
                     denied.append(f"{VERBS.get(d.get('tool_name'), d.get('tool_name'))}  {short(what, 120)}")
                 if ev.get("is_error"):
                     error = ev.get("result") or "; ".join(map(str, ev.get("errors") or [])) or None
@@ -746,6 +915,8 @@ class Runner:
         for b in tools.values():
             if b.get("running"):
                 self.emit("update", {"root": root, "sid": sid, "upd": {"id": b["id"], "running": False}})
+        for blk in helpers.end():
+            show(blk)
         if denied:
             self.emit("block", {"root": root, "sid": sid, "block": {"k": "denied", "items": denied[:8]}})
         said = (error or "") + err
@@ -757,7 +928,7 @@ class Runner:
             self.emit("block", {"root": root, "sid": sid, "block": {"k": "error", "t": short(error, 400)}})
         self.answered[sid] = last_text
         needs = bool(denied) or last_text.rstrip().endswith("?")
-        self.emit("busy", {"root": root, "sid": sid, "busy": False, "needs": needs, "at": time.time()})
+        self.emit("busy", {"root": root, "sid": sid, "busy": False, "needs": needs, "at": time.time(), "cwd": cwd})
 
     # --- ChatGPT, through Codex ---------------------------------------------------------------
     def send_codex(self, root, sid, text, mode, new, autocommit, rules, ident=None):

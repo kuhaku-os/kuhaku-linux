@@ -406,6 +406,28 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
 .srow .ai { font-size:11px; color:var(--dim); flex-shrink:0; }
 .srow.closed span:first-child { color:var(--dim); }
 .chip.ai { color:var(--fg2); }
+/* parallel work: switches in the composer, helpers, a branch's bar, the project's page */
+.chip.tog { color:var(--dim); } .chip.tog:hover { color:var(--muted); } .chip.tog.on { color:var(--fg); }
+.helpers { padding:10px 16px 8px; }
+.helpers .top { display:flex; font-size:12px; color:var(--muted); margin-bottom:4px; }
+.hp { display:grid; grid-template-columns:14px minmax(0,1fr) 84px 72px 52px; align-items:center; gap:10px; min-height:30px; font-size:13.5px; box-shadow:inset 0 1px 0 var(--line); }
+.hp:nth-child(2) { box-shadow:none; }
+.hp .j { color:var(--fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hp .w, .hp .s { font-size:12.5px; color:var(--muted); white-space:nowrap; } .hp .tm { font-size:12.5px; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+.hp.done .j { color:var(--muted); } .hp.failed .s { color:var(--fg); }
+.landbar { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:13.5px; color:var(--fg2); padding:2px 0; }
+.landbar .c { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--dim); }
+.wsec { display:flex; align-items:baseline; gap:14px; font-size:12.5px; color:var(--fg); margin:34px 0 6px; }
+.wsec .btn { height:auto; font-size:12.5px; }
+.wl { display:flex; align-items:center; gap:14px; min-height:44px; padding:0 12px; margin:0 -12px; box-shadow:inset 0 1px 0 var(--line); }
+.wl:hover { background:var(--hover); }
+.wl .t { font-size:15px; color:var(--fg); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; cursor:pointer; }
+.wl .w { font-size:12.5px; color:var(--muted); white-space:nowrap; flex-shrink:0; }
+.wl .s { margin-left:auto; font-size:12.5px; color:var(--muted); white-space:nowrap; flex-shrink:0; display:flex; align-items:center; gap:8px; }
+.wl .s.hot { color:var(--accent); }
+.wl .a { display:flex; gap:16px; flex-shrink:0; } .wl .a .btn { height:30px; font-size:12.5px; }
+.wl.held .t { color:var(--muted); }
+.wl .a .btn + .btn { margin-left:0; } .wl .a .btn.ghost { display:none; } .wl:hover .a .btn.ghost { display:inline-block; }
 </style></head>
 <body>
 <div class="app">
@@ -443,8 +465,11 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
               <button class="chip ai" id="aiChip" hidden title="Which AI this session is with. A new session can be with any AI signed in on this computer."></button>
               <button class="chip" id="attach" title="Choose files from anywhere on this computer for the AI to look at"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>Files from computer</button>
               <button class="chip" id="atFile" title="Mention a file of this project">@ Project file</button>
+              <button class="chip tog" id="apartChip" hidden>Own branch</button>
+              <button class="chip tog" id="splitChip" hidden>Helpers</button>
               <button class="chip say" id="madoSay" hidden title="Hand the comments you left in Mado to Claude"></button>
               <span style="flex:1"></span>
+              <button class="chip" id="queueB" hidden title="Queue it (Ctrl+Enter): it starts on its own branch when there is room">Queue</button>
               <span class="model" id="model"></span>
               <button class="sendb" id="send" title="Send (Enter)"></button>
             </div>
@@ -460,6 +485,7 @@ body.vchanges .insp > * { width:100%; max-width:980px; box-sizing:border-box; }
           <div class="hsum" id="histSum" hidden></div>
           <div class="hbar"><input class="hfind" id="histFind" type="search" spellcheck="false" aria-label="Find a session"><span class="cnt" id="histCnt"></span></div>
           <div id="histList"></div></div></div>
+        <div class="nowv" id="workv" hidden><div class="nowin" style="max-width:860px" id="workIn"></div></div>
         <div class="nowv" id="termv" hidden></div>
         <div class="files" id="files" hidden>
           <div class="tree"><div id="tree"></div>
@@ -536,6 +562,7 @@ let S = {
   view: 'chat', side: true, panel: false, term: false, mode: 0, agents: [{ id: 'claude', label: 'Claude' }], agent: 'claude', agentOf: {}, builders: [], pick: '', defOf: {}, modelOf: {}, whoOf: {}, folded: {}, reviewFiles: [], inask: null, showAll: false, renaming: null, setSec: 'ai', back: 'chat',
   git: { repo: false, changes: [] }, conn: {}, repos: null, chOpen: {}, diffs: {},
   pages: [], urls: {}, page: null, device: 'desktop',
+  lanes: {}, queue: [], qPaused: false, room: null, apartOn: {}, apartWhy: {}, splitOf: {}, land: {}, share: null, apartSid: {},
 };
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(el._h); el._h = setTimeout(() => el.classList.remove('show'), 2400); }
 window.toast = toast;
@@ -591,8 +618,8 @@ function drawSide() {
     let st = '';
     if (projBusy(p.root)) st = '<span class="pulse"></span>';
     else if (S.needs[p.root]) st = '<span style="color:var(--accent)">Needs you</span>';
-    else if ((S.checks[p.root] || {}).state === 'fail') st = '<span style="color:var(--accent)">Checks failed</span>';
-    else if ((S.audit[p.root] || {}).state === 'fail') st = '<span style="color:var(--accent)">Not passed</span>';
+    else if (failIn(S.checks, p.root)) st = '<span style="color:var(--accent)">Checks failed</span>';
+    else if (failIn(S.audit, p.root)) st = '<span style="color:var(--accent)">Not passed</span>';
     else if (n) st = `<span class="mono" style="color:var(--warn)">${n}</span>`;
     let h = `<div class="prow${on ? ' on' : ''}${p.more && !on ? ' more' : ''}" data-root="${esc(p.root)}" title="${esc(p.root.replace(S.home, '~'))}">${letterHtml(p.name)}<span class="nm">${esc(p.name)}</span><span class="st">${st}</span>${on ? `<button class="pi first" data-new title="New session (Ctrl N)">${PLUS}</button><button class="pi" data-hist title="History: every session here, by day (Ctrl H)">${CLOCK}</button>` : ''}</div>`;
     if (on && !S.folded[p.root]) {
@@ -604,7 +631,7 @@ function drawSide() {
       h += '<div style="padding:2px 0 8px">' +
         list.map((x) => { const t = S.names[x.id] || x.title, ag = x.agent || S.agentOf[x.id];
           if (S.renaming === x.id) return `<div class="srow on" data-sid="${esc(x.id)}"><input class="ren" data-ren value="${esc(t)}" spellcheck="false"></div>`;
-          return `<div class="srow${x.id === S.sid ? ' on' : ''}${x.closed ? ' closed' : ''}" data-sid="${esc(x.id)}" title="Double-click or F2 to rename"><span>${esc(t)}</span>${ag && ag !== 'claude' ? `<span class="ai">${esc(agentName(ag))}</span>` : ''}<span class="when">${S.busy[x.id] ? '<span class="pulse"></span>' : x.closed ? 'Closed' : x.id.startsWith('new:') ? '' : esc(ago(x.at))}</span>${x.id.startsWith('new:') || x.closed ? '' : `<button class="x" data-close-sid="${esc(x.id)}" title="Close (stays in the full list)">${XS}</button>`}</div>`; }).join('') + '</div>';
+          return `<div class="srow${x.id === S.sid ? ' on' : ''}${x.closed ? ' closed' : ''}" data-sid="${esc(x.id)}" title="Double-click or F2 to rename"><span>${esc(t)}</span>${ag && ag !== 'claude' ? `<span class="ai">${esc(agentName(ag))}</span>` : (x.branch || S.lanes[x.id] || S.apartSid[x.id]) ? '<span class="ai">branch</span>' : ''}<span class="when">${S.busy[x.id] ? '<span class="pulse"></span>' : x.closed ? 'Closed' : x.id.startsWith('new:') ? '' : esc(ago(x.at))}</span>${x.id.startsWith('new:') || x.closed ? '' : `<button class="x" data-close-sid="${esc(x.id)}" title="Close (stays in the full list)">${XS}</button>`}</div>`; }).join('') + workRow() + '</div>';
     } else {
       // Threads at work (or waiting for you) in other projects stay in sight, one click away.
       const away = [...new Set([...Object.keys(S.busy).filter((k) => S.busy[k] === p.root), ...Object.keys(S.waiting).filter((k) => S.waiting[k] === p.root)])];
@@ -624,6 +651,7 @@ const agentName = (id) => (S.agents.find((a) => a.id === id) || { label: { codex
 $('projects').addEventListener('click', (e) => {
   if (e.target.closest('[data-new]')) { e.stopPropagation(); return newSession(); }
   if (e.target.closest('[data-hist]')) { e.stopPropagation(); return S.view === 'history' ? setView(S.back || 'chat') : openHist(); }
+  if (e.target.closest('[data-work]')) { e.stopPropagation(); return S.view === 'work' ? setView(S.back || 'chat') : openWork(); }
   const x = e.target.closest('[data-close-sid]'); if (x) { e.stopPropagation(); return closeSession(x.dataset.closeSid); }
   if (e.target.closest('.ren')) return;
   const s = e.target.closest('[data-sid]');
@@ -668,13 +696,13 @@ function aiHtml() {
 }
 // --- the auditor: a fresh Claude reads each change before it is committed -----------------------------
 window.audit = (d) => {
-  S.audit[d.root] = d; board(d.sid, d.root, {});
+  keep(S.audit, d); board(d.sid, d.root, {});
   if (d.state === 'fail' && d.sid !== S.sid) S.waiting[d.sid] = d.root;
   drawSide(); drawNow(); if (d.root === S.root) { drawLog(); scrollLog(); }
 };
 function auditHtml() {
-  const a = S.audit[S.root];
-  if (!a || a.sid !== S.sid) return '';
+  const a = S.audit[S.sid];
+  if (!a) return '';
   if (a.state === 'running') return `<div class="checks"><div class="row"><span class="pulse"></span><span class="shim">The auditor is reading the change</span></div></div>`;
   if (a.state === 'pass') return `<div class="checks"><div class="row"><span>Auditor: pass</span>${a.text ? `<span style="flex:1"></span><button class="btn ghost" data-audit-show>${S.auditOpen ? 'Hide' : 'Show'}</button>` : ''}</div>${S.auditOpen && a.text ? `<div class="md" style="font-size:13.5px">${md(a.text)}</div>` : ''}</div>`;
   return `<div class="checks"><div class="row"><span style="color:var(--accent)">Auditor: fail</span><span class="c" style="font-family:inherit;font-size:13px;color:var(--muted)">${esc(a.reason || '')}</span><span style="flex:1"></span>
@@ -682,9 +710,9 @@ function auditHtml() {
     <div class="md" style="font-size:13.5px">${md(a.text || '')}</div></div>`;
 }
 $('logIn').addEventListener('click', (e) => {
-  const a = S.audit[S.root];
+  const a = S.audit[S.sid];
   if (e.target.closest('[data-audit-show]')) { S.auditOpen = !S.auditOpen; return drawLog(); }
-  if (e.target.closest('[data-audit-fix]') && a) { delete S.audit[S.root]; return ask(`An independent auditor reviewed your change and failed it. Check each point against the code; fix what is right, and say plainly where you think it is wrong.\n\n${a.text}\n\nVerdict: fail - ${a.reason}`); }
+  if (e.target.closest('[data-audit-fix]') && a) { delete S.audit[S.sid]; return ask(`An independent auditor reviewed your change and failed it. Check each point against the code; fix what is right, and say plainly where you think it is wrong.\n\n${a.text}\n\nVerdict: fail - ${a.reason}`); }
 }, true);
 // Accounts: a word and its square per account. New sessions start with the chosen one; older sessions
 // carry on with the account they were made with.
@@ -770,26 +798,30 @@ function board(sid, root, patch) {
 }
 function nowRows() {
   const rows = Object.values(S.board).map((b) => {
-    const title = S.names[b.sid] || S.titles[b.sid] || b.title, ch = S.checks[b.root] || {};
+    const title = S.names[b.sid] || S.titles[b.sid] || b.title, ch = S.checks[b.sid] || {}, au = S.audit[b.sid] || {};
     let state = S.busy[b.sid] ? 'working' : 'done', word = '', hot = false;
     if (state === 'working') word = 'Working';
     else if (ch.sid === b.sid && ch.state === 'running') { state = 'working'; word = 'Checking'; }
     else if (ch.sid === b.sid && ch.state === 'fail') { word = 'Checks failed'; hot = true; }
-    else if ((S.audit[b.root] || {}).sid === b.sid && S.audit[b.root].state === 'running') { state = 'working'; word = 'Auditing'; }
-    else if ((S.audit[b.root] || {}).sid === b.sid && S.audit[b.root].state === 'fail') { word = 'Auditor: fail'; hot = true; }
+    else if (au.state === 'running') { state = 'working'; word = 'Auditing'; }
+    else if (au.state === 'fail') { word = 'Auditor: fail'; hot = true; }
+    else if ((S.land[b.sid] || {}).state === 'running') { state = 'working'; word = 'Landing'; }
+    else if ((S.land[b.sid] || {}).state === 'fail') { word = 'Not landed'; hot = true; }
     else if (b.needs && S.waiting[b.sid]) { word = 'Needs you'; hot = true; }
     else if (S.waiting[b.sid]) { word = 'Done'; hot = true; }
     else word = ago(b.at);
     return { ...b, title, state, word, hot };
   });
   for (const a of S.away) if (!S.board[a.sid]) rows.push({ ...a, state: 'working', word: 'Elsewhere', doing: 'In a terminal or the home screen', away: true });
-  const rank = (r) => r.hot ? 0 : r.state === 'working' ? 1 : 2;
-  return rows.filter((r) => r.state === 'working' || r.hot || Date.now() / 1000 - r.at < 12 * 3600).sort((a, b) => rank(a) - rank(b) || b.at - a.at);
+  for (const q of S.queue) rows.push({ sid: 'q:' + q.id, root: q.root, name: q.root.split('/').pop(), title: q.text, state: 'waiting', word: q.held ? 'Held' : S.qPaused ? 'Paused' : 'Queued', at: q.at, queued: true });
+  const rank = (r) => r.hot ? 0 : r.state === 'working' ? 1 : r.queued ? 2 : 3;
+  return rows.filter((r) => r.queued || r.state === 'working' || r.hot || Date.now() / 1000 - r.at < 12 * 3600).sort((a, b) => rank(a) - rank(b) || (a.queued ? a.at - b.at : b.at - a.at));
 }
 function drawNow() {
   if (S.view !== 'now') return;
   const rows = nowRows(), work = rows.filter((r) => r.state === 'working').length;
-  const said = work ? `${work === 1 ? 'One session' : work + ' sessions'} at work.` : rows.some((r) => r.hot) ? 'Waiting for you.' : 'All quiet.';
+  const queued = rows.filter((r) => r.queued).length;
+  const said = work ? `${work === 1 ? 'One session' : work + ' sessions'} at work.` : rows.some((r) => r.hot) ? 'Waiting for you.' : queued ? `${queued === 1 ? 'One task' : queued + ' tasks'} in the queue.` : 'All quiet.';
   $('nowIn').innerHTML = `<div class="big">${said}</div>` + rows.map((r) => `<div class="nl" data-now="${esc(r.sid)}" data-root="${esc(r.root)}"${r.away ? ' data-away="1"' : ''}>
     <span class="m">${r.state === 'working' ? '<span class="pulse"></span>' : ''}</span><span class="t">${esc(r.title)}</span><span class="p">${esc(r.name)}</span>
     <span class="d">${esc(r.state === 'working' ? (r.doing || '') : '')}</span><span class="s${r.hot ? ' hot' : ''}">${esc(r.word)}</span></div>`).join('') +
@@ -798,6 +830,7 @@ function drawNow() {
 $('nowIn').addEventListener('click', (e) => {
   const r = e.target.closest('[data-now]'); if (!r) return;
   if (r.dataset.away) return toast('This one runs outside Tsukuru. It shows in History when it is done.');
+  if (r.dataset.now.startsWith('q:')) { if (r.dataset.root === S.root) return openWork(); S.wantWork = true; return send({ type: 'openProject', path: r.dataset.root }); }
   if (r.dataset.root !== S.root) { S.want = r.dataset.now; return send({ type: 'openProject', path: r.dataset.root }); }
   openSession(r.dataset.now);
 });
@@ -826,15 +859,22 @@ window.limits = (all) => { S.limits = all || {}; drawMeter(); };
 window.limitsOf = (d) => { S.limits[d.acct] = d.limits; drawMeter(); };
 
 // --- checks after each turn ---------------------------------------------------------------------------
+// Kept by session: sessions on their own branch are checked apart, each in its worktree. Sessions in the
+// project's own folder share one check after the last of them ends, so a newer one replaces the older.
+function keep(map, d) {
+  if (!d.apart) for (const k of Object.keys(map)) if (k !== d.sid && map[k].root === d.root && !map[k].apart) delete map[k];
+  map[d.sid] = d;
+}
+const failIn = (map, root) => Object.values(map).some((c) => c.root === root && c.state === 'fail');
 window.checks = (d) => {
-  S.checks[d.root] = d; board(d.sid, d.root, {});
+  keep(S.checks, d); board(d.sid, d.root, {});
   if (S.board[d.sid] && d.state === 'fail' && d.sid !== S.sid) S.waiting[d.sid] = d.root;
   drawSide(); drawNow(); if (d.root === S.root) { drawLog(); scrollLog(); }
 };
 window.checksCmd = (d) => { S.checkCmd[d.root] = d.cmd; drawLog(); drawChanges(); };
 function checksHtml() {
-  const c = S.checks[S.root], cmd = S.checkCmd[S.root];
-  if (!c || c.sid !== S.sid) return '';
+  const c = S.checks[S.sid];
+  if (!c) return '';
   if (c.state === 'running') return `<div class="checks"><div class="row"><span class="pulse"></span><span class="shim">Checking</span><span class="c">${esc(c.cmd)}</span></div></div>`;
   if (c.state === 'pass') return `<div class="checks"><div class="row"><span>Checks pass</span><span class="c">${esc(c.cmd)} · ${c.secs}s</span></div></div>`;
   return `<div class="checks"><div class="row"><span style="color:var(--accent)">Checks failed</span><span class="c">${esc(c.cmd)} · ${c.secs}s</span><span style="flex:1"></span>
@@ -842,7 +882,7 @@ function checksHtml() {
     ${S.outOpen ? `<pre>${esc(c.out)}</pre>` : ''}</div>`;
 }
 $('logIn').addEventListener('click', (e) => {
-  const c = S.checks[S.root];
+  const c = S.checks[S.sid];
   if (e.target.closest('[data-show-out]')) { S.outOpen = !S.outOpen; return drawLog(); }
   if (e.target.closest('[data-recheck]')) return send({ type: 'runChecks', sid: S.sid });
   if (e.target.closest('[data-fix]') && c) { S.outOpen = false; return ask(`The checks failed after your changes (${c.cmd}). Fix the cause, not the checks, then run them again. The end of the output:\n\n${c.out.split('\n').slice(-40).join('\n')}`); }
@@ -978,7 +1018,7 @@ $('histList').addEventListener('click', (e) => { const r = e.target.closest('[da
 // --- head -------------------------------------------------------------------------------------
 function drawHead() {
   const ss = S.sessions.find((x) => x.id === S.sid);
-  if (S.view === 'now' || S.view === 'settings' || S.view === 'history') { $('title').textContent = { now: 'Now', settings: 'Settings', history: 'History' }[S.view]; $('crumb').textContent = ''; [...$('vtabs').children].forEach((b) => b.classList.remove('on')); return; }
+  if (S.view === 'now' || S.view === 'settings' || S.view === 'history' || S.view === 'work') { $('title').textContent = { now: 'Now', settings: 'Settings', history: 'History', work: 'Parallel work' }[S.view]; $('crumb').textContent = ''; [...$('vtabs').children].forEach((b) => b.classList.remove('on')); return; }
   $('title').textContent = S.root ? (S.names[S.sid] || (ss ? ss.title : (S.sid && S.titles[S.sid]) || 'New session')) : 'Tsukuru';
   $('crumb').textContent = S.root ? S.name + (S.git.repo ? ' · ' + S.git.branch : '') : '';
   [...$('vtabs').children].forEach((b) => b.classList.toggle('on', b.dataset.v === S.view));
@@ -994,10 +1034,10 @@ new ResizeObserver(() => { if (S.view === 'terminal') send({ type: 'terminal', r
 window.toggleTerminal = () => setView(S.view === 'terminal' ? (S.back || 'chat') : 'terminal');
 function setView(v) {
   const was = S.view;
-  if (v !== 'terminal' && v !== 'settings' && v !== 'now' && v !== 'history') S.back = v;
+  if (v !== 'terminal' && v !== 'settings' && v !== 'now' && v !== 'history' && v !== 'work') S.back = v;
   S.view = v;
   $('chat').hidden = v !== 'chat'; $('files').hidden = v !== 'files'; $('preview').hidden = v !== 'preview'; $('now').hidden = v !== 'now';
-  $('settings').hidden = v !== 'settings'; $('termv').hidden = v !== 'terminal'; $('histv').hidden = v !== 'history';
+  $('settings').hidden = v !== 'settings'; $('termv').hidden = v !== 'terminal'; $('histv').hidden = v !== 'history'; $('workv').hidden = v !== 'work';
   S.panel = v === 'changes'; $('insp').hidden = !S.panel; document.body.classList.toggle('vchanges', S.panel);
   if (S.panel) { send({ type: 'gitRefresh' }); drawChanges(); }
   if (v === 'terminal') requestAnimationFrame(() => send({ type: 'terminal', show: true, rect: termRect() }));
@@ -1005,6 +1045,7 @@ function setView(v) {
   if (v === 'settings') drawSettings();
   if (v === 'now') { send({ type: 'now' }); drawNow(); }
   if (v === 'history') drawHist();
+  if (v === 'work') drawWork();
   drawSide();
   if (v === 'files') { if (!S.treeLoaded && S.root) send({ type: 'list', path: S.root }); showEditor(); setTimeout(() => cur ? cm.focus() : 0, 30); }
   if (v === 'preview') { send({ type: 'pages' }); drawPreview(); }
@@ -1024,7 +1065,8 @@ window.init = (d) => {
 };
 window.projects = (list) => { S.projects = list; drawSide(); if (!$('picker').hidden) drawPicker(); };
 window.project = (d) => {
-  Object.assign(S, { root: d.root, name: d.name, sessions: d.sessions, sid: null, git: { repo: false, changes: [] }, chOpen: {}, diffs: {}, pages: [], page: null, treeLoaded: false });
+  Object.assign(S, { root: d.root, name: d.name, sessions: d.sessions, sid: null, git: { repo: false, changes: [] }, chOpen: {}, diffs: {}, pages: [], page: null, treeLoaded: false, lanes: {} });
+  S.apartOn[d.root] = !!d.apart;
   delete S.needs[d.root]; S.checkCmd[d.root] = d.checks || ''; if (d.builder) S.defOf[d.root] = d.builder; S.modelOf[d.root] = d.model || ''; pickBuilder(defOf(d.root).id); drawMe(); $('aiMenu').hidden = true; S.comments = { list: [], prompt: '' }; $('madoSay').hidden = true; askComments();
   children = {}; expanded = new Set([d.root]); docs = {}; cur = null; S.reviewFiles = []; endInlineAsk(); showEditor();
   closeModals();
@@ -1033,6 +1075,7 @@ window.project = (d) => {
   else if (d.sessions.length && d.resume !== false) openSession(d.sessions[0].id); else newSession(true);
   if (S.view === 'files') send({ type: 'list', path: d.root });
   if (S.view === 'preview') send({ type: 'pages' });
+  if (S.wantWork) { S.wantWork = false; openWork(); }
   drawSide(); drawHead();
 };
 window.sessions = (d) => { if (d.root !== S.root) return; S.sessions = d.list; drawSide(); drawHead(); };
@@ -1068,6 +1111,11 @@ function blockHtml(b, i) {
     return `<div class="card todo"><div class="top"><span>Plan</span><span style="margin-left:auto">${done} of ${b.items.length} done</span></div>` +
       b.items.map(([t, d]) => `<div class="it${d ? ' done' : ''}"><span class="box">${d ? TICK : ''}</span>${esc(t)}</div>`).join('') + '</div>';
   }
+  if (b.k === 'helpers') {
+    const n = b.items.length, done = b.items.filter((x) => x.state === 'done').length;
+    return `<div class="card helpers"><div class="top"><span>${n === 1 ? 'A helper' : n + ' helpers'}</span><span style="margin-left:auto">${done} of ${n} done</span></div>` +
+      b.items.map((x) => `<div class="hp ${esc(x.state)}" title="${esc(x.job)}${x.steps ? ' · ' + plural(x.steps, 'step', 'steps') : ''}${x.tokens ? ' · ' + x.tokens.toLocaleString() + ' tokens' : ''}"><span>${x.state === 'working' ? '<span class="pulse"></span>' : ''}</span><span class="j">${esc(x.job)}</span><span class="w">${esc(modelWord(x.model))}</span><span class="s">${HSTATE[x.state] || esc(x.state)}</span><span class="tm">${x.state === 'waiting' ? '' : secs(x.t0, x.t1)}</span></div>`).join('') + '</div>';
+  }
   if (b.k === 'denied') {
     return `<div class="card denied"><div class="w">Claude needs your go-ahead for:</div>${b.items.map((x) => `<div class="x">${esc(x)}</div>`).join('')}
       <div style="display:flex;gap:6px;margin-top:4px"><button class="btn main" data-allow>Allow and go on</button><button class="btn ghost" data-auto>Switch to Auto</button></div></div>`;
@@ -1097,12 +1145,14 @@ function drawLog() {
     h = log.map(blockHtml).join('');
     if (busy) h += `<div class="busy"><span class="pulse"></span><span class="shim">${esc(busyText(log))}</span></div>`;
     else if (log.length && log[log.length - 1].k !== 'user') h += summaryHtml();
-    if (!busy) h += checksHtml() + auditHtml();
+    if (!busy) h += checksHtml() + auditHtml() + landHtml();
   }
   $('logIn').innerHTML = h;
   drawSend();
 }
 function busyText(log) {
+  const hp = log.filter((b) => b.k === 'helpers').reduce((n, b) => n + b.items.filter((x) => x.state === 'working' || x.state === 'waiting').length, 0);
+  if (hp) return hp === 1 ? 'Working with a helper' : `Working with ${hp} helpers`;
   const last = [...log].reverse().find((b) => b.k === 'tool' && b.running);
   if (!last) return 'Thinking';
   return { Run: 'Running', Read: 'Reading', Edit: 'Editing', Write: 'Writing', Search: 'Searching', Find: 'Looking', Agent: 'Working with a helper' }[last.verb] || 'Working';
@@ -1135,6 +1185,7 @@ function modelName() {
 function drawModel() { drawAgent(); }
 window.model = (m) => { S.model = m; drawModel(); };
 function drawSend() {
+  drawChips();
   const busy = !!S.busy[S.sid], has = $('input').value.trim();
   $('send').innerHTML = busy ? STOP : UP; $('send').className = 'sendb' + (busy || has ? ' go' : ''); $('send').title = busy ? 'Stop' : 'Send (Enter)';
   const who = sessionWho();
@@ -1169,6 +1220,7 @@ $('attach').onclick = () => send({ type: 'browse' });
 $('atFile').onclick = () => { if (S.root) openQuick(true); };
 $('input').addEventListener('input', () => { const i = $('input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, innerHeight * 0.4) + 'px'; drawSend(); });
 $('input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); return queueIt(); }
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); }
   if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); $('mode').onclick(); }
 });
@@ -1176,7 +1228,7 @@ $('send').onclick = () => S.busy[S.sid] ? send({ type: 'stop', sid: S.sid }) : a
 function ask(text, mode) {
   text = text ?? $('input').value.trim();
   if (!text || !S.root || S.busy[S.sid]) return;
-  for (const k of ['checks', 'audit']) if ((S[k][S.root] || {}).sid === S.sid) delete S[k][S.root];
+  for (const k of ['checks', 'audit', 'land']) delete S[k][S.sid];
   const isNew = !S.sid || S.sid.startsWith('new:');
   const log = S.logs[S.sid] || [];
   log.push({ k: 'user', t: text });
@@ -1185,7 +1237,9 @@ function ask(text, mode) {
   if (text === $('input').value.trim()) { $('input').value = ''; $('input').style.height = ''; }
   pinned = true;
   const agent = sessionAgent(), b = isNew ? bOf(S.pick) : null; if (isNew) { S.agentOf[S.sid] = agent; if (b) S.whoOf[S.sid] = b.label; }
-  send({ type: 'ask', sid: S.sid, text, mode: mode || MODES[S.mode][0], isNew, agent, acct: b ? b.acct : '' });
+  const apart = isNew && agent === 'claude' && !!S.apartOn[S.root] && S.apartWhy[S.root] === '';
+  if (apart) S.apartSid[S.sid] = true;
+  send({ type: 'ask', sid: S.sid, text, mode: mode || MODES[S.mode][0], isNew, agent, acct: b ? b.acct : '', apart, split: !!S.splitOf[S.sid] });
   S.busy[S.sid] = S.root; delete S.waiting[S.sid];
   board(S.sid, S.root, { at: Date.now() / 1000, doing: 'Thinking', needs: false });
   if (!S.titles[S.sid]) { const k = S.sessions.find((x) => x.id === S.sid); S.titles[S.sid] = k ? k.title : (text.length > 60 ? text.slice(0, 59) + '…' : text); }
@@ -1193,7 +1247,7 @@ function ask(text, mode) {
 }
 // The backend gives a new session its real id as soon as it starts.
 window.started = (d) => {
-  if (d.old && d.old !== d.sid) { S.logs[d.sid] = S.logs[d.old]; delete S.logs[d.old]; S.titles[d.sid] = S.titles[d.old]; if (S.busy[d.old]) { S.busy[d.sid] = S.busy[d.old]; delete S.busy[d.old]; } if (S.agentOf[d.old]) S.agentOf[d.sid] = S.agentOf[d.old]; if (S.whoOf[d.old]) S.whoOf[d.sid] = S.whoOf[d.old]; if (S.inask && S.inask.sid === d.old) S.inask.sid = d.sid; if (S.board[d.old]) { S.board[d.sid] = { ...S.board[d.old], sid: d.sid }; delete S.board[d.old]; } if (S.waiting[d.old]) { S.waiting[d.sid] = S.waiting[d.old]; delete S.waiting[d.old]; } if (S.sid === d.old) S.sid = d.sid; }
+  if (d.old && d.old !== d.sid) { S.logs[d.sid] = S.logs[d.old]; delete S.logs[d.old]; S.titles[d.sid] = S.titles[d.old]; if (S.busy[d.old]) { S.busy[d.sid] = S.busy[d.old]; delete S.busy[d.old]; } if (S.agentOf[d.old]) S.agentOf[d.sid] = S.agentOf[d.old]; if (S.whoOf[d.old]) S.whoOf[d.sid] = S.whoOf[d.old]; if (S.inask && S.inask.sid === d.old) S.inask.sid = d.sid; if (S.board[d.old]) { S.board[d.sid] = { ...S.board[d.old], sid: d.sid }; delete S.board[d.old]; } if (S.waiting[d.old]) { S.waiting[d.sid] = S.waiting[d.old]; delete S.waiting[d.old]; } for (const k of ['splitOf', 'apartSid']) if (S[k][d.old]) S[k][d.sid] = S[k][d.old]; if (S.sid === d.old) S.sid = d.sid; }
   drawSide();
 };
 window.chat = (d) => {
@@ -1204,6 +1258,7 @@ window.chat = (d) => {
     drawSide(); drawNow(); if (d.sid === S.sid) drawLog(); return;
   }
   if (d.kind === 'block' && d.block.k === 'tool' && S.board[d.sid]) { S.board[d.sid].doing = `${VERBING[d.block.verb] || d.block.verb} ${d.block.arg || ''}`.trim(); drawNow(); }
+  if (d.kind === 'block' && d.block.k === 'helpers' && S.board[d.sid]) { S.board[d.sid].doing = 'With helpers'; drawNow(); }
   const log = S.logs[d.sid]; if (!log) return;
   if (d.kind === 'block') {
     if (d.block.k === 'todo') { const old = log.find((b) => b.k === 'todo'); if (old) { old.items = d.block.items; if (d.sid === S.sid) drawLog(); return; } }
@@ -1218,6 +1273,131 @@ window.chat = (d) => {
   }
   if (d.sid === S.sid) drawLog();
 };
+
+// --- parallel work: sessions on their own branch, Land, the queue, helpers -----------------------------
+// A new session can work in its own git worktree and branch (Own branch), so several never step on each
+// other; Land brings a branch home. Tasks can be queued (Ctrl+Enter); they start on their own branch when
+// there is room. Helpers: Claude may split a task into helpers it starts with its Agent tool.
+const HSTATE = { waiting: 'Waiting', working: 'Working', done: 'Done', failed: 'Failed' };
+const LSTEP = { commit: 'Committing what is left', merge: 'Merging', checks: 'Checking the branch', push: 'Pushing', home: 'Landing' };
+const ROOMWHY = { plan: 'for the plan to reset', memory: 'for memory', busy: 'for room' };
+function modelWord(m) { if (!m) return ''; const x = String(m).match(/(opus|sonnet|haiku|fable|mythos)(?:-(\d+)-(\d+))?/i); return x ? x[1][0].toUpperCase() + x[1].slice(1).toLowerCase() + (x[2] ? ` ${x[2]}.${x[3]}` : '') : String(m); }
+function secs(t0, t1) { const n = Math.max(0, Math.round((t1 || Date.now() / 1000) - t0)); return n < 60 ? n + 's' : Math.floor(n / 60) + 'm ' + String(n % 60).padStart(2, '0') + 's'; }
+function drawChips() {
+  const fresh = !S.sid || S.sid.startsWith('new:') && !(S.logs[S.sid] || []).length, claude = sessionAgent() === 'claude', on = !!S.apartOn[S.root];
+  const a = $('apartChip'); a.hidden = !S.root || !fresh || !claude || S.apartWhy[S.root] !== '';
+  a.classList.toggle('on', on);
+  a.title = on ? 'On: this session works in its own worktree and branch, beside the others. Land brings it home.' : 'Off: this session works in the project folder. On: its own worktree and branch, so sessions never step on each other.';
+  const h = $('splitChip'); h.hidden = !S.root || !claude || !!S.busy[S.sid];
+  h.classList.toggle('on', !!S.splitOf[S.sid]);
+  h.title = S.splitOf[S.sid] ? 'On: Claude may split this task into helpers that work at once, if its parts are truly independent' : 'Off: Claude does the task as one. On: it may split truly independent parts into helpers, on quicker models for simple gathering';
+  $('queueB').hidden = !S.root || !$('input').value.trim();
+}
+$('apartChip').onclick = () => { S.apartOn[S.root] = !S.apartOn[S.root]; send({ type: 'setApart', root: S.root, on: S.apartOn[S.root] }); drawChips(); };
+$('splitChip').onclick = () => { S.splitOf[S.sid] = !S.splitOf[S.sid]; drawChips(); };
+$('queueB').onclick = () => queueIt();
+function queueIt() {
+  const text = $('input').value.trim(); if (!text || !S.root) return;
+  send({ type: 'queue', text, mode: MODES[S.mode][0], builder: S.pick, split: !!S.splitOf[S.sid] });
+  $('input').value = ''; $('input').style.height = ''; drawSend();
+}
+window.apartReady = (d) => { S.apartWhy[d.root] = d.why || ''; if (d.root === S.root) drawChips(); };
+window.lanes = (d) => {
+  S.queue = d.queue || []; S.qPaused = !!d.paused; S.room = d.room;
+  if (d.root === S.root) { S.lanes = {}; for (const t of d.trees) S.lanes[t.sid] = t; }
+  drawSide(); drawNow(); drawWork(); if (S.view === 'chat' && S.lanes[S.sid]) drawLog();
+};
+window.land = (d) => {
+  S.land[d.sid] = d; board(d.sid, d.root, {});
+  if (d.state === 'done') toast(d.said);
+  drawSide(); drawNow(); drawWork(); if (d.sid === S.sid) { drawLog(); scrollLog(); }
+};
+window.share = (d) => { S.share = d; drawWork(); };
+// A queued task began: a new session (or the one it was given to), at work in its project.
+window.queuedStart = (d) => {
+  if (d.title) { S.logs[d.sid] = S.logs[d.sid] || []; S.titles[d.sid] = d.title; S.apartSid[d.sid] = true; }
+  if (S.logs[d.sid]) S.logs[d.sid].push({ k: 'user', t: d.text });
+  S.busy[d.sid] = d.root; delete S.waiting[d.sid];
+  board(d.sid, d.root, { at: Date.now() / 1000, doing: 'Starting', needs: false });
+  drawSide(); drawNow(); if (d.sid === S.sid) drawLog();
+};
+function workRow() {
+  const qn = S.queue.filter((q) => q.root === S.root).length, tn = Object.keys(S.lanes).length;
+  if (!qn && !tn) return '';
+  return `<div class="srow act${S.view === 'work' ? ' on' : ''}" data-work title="Branches and the queue of this project"><span>${esc([tn ? plural(tn, 'branch', 'branches') : '', qn ? qn + ' queued' : ''].filter(Boolean).join(' · '))}</span></div>`;
+}
+function openWork() { if (!S.root) return openPicker(); closeModals(); setView('work'); send({ type: 'lanes' }); }
+function landHtml() {
+  const t = S.lanes[S.sid], l = S.land[S.sid];
+  if (l && l.state === 'running') return `<div class="landbar"><span class="pulse"></span><span class="shim">${esc(LSTEP[l.step] || 'Landing')}</span></div>`;
+  if (l && l.state === 'done') return `<div class="landbar"><span>${esc(l.said)}</span></div>`;
+  if (!t || !t.exists) return '';
+  const what = [t.ahead ? plural(t.ahead, 'commit', 'commits') : '', t.dirty ? plural(t.dirty, 'file', 'files') + ' not committed' : '', t.behind ? `${t.onto} moved on` : ''].filter(Boolean).join(' · ');
+  let h = `<div class="landbar"><span>On its own branch</span><span class="c">${esc(t.branch)}${what ? ' · ' + esc(what) : ''}</span><span style="flex:1"></span>` +
+    (t.ahead || t.dirty ? `<button class="btn main" data-land title="Commit what is left, merge ${esc(t.onto)} in, run the checks, bring it into ${esc(t.onto)}, push, and remove the worktree">Land</button>` : '') +
+    `<button class="btn ghost" data-drop-tree>Drop</button></div>`;
+  if (l && l.state === 'fail') h += `<div class="checks"><div class="row"><span style="color:var(--accent)">Not landed</span><span class="c" style="font-family:inherit;font-size:13px;color:var(--muted)">${esc(l.said)}</span><span style="flex:1"></span>${l.step === 'merge' || l.step === 'checks' ? '<button class="btn main" data-land-fix>Ask Claude to fix</button>' : ''}</div>` +
+    (l.files && l.files.length ? `<pre>${esc(l.files.join('\n'))}</pre>` : '') + (l.out ? `<pre>${esc(l.out.split('\n').slice(-30).join('\n'))}</pre>` : '') + '</div>';
+  return h;
+}
+function dropTree(sid) {
+  const t = S.lanes[sid]; if (!t) return;
+  confirmBox(`Drop ${t.branch}? Its work is thrown away: the worktree and the branch go. The conversation stays in History.`, [['Drop', () => send({ type: 'dropTree', sid })]]);
+}
+$('logIn').addEventListener('click', (e) => {
+  if (e.target.closest('[data-land]')) return send({ type: 'land', sid: S.sid });
+  if (e.target.closest('[data-drop-tree]')) return dropTree(S.sid);
+  const l = S.land[S.sid], t = S.lanes[S.sid];
+  if (e.target.closest('[data-land-fix]') && l && t) {
+    delete S.land[S.sid];
+    if (l.step === 'merge') return ask(`Landing failed: this branch conflicts with ${t.onto}. Run \`git merge ${t.onto}\` here, settle the conflicts (${(l.files || []).join(', ')}) keeping what both sides meant, commit the merge, and run the checks. Do not push.`);
+    return ask(`Landing failed: the checks failed on this branch after ${t.onto} was merged in. Fix the cause, not the checks, then run them again. The end of the output:\n\n${(l.out || '').split('\n').slice(-40).join('\n')}`);
+  }
+}, true);
+function drawWork() {
+  if (S.view !== 'work' || !S.root) return;
+  const trees = Object.values(S.lanes).sort((a, b) => b.at - a.at), queue = S.queue.filter((q) => q.root === S.root), r = S.room || {};
+  let h = `<div class="big">Parallel work in ${esc(S.name)}</div>`;
+  const sum = [];
+  if (r.most) sum.push(`${r.running || 0} of ${r.most} at work` + (queue.length && !r.free && r.why ? `, the queue waits ${ROOMWHY[r.why] || ''}` : ''));
+  const sh = S.share;
+  if (sh && sh.all > 0 && sh.percent) {
+    const pc = (x) => Math.round(sh.percent * x / sh.all), all = pc(sh.trees + sh.helpers);
+    sum.push(`about ${all}% of the session limit went to parallel work` + (sh.trees && sh.helpers ? ` (branches ${pc(sh.trees)}%, helpers ${pc(sh.helpers)}%)` : sh.helpers ? ' (helpers)' : sh.trees ? ' (branches)' : ''));
+  }
+  if (sum.length) h += `<div class="hsum">${esc(sum.join(' · '))}</div>`;
+  h += `<div class="wsec"><span>Queue</span>${S.qPaused ? '<span style="color:var(--muted)">Paused</span>' : ''}<span style="flex:1"></span>${queue.length || S.qPaused ? `<button class="btn ghost" data-qpause>${S.qPaused ? 'Go on' : 'Pause'}</button>` : ''}</div>`;
+  h += queue.map((q, i) => `<div class="wl${q.held ? ' held' : ''}" data-q="${esc(q.id)}"><span class="t" title="${esc(q.text)}">${esc(q.text)}</span>${q.like ? `<span class="w" title="A session at work was asked something like it">like ${esc(q.likeTitle || 'a session at work')}</span>` : ''}` +
+    `<span class="s">${q.give ? 'After that session' : q.held ? 'Held' : q.split ? 'Helpers allowed' : ''}</span><span class="a">${q.like && !q.give ? '<button class="btn" data-qa="give" title="Send it to that session when its turn ends, instead of a new one">Give to it</button>' : ''}` +
+    `${i ? '<button class="btn ghost" data-qa="up">Up</button>' : ''}<button class="btn ghost" data-qa="later" title="To the end of the queue">Later</button><button class="btn ghost" data-qa="hold">${q.held ? 'Go on' : 'Hold'}</button><button class="btn ghost" data-qa="drop">Drop</button></span></div>`).join('') ||
+    '<div class="wl" style="color:var(--muted);font-size:13.5px;box-shadow:none">Nothing waiting. Ctrl+Enter in the composer queues a task.</div>';
+  h += '<div class="wsec"><span>Branches</span></div>';
+  h += trees.map((t) => {
+    const l = S.land[t.sid] || {}, busy = S.busy[t.sid], ch = S.checks[t.sid] || {};
+    let st = '', hot = false;
+    if (busy) st = '<span class="pulse"></span>Working';
+    else if (l.state === 'running') st = '<span class="pulse"></span>' + esc(LSTEP[l.step] || 'Landing');
+    else if (l.state === 'fail') { st = 'Not landed'; hot = true; }
+    else if (ch.state === 'running') st = '<span class="pulse"></span>Checking';
+    else if (ch.state === 'fail') { st = 'Checks failed'; hot = true; }
+    else st = t.ahead || t.dirty ? 'Ready to land' : 'Nothing yet';
+    const what = t.files ? `${plural(t.files, 'file', 'files')} +${t.add}${t.del ? ' −' + t.del : ''}` : '';
+    return `<div class="wl" data-t="${esc(t.sid)}"><span class="t" title="${esc(t.branch)}">${esc(S.names[t.sid] || S.titles[t.sid] || t.title)}</span><span class="w mono">${esc(t.branch.replace(/^tsukuru\//, ''))}</span><span class="w">${esc(what)}</span>` +
+      `<span class="s${hot ? ' hot' : ''}">${st}</span><span class="a">${!busy && (t.ahead || t.dirty) && l.state !== 'running' ? '<button class="btn" data-ta="land">Land</button>' : ''}<button class="btn ghost" data-ta="drop">Drop</button></span></div>`;
+  }).join('') || '<div class="wl" style="color:var(--muted);font-size:13.5px;box-shadow:none">No branches. Switch on Own branch in a new session, or queue a task.</div>';
+  $('workIn').innerHTML = h;
+}
+$('workIn').addEventListener('click', (e) => {
+  if (e.target.closest('[data-qpause]')) return send({ type: 'queueMove', how: 'pause' });
+  const qa = e.target.closest('[data-qa]'); if (qa) return send({ type: 'queueMove', id: qa.closest('[data-q]').dataset.q, how: qa.dataset.qa });
+  const row = e.target.closest('[data-t]'); if (!row) return;
+  const ta = e.target.closest('[data-ta]');
+  if (ta && ta.dataset.ta === 'land') return send({ type: 'land', sid: row.dataset.t });
+  if (ta && ta.dataset.ta === 'drop') return dropTree(row.dataset.t);
+  openSession(row.dataset.t);
+});
+// Helpers' times move while they work: the log is drawn again now and then, only while one works in view.
+setInterval(() => { if (S.view === 'chat' && (S.logs[S.sid] || []).some((b) => b.k === 'helpers' && b.items.some((x) => x.state === 'working'))) drawLog(); }, 5000);
 
 // --- files ---------------------------------------------------------------------------------------
 let children = {}, expanded = new Set(), docs = {}, cur = null, allFiles = [];

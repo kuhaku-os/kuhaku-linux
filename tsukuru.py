@@ -40,8 +40,10 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango, Vte, WebKit2
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_accounts as accounts
+import jobs
 import tsukuru_chat as chat
 import tsukuru_code as code
+import tsukuru_lanes as lanes
 import tsukuru_work as work
 
 HOME = Path.home()
@@ -98,6 +100,9 @@ class Tsukuru:
         self.state = load_state()
         self.root: Path | None = None
         self.monitors = {}
+        self.lanes = lanes.load()  # sessions on their own branch, and the queue
+        self.starting: set[str] = set()  # sessions asked to start that have not begun yet
+        self.share_at = 0.0
 
         self.win = Gtk.Window(title="Tsukuru")
         self.win.set_decorated(False)
@@ -208,6 +213,7 @@ class Tsukuru:
             self.open_project(folder)
         self.watch_inbox()
         GLib.timeout_add_seconds(3, self.commit_left_over)
+        GLib.timeout_add_seconds(4, lambda: self.pump() or False)
         if os.environ.get("TSUKURU_OPEN"):  # for testing: open a file
             GLib.timeout_add(900, lambda: self.read(os.environ["TSUKURU_OPEN"]) or False)
 
@@ -256,14 +262,19 @@ class Tsukuru:
                 "checks": self.checks_cmd(root),
                 "builder": chat.builder(self.state, root)["id"],
                 "model": load_prefs()["model"].get(str(root), ""),
+                "apart": self.state.get("apart", {}).get(str(root), False),
             },
         )
         self.refresh_git()
+        self.in_thread(lambda: lanes.ready(root), lambda why: self.js("apartReady", {"root": str(root), "why": why}))
+        self.send_lanes(root)
         if self.term_started:
             self.term.feed_child(f"cd {GLib.shell_quote(str(root))}\r".encode())
 
     def on_chat(self, kind, d):
         if kind == "limits":
+            if self.lanes["queue"]:
+                GLib.idle_add(lambda: self.pump() or False)  # room may have opened for the queue
             return self.js("limitsOf", d)
         if kind == "model" and d.get("sid"):
             return self.js("sessionModel", d)  # another AI's session: its name, not Claude's model
@@ -272,10 +283,22 @@ class Tsukuru:
             save_state(self.state)
             return self.js("model", d["model"])
         self.js("chat", dict(d, kind=kind))
+        if kind == "busy":
+            self.starting.discard(d.get("sid"))
+        apart = kind == "busy" and d.get("cwd") and d["cwd"] != d["root"]
+        if apart and d["busy"]:
+            self.owe_commit(d["cwd"], d.get("sid") or "")
+            return self.send_lanes(Path(d["root"]))
+        if apart:
+            # Its own folder: checks and commit there at once, on its branch, never pushed.
+            self.after_turn(Path(d["cwd"]), d["sid"], home=Path(d["root"]))
+            self.pump()
+            return self.send_lanes(Path(d["root"]))
         if kind == "busy" and d["busy"]:
             self.review.begin(d["root"])
             self.owe_commit(d["root"], d.get("sid") or "")
         if kind == "busy" and not d["busy"]:
+            self.pump()
             self.send_review(d["root"])
             # Several threads can work in one project; commit once the last of them has finished.
             if not self.runner.busy_in(d["root"]):
@@ -389,16 +412,21 @@ class Tsukuru:
     def commit_left_over(self):
         """After a restart: finish what the last run began, checks, auditor and commit, as usual."""
         for root, sid in dict(self.state.get("toCommit") or {}).items():
+            rec = self.lanes["trees"].get(sid or "")
+            home = Path(rec["root"]) if rec and rec["path"] == root else None
             if not Path(root).is_dir() or not self.state.get("autoCommit", True):
                 self.owe_commit(root)
             elif not self.runner.busy_in(root):
-                self.after_turn(Path(root), sid or None)
+                self.after_turn(Path(root), sid or None, home=home)
         return False
 
-    def after_turn(self, root, sid, force=False):
+    def after_turn(self, root, sid, force=False, home=None):
         """Once the last turn in a project ends: its checks, then the auditor, then the commit. Each
-        step waits for the one before to pass; a failure stops there and says so in place."""
-        cmd = self.checks_cmd(root)
+        step waits for the one before to pass; a failure stops there and says so in place. With `home`,
+        `root` is a session's own worktree: what is said is said in the project (home), and the commit
+        stays on its branch until it lands."""
+        say_root = str(home or root)
+        cmd = self.checks_cmd(home or root)
         auto = self.state.get("autoCommit", True)
         rules = work.rules_on(self.state)
         st = run(["git", "status", "--porcelain"], cwd=root)
@@ -408,7 +436,11 @@ class Tsukuru:
 
         def commit():
             self.owe_commit(root)
-            if auto:
+            if home and auto:
+                self.commit_on_branch(root, home)
+            elif home:
+                self.send_lanes(home)
+            elif auto:
                 self.auto_commit(root)
             elif self.root and root == self.root:
                 self.refresh_git()
@@ -416,7 +448,7 @@ class Tsukuru:
         def audit():
             if not (rules.get("audit") and changed and st[0] == 0):
                 return commit()
-            self.js("audit", {"root": str(root), "sid": sid, "state": "running"})
+            self.js("audit", {"root": say_root, "sid": sid, "state": "running", "apart": bool(home)})
 
             def go():
                 _, d, _ = run(["git", "diff", "HEAD", "--no-color"], cwd=root, timeout=30)
@@ -435,7 +467,9 @@ class Tsukuru:
                 )
 
             def done(res):
-                self.js("audit", dict(res, root=str(root), sid=sid, state="pass" if res["ok"] else "fail"))
+                self.js(
+                    "audit", dict(res, root=say_root, sid=sid, state="pass" if res["ok"] else "fail", apart=bool(home))
+                )
                 # The auditor advises; it does not hold the work back. Its points stay on screen,
                 # with "Ask Claude to fix", and the fix comes as the next commit.
                 commit()
@@ -444,10 +478,13 @@ class Tsukuru:
 
         if not cmd:
             return audit()
-        self.js("checks", {"root": str(root), "sid": sid, "state": "running", "cmd": cmd})
+        self.js("checks", {"root": say_root, "sid": sid, "state": "running", "cmd": cmd, "apart": bool(home)})
 
         def done(res):
-            self.js("checks", dict(res, root=str(root), sid=sid, state="pass" if res["ok"] else "fail", cmd=cmd))
+            self.js(
+                "checks",
+                dict(res, root=say_root, sid=sid, state="pass" if res["ok"] else "fail", cmd=cmd, apart=bool(home)),
+            )
             if res["ok"]:
                 audit()
             else:
@@ -1124,6 +1161,272 @@ class Tsukuru:
         self.js("toast", f"Added {added[0].name}" if len(added) == 1 else f"Added {len(added)} files")
         self.refresh_git()
 
+    # --- parallel work: sessions on their own branch, Land, the queue -----------------------------
+    def cwd_of(self, root, sid):
+        """Where a session works: its own worktree, or the project's folder."""
+        rec = self.lanes["trees"].get(sid or "")
+        return Path(rec["path"]) if rec and rec["root"] == str(root) else Path(root)
+
+    def save_lanes(self):
+        try:
+            lanes.save(self.lanes)
+        except OSError:
+            report()
+
+    def start(self, root, sid, text, mode="auto", new=False, agent="claude", acct=None, apart=False, split=False):
+        """Ask in a session: in its own worktree when it has one (or asks for one), else in the project.
+        Making a worktree runs git, so it happens on a thread; the session starts when it is there."""
+        root = Path(root)
+        if self.runner.busy(sid) or sid in self.starting:
+            return
+        rec = self.lanes["trees"].get(sid)
+        notes = [lanes.SPLIT_NOTE] if split else []
+        go = dict(
+            mode=mode,
+            new=new,
+            autocommit=self.state.get("autoCommit", True),
+            rules=self.rules_prompt(),
+            agent=agent,
+            acct=acct,
+            model=load_prefs()["model"].get(str(root), ""),
+        )
+        here = " ".join([chat.TOGETHER_NOTE, *notes]) if notes else ""  # in the project's folder, with others
+        self.starting.add(sid)  # counted as at work from now, so the queue never starts more than there is room for
+        if not (apart or rec):
+            self.runner.send(root, sid, text, notes=here, **go)
+            return
+
+        def make():
+            if rec:
+                return lanes.ensure(rec)
+            return lanes.create(root, sid, " ".join(text.split()[:8]))
+
+        def made(r):
+            if isinstance(r, Exception):
+                self.js("toast", str(r) + " It works in the project's folder instead.")
+                self.runner.send(root, sid, text, notes=here, **go)
+                return
+            self.lanes["trees"][sid] = r
+            self.save_lanes()
+            words = lanes.APART_NOTE.format(branch=r["branch"], root=root)
+            self.runner.send(root, sid, text, cwd=r["path"], notes=" ".join([words, *notes]), **go)
+            self.send_lanes(root)
+
+        self.in_thread(lambda: attempt(make), made)
+
+    def commit_on_branch(self, path, home):
+        """After a turn on its own branch: commit there, with a message Claude writes. Not pushed."""
+
+        def work_():
+            run(["git", "add", "-A"], cwd=path)
+            _, d, _ = run(["git", "diff", "--cached", "--stat", "-p", "--no-color"], cwd=path, timeout=30)
+            if not d.strip():
+                return ""
+            try:
+                text = chat.commit_message(path, d[:60000])
+            except Exception:
+                report()
+                text = ""
+            return lanes.commit_all(path, text or "Changes from Tsukuru")
+
+        def done(why):
+            if why:
+                self.js("toast", "Not committed on its branch: " + why)
+            self.send_lanes(home)
+
+        self.in_thread(work_, done)
+
+    def send_lanes(self, root=None):
+        """The project page: its branches and where each stands, the queue, and the room for more."""
+        root = Path(root or self.root or "")
+        if not str(root) or str(root) == ".":
+            return
+        recs = [dict(r) for r in self.lanes["trees"].values() if r["root"] == str(root) and not r.get("landed")]
+
+        def work_():
+            for r in recs:
+                r.update(lanes.status(r))
+            return recs
+
+        def done(recs):
+            self.js(
+                "lanes",
+                {
+                    "root": str(root),
+                    "trees": recs,
+                    "queue": self.lanes["queue"],
+                    "paused": self.lanes["paused"],
+                    "room": self.room(),
+                },
+            )
+
+        self.in_thread(work_, done)
+
+    def room(self):
+        """How many more sessions may start now, by the same measure as the home screen's jobs: memory,
+        the plan's limits and the person's "jobs at once" (Settings)."""
+        running = len({sid for sid in list(self.runner.procs) if self.runner.busy(sid)} | self.starting)
+        try:
+            setting = json.loads((HOME / ".config/kuhaku/config.json").read_text()).get("max_jobs")
+        except (OSError, ValueError):
+            setting = None
+        acct = chat.account()["id"]
+        lim = work.limits(work.limits_file(acct)) or work.limits()
+        free, why, resets = jobs.slots(running, jobs.max_jobs(setting), lim)
+        return {"free": free, "why": why, "resets": resets, "running": running, "most": jobs.max_jobs(setting)}
+
+    def enqueue(self, root, text, mode=None, builder=None, split=False):
+        """A task for later: it starts on its own branch when there is room. One like a session at work
+        is marked, so it can go to that session instead."""
+        q = lanes.task(root, text, mode or "auto", builder or "", split)
+        working = {sid: t for sid, t in self.runner.asked.items() if self.runner.busy(sid)}
+        q["like"] = lanes.like(text, working)
+        if q["like"]:
+            q["likeTitle"] = chat.short(self.runner.asked.get(q["like"], ""), 60)
+        self.lanes["queue"].append(q)
+        self.save_lanes()
+        self.js("toast", f"Queued in {Path(root).name}")
+        self.pump()
+
+    def pump(self):
+        """Start what the queue holds while there is room. Called when the queue changes, when a session
+        ends and when the plan's limits change; never on a timer of its own."""
+        if not self.lanes["queue"]:
+            return False
+        room = self.room()
+        busy = {sid for sid in list(self.runner.procs) if self.runner.busy(sid)} | self.starting
+        for q in lanes.next_tasks(self.lanes["queue"], room["free"], busy, self.lanes["paused"]):
+            if not Path(q["root"]).is_dir():
+                lanes.move(self.lanes["queue"], q["id"], "drop")
+                continue
+            self.lanes["queue"].remove(q)
+            give = q.get("give")
+            if give:
+                where = Path(next((r["root"] for r in self.lanes["trees"].values() if r["sid"] == give), q["root"]))
+                self.js("queuedStart", {"root": str(where), "sid": give, "text": q["text"], "title": ""})
+                self.start(where, give, q["text"], q["mode"], split=q.get("split"))
+                continue
+            sid = str(__import__("uuid").uuid4())
+            b = chat.builder(self.state, q["root"], q.get("builder") or None)
+            title = chat.short(" ".join(q["text"].split()), 60)
+            self.js("queuedStart", {"root": q["root"], "sid": sid, "text": q["text"], "title": title})
+            self.start(
+                q["root"],
+                sid,
+                q["text"],
+                q["mode"],
+                new=True,
+                agent=b["agent"],
+                acct=b.get("acct") or None,
+                apart=b["agent"] == "claude",
+                split=q.get("split"),
+            )
+        self.save_lanes()
+        if self.root:
+            self.send_lanes(self.root)
+        return False
+
+    def land(self, sid):
+        """Land a branch: commit what is left, merge the project's branch in, check, fast-forward, push,
+        and remove the worktree. Each step is said in place; a failure stops there."""
+        rec = self.lanes["trees"][sid]
+        home = Path(rec["root"])
+        if self.runner.busy(sid):
+            return self.js("toast", "It is still working. Land it when it is done.")
+        cmd = self.checks_cmd(home)
+
+        def say(step):
+            GLib.idle_add(lambda: self.js("land", {"root": str(home), "sid": sid, "state": "running", "step": step}))
+
+        def message(path):
+            _, d, _ = run(["git", "diff", "HEAD", "--stat", "-p", "--no-color"], cwd=path, timeout=30)
+            try:
+                return chat.commit_message(path, d[:60000])
+            except Exception:
+                report()
+                return ""
+
+        def go():
+            git_ready()
+            return lanes.land(
+                rec,
+                (lambda path: work.run_checks(path, cmd)) if cmd else (lambda path: None),
+                message,
+                lambda root: push(root, git_info(root)),
+                say,
+            )
+
+        def done(res):
+            if isinstance(res, Exception):
+                res = {"ok": False, "step": "home", "said": str(res)}
+            self.js("land", dict(res, root=str(home), sid=sid, state="done" if res["ok"] else "fail"))
+            self.save_lanes()
+            self.send_lanes(home)
+            if self.root and home == self.root:
+                self.refresh_git()
+                self.on_message(None, None, {"type": "sessions"})
+
+        self.js("land", {"root": str(home), "sid": sid, "state": "running", "step": "commit"})
+        self.in_thread(lambda: attempt(go), done)
+
+    def drop_tree(self, sid):
+        """Throw a branch's work away (the page has asked): the worktree and the branch go."""
+        rec = self.lanes["trees"][sid]
+        if self.runner.busy(sid):
+            self.runner.stop(sid)
+
+        def done(r):
+            if isinstance(r, Exception):
+                self.js("toast", str(r))
+            else:
+                self.js("toast", f"Dropped {rec['branch']}")
+            self.save_lanes()
+            self.send_lanes(Path(rec["root"]))
+
+        self.in_thread(lambda: attempt(lambda: lanes.remove(rec, force=True)), done)
+
+    def send_share(self):
+        """How much of the plan's session limit the parallel work used: branches and helpers, read
+        from the transcripts by tsukuru_cost.py in its own process (the same counts as History)."""
+        if time.time() - self.share_at < 20:
+            return
+        self.share_at = time.time()
+        acct = chat.account()
+        lim = work.limits(work.limits_file(acct["id"])) or work.limits() or {}
+        ses = lim.get("session") or {}
+        if not ses.get("resets"):
+            return
+        from datetime import datetime
+
+        since = datetime.fromisoformat(ses["resets"]).timestamp() - 5 * 3600
+        projects = accounts.config_dir(acct) / "projects"
+        trees = [chat.project_dir(r["path"], acct).name for r in self.lanes["trees"].values()]
+        mine = {chat.project_dir(p, acct).name for p in self.state.get("recent", [])}
+
+        def work_():
+            r = subprocess.run(
+                [
+                    "nice",
+                    sys.executable,
+                    str(HERE / "tsukuru_cost.py"),
+                    "--share",
+                    str(since),
+                    str(projects),
+                    json.dumps({"trees": trees, "mine": sorted(mine)}),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            return json.loads(r.stdout or "{}")
+
+        def done(d):
+            if isinstance(d, Exception) or not d:
+                return
+            self.js("share", dict(d, acct=acct["id"], percent=ses.get("percent") or 0))
+
+        self.in_thread(lambda: attempt(work_), done)
+
     # --- tasks handed over from the home screen (tsukuru --task) ---------------------------------
     def watch_inbox(self):
         INBOX.mkdir(parents=True, exist_ok=True)
@@ -1143,6 +1446,9 @@ class Tsukuru:
             folder = Path(task.get("dir") or "").expanduser()
             if not folder.is_dir() or not (task.get("text") or "").strip():
                 continue
+            if task.get("queue"):
+                self.enqueue(folder.resolve(), task["text"], task.get("mode"), task.get("ai"), task.get("split"))
+                continue
             if not self.root or folder.resolve() != self.root:
                 self.open_project(str(folder))
             b = chat.builder(self.state, self.root, task.get("ai"))
@@ -1153,9 +1459,17 @@ class Tsukuru:
             )
 
     def sessions(self, root, limit=14, with_closed=False):
-        return chat.sessions(
-            root, limit, self.state.get("names"), set(self.state.get("closed", [])), with_closed=with_closed
-        )
+        """A project's sessions, those on their own branch too (Claude keeps those by their worktree)."""
+        names, closed = self.state.get("names"), set(self.state.get("closed", []))
+        out = chat.sessions(root, limit, names, closed, with_closed=with_closed)
+        for rec in [r for r in self.lanes["trees"].values() if r["root"] == str(root)]:
+            for x in chat.sessions(rec["path"], 3, names, closed, with_closed=with_closed):
+                if x["id"] == rec["sid"]:
+                    x["branch"] = "" if rec.get("landed") else rec["branch"]
+                    x["landed"] = bool(rec.get("landed"))
+                    out.append(x)
+        out.sort(key=lambda x: x["at"], reverse=True)
+        return out[:limit]
 
     def on_message(self, _m, result, msg=None):
         try:
@@ -1177,24 +1491,50 @@ class Tsukuru:
             if new:
                 old, sid = sid, str(__import__("uuid").uuid4())
                 self.js("started", {"old": old, "sid": sid})
-            self.runner.send(
+            apart = new and msg.get("apart") and (msg.get("agent") or "claude") == "claude"
+            self.start(
                 self.root,
                 sid,
                 msg["text"],
                 msg.get("mode") or "auto",
                 new=new,
-                autocommit=self.state.get("autoCommit", True),
-                rules=self.rules_prompt(),
                 agent=msg.get("agent") or "claude",
                 acct=msg.get("acct") or None,
-                model=load_prefs()["model"].get(str(self.root), ""),
+                apart=bool(apart),
+                split=bool(msg.get("split")),
             )
+        elif kind == "setApart" and msg.get("root"):
+            self.state.setdefault("apart", {})[msg["root"]] = bool(msg.get("on"))
+            save_state(self.state)
+        elif kind == "lanes" and self.root:
+            self.send_lanes(self.root)
+            self.send_share()
+        elif kind == "land" and msg.get("sid") in self.lanes["trees"]:
+            self.land(msg["sid"])
+        elif kind == "dropTree" and msg.get("sid") in self.lanes["trees"]:
+            self.drop_tree(msg["sid"])
+        elif kind == "queue" and self.root and (msg.get("text") or "").strip():
+            self.enqueue(self.root, msg["text"], msg.get("mode"), msg.get("builder"), msg.get("split"))
+        elif kind == "queueMove":
+            if msg.get("how") == "pause":
+                self.lanes["paused"] = not self.lanes["paused"]
+            elif msg.get("how") == "give":
+                q = next((x for x in self.lanes["queue"] if x["id"] == msg.get("id")), None)
+                if q and q.get("like"):
+                    q["give"] = q["like"]
+            else:
+                lanes.move(self.lanes["queue"], msg.get("id"), msg.get("how"))
+            self.save_lanes()
+            self.pump()
+            if self.root:
+                self.send_lanes(self.root)
         elif kind == "stop":
             self.runner.stop(msg.get("sid"))
         elif kind == "history" and self.root:
             root, sid = self.root, msg["sid"]
+            where = self.cwd_of(root, sid)
             self.in_thread(
-                lambda: chat.history(root, sid),
+                lambda: chat.history(where, sid),
                 lambda b: self.js("history_", {"root": str(root), "sid": sid, "blocks": b}),
             )
         elif kind == "sessions" and self.root:
@@ -1253,9 +1593,11 @@ class Tsukuru:
             save_state(self.state)
             self.js("checksCmd", {"root": str(self.root), "cmd": self.checks_cmd(self.root)})
         elif kind == "runChecks" and self.root:
-            self.after_turn(self.root, msg.get("sid"), force=True)
+            where = self.cwd_of(self.root, msg.get("sid"))
+            self.after_turn(where, msg.get("sid"), force=True, home=self.root if where != self.root else None)
         elif kind == "allSessions" and self.root:
             root = self.root
+            trees = {r["sid"]: r["path"] for r in self.lanes["trees"].values() if r["root"] == str(root)}
 
             def shown(lst):
                 self.js("allSessions", {"root": str(root), "list": lst})
@@ -1265,13 +1607,15 @@ class Tsukuru:
                     lambda got: got and self.js("histNames", {"root": str(root), "names": got}),
                 )
 
-            self.in_thread(lambda: chat.with_digests(root, self.sessions(root, limit=400, with_closed=True)), shown)
+            self.in_thread(
+                lambda: chat.with_digests(root, self.sessions(root, limit=400, with_closed=True), trees), shown
+            )
         elif kind == "renameSession" and self.root and (msg.get("title") or "").strip():
             title = " ".join(msg["title"].split())[:120]
             self.state.setdefault("names", {})[msg["sid"]] = title
             save_state(self.state)
             try:
-                chat.rename(self.root, msg["sid"], title)
+                chat.rename(self.cwd_of(self.root, msg["sid"]), msg["sid"], title)
             except OSError:
                 report()
             self.on_message(None, None, {"type": "sessions"})
@@ -1407,6 +1751,17 @@ class Tsukuru:
         return False
 
 
+def attempt(fn):
+    """fn(), or the exception it raised: a LaneError is the person's to act on, anything else a fault."""
+    try:
+        return fn()
+    except lanes.LaneError as e:
+        return e
+    except Exception as e:
+        report()
+        return e
+
+
 def claude_projects(skip=()):
     """Every folder Claude Code has worked in (any Claude account), newest first: Tsukuru takes them over
     as they are, with their conversations, the way Cursor imports projects."""
@@ -1460,6 +1815,8 @@ def command_line(argv):
     ap.add_argument("folder", nargs="?")
     ap.add_argument("text", nargs="?")
     ap.add_argument("--task", action="store_true", help="start a new session in FOLDER with TEXT")
+    ap.add_argument("--queue", action="store_true", help="add TEXT to FOLDER's queue: it starts on its own branch")
+    ap.add_argument("--split", action="store_true", help="allow Claude to split the task into helpers")
     ap.add_argument("--ai", help="who builds: work, personal, chatgpt, gemini, or an id from --ais")
     ap.add_argument("--mode", choices=("auto", "plan", "ask"), help="auto (default), plan, or ask first")
     ap.add_argument("--which", action="store_true", help="print the AI FOLDER builds with")
@@ -1470,6 +1827,7 @@ def command_line(argv):
         for b in chat.builders():
             print(f"{b['id']}\t{b['label']}")
         return 0
+    a.task = a.task or a.queue
     if not (a.task or a.which or a.set_default):
         return None
     if not a.folder or not Path(a.folder).expanduser().is_dir():
@@ -1498,9 +1856,13 @@ def command_line(argv):
     b = b or chat.builder(st, root)
     INBOX.mkdir(parents=True, exist_ok=True)
     tmp = INBOX / f".{os.getpid()}.tmp"
-    tmp.write_text(json.dumps({"dir": root, "text": a.text, "ai": b["id"], "mode": a.mode or ""}))
+    tmp.write_text(
+        json.dumps(
+            {"dir": root, "text": a.text, "ai": b["id"], "mode": a.mode or "", "queue": a.queue, "split": a.split}
+        )
+    )
     tmp.rename(INBOX / f"{time.time():.6f}.json")
-    print(f"Handed to Tsukuru: {Path(root).name}, with {b['label']}")
+    print(f"{'Queued in' if a.queue else 'Handed to'} Tsukuru: {Path(root).name}, with {b['label']}")
     if not running():
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), root],
@@ -1513,7 +1875,7 @@ def command_line(argv):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    if len(sys.argv) > 1 and sys.argv[1].startswith("-") or "--task" in sys.argv or "--which" in sys.argv:
+    if len(sys.argv) > 1 and sys.argv[1].startswith("-") or {"--task", "--queue", "--which"} & set(sys.argv):
         said = command_line(sys.argv[1:])
         if said is not None:
             sys.exit(said)

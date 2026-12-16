@@ -99,3 +99,40 @@ assume an outside tool is installed just because most desktops have one.
 
 Guard: `tests/test_miru.py` (`Archives`) unpacks zip, tar.gz and .gz with Python alone, keeps bad
 names inside, and leaves nothing behind when it fails.
+
+## 9. Side by side, everything is kept by session (2026-12)
+
+When Tsukuru learned to run several sessions of one project at once, each on its own branch, two
+faults showed before they shipped. The checks' and the auditor's results were kept by project, so
+the second session's result replaced the first's, and a failure could vanish from view. And the
+queue counted only sessions already running: a session still waiting for its worktree was not yet
+counted, so two quick starts could fill more room than there was.
+
+Rule: state about work that can run side by side is kept by the thing that runs (the session), not
+by where it runs. Room is counted from the moment something is asked to start, not from when it is
+seen running.
+
+Guard: `tests/test_tsukuru_lanes.py` (`SideBySide`): the page keeps checks and audits by session,
+and the room counts sessions still starting. (The count first took a name the window already used,
+`self.pending`, for another thing; `mypy` in `dev/check` caught it: types are a guard too.)
+
+## 10. A link to a folder is not a folder to git (2026-12)
+
+A worktree has none of what git leaves out (installed packages, `.env`), so Tsukuru links them from
+the project's folder. `node_modules/` in `.gitignore` matches folders only; the link is a file to
+git, and the next "commit everything" would have put it in the repository.
+
+Rule: whatever Tsukuru adds to a worktree is kept out of git by its own exclude line
+(`info/exclude`, without the trailing slash), and only what the project already ignores is linked.
+
+Guard: `tests/test_tsukuru_lanes.py` (`test_ignored_packages_are_shared_and_never_committed`).
+
+## 11. A test that makes its own repository clears git's variables (2026-12)
+
+The worktree tests passed under `dev/check`, then failed in the pre-commit hook: git runs its hooks
+with `GIT_INDEX_FILE` (and others) set, and every git call the tests made in their own repositories
+reached for the project's index instead.
+
+Rule: tests that run git in a repository of their own remove git's `GIT_*` variables first.
+
+Guard: `tests/test_tsukuru_lanes.py` (`Repo.setUp`); the pre-commit hook itself runs them that way.

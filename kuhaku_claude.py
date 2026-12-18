@@ -28,7 +28,7 @@ import kuhaku_cap
 from kuhaku_base import Home
 from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, SYSTEM_PROMPT, VOICE_PROMPT
 from kuhaku_log import report
-from kuhaku_system import _limits_cache, describe, note_limits, opened, plan_limits
+from kuhaku_system import describe, note_limits, opened, plan_limits
 
 SIGNED_OUT = (
     "Failed to authenticate",
@@ -281,11 +281,10 @@ class ClaudeJobs(Home):
     def schedule(self):
         """Start what the line allows: memory and the Claude plan decide how many run at once."""
         waiting = self.tabs.waiting()
-        if waiting:
-            threading.Thread(target=plan_limits, daemon=True).start()  # fresh numbers for the next look
-        # Claude's plan limits only hold back jobs when the home screen asks Claude.
-        claude_home = accounts.kind(accounts.pick(purpose="home")) == "claude"
-        limits = _limits_cache[1] if claude_home else None
+        # Claude's plan limits only hold back jobs when the home screen asks Claude, and then
+        # only that account's own plan: another account's used-up plan never holds it back.
+        home = accounts.pick(purpose="home")
+        limits = plan_limits(home["id"]) if accounts.kind(home) == "claude" else None
         room, why, resets = jobs.slots(len(self.tabs.running()), jobs.max_jobs(self.config.get("max_jobs")), limits)
         allowed = jobs.may_start(waiting, limits)
         starting = allowed[:room]
@@ -398,7 +397,7 @@ class ClaudeJobs(Home):
         keepawake.hold()  # no idle sleep while Claude works; released when the answer is in
         tokens: dict[str, Any] = {"context": 0, "out": {}, "steps": 0}
         live = self.live.setdefault(tab_id, {"activity": [], "tokens": None})
-        threading.Thread(target=lambda: GLib.idle_add(self.send, "setLimits", plan_limits()), daemon=True).start()
+        threading.Thread(target=lambda: GLib.idle_add(self.send, "setLimits", plan_limits(acct)), daemon=True).start()
         tab = self.tabs.get(tab_id) or {}
         run = {
             "tab": tab_id,
@@ -520,7 +519,7 @@ class ClaudeJobs(Home):
         """One event of a job, in Claude Code's stream-json shape: steps, tokens, limits, the answer."""
         session_id = ev.get("session_id") or session_id
         if ev.get("type") == "rate_limit_event":
-            lim = note_limits(ev.get("rate_limit_info"))
+            lim = note_limits(ev.get("rate_limit_info"), run.get("account"))
             if lim:
                 GLib.idle_add(self.send, "setLimits", lim)
         if ev.get("subtype") == "init":

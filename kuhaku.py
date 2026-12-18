@@ -53,13 +53,13 @@ from kuhaku_settings import AI_TOOLS, Settings, bar_ai, welcome_due
 from kuhaku_sun import is_night  # night follows the sun
 from kuhaku_system import (
     OPENERS,
-    _limits_cache,
     bluetooth_icon_state,
     can_launch,
     follow_power,
     load_json,
     on_mains,
     open_windows,
+    plan_limits,
     read_battery,
     read_vpn,
     read_wifi,
@@ -825,8 +825,9 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         self.tabs.get(self.tabs.current)["session_id"] = self.state["session_id"]
         self.tabs.save()
         self.save_state()
-        _limits_cache[0] = 0
         self.push_status()
+        self.send("setLimits", plan_limits())  # the plan shown is the new account's own
+        self.schedule()  # its own plan may let waiting jobs start now
 
     def sign_in(self, ident, then_use=False):
         """Sign in to an account: the tool's own sign-in, quietly, for that account's folder.

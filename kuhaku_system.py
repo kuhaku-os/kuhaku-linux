@@ -524,27 +524,51 @@ def daily_tokens():
     return days
 
 
-_limits_cache: list = [0.0, None]  # [when asked, the plan's numbers]
+_limits_cache: list = [0.0, None]  # [when asked, the numbers of the account in use]
 _limits_lock = threading.Lock()
 _limits_wait = [0]  # no new asks before this time (after a failure or rate limit)
-LIMITS_FILE = STATE_DIR / "plan-limits.json"
+LIMITS_FILE = STATE_DIR / "plan-limits.json"  # the account in use (Tsukuru reads it too)
 
 
-def plan_limits():
-    """Session and weekly limits of the Claude plan, as Claude Code itself last reported them
-    (its rate_limit_event while working). Kūhaku never reads or uses the Claude sign-in."""
-    if _limits_cache[1] is None and LIMITS_FILE.exists():
-        try:
-            _limits_cache[1] = json.loads(LIMITS_FILE.read_text())  # last known numbers after a restart
-        except Exception:
-            report()
-    return _limits_cache[1]
+def limits_file(acct):
+    """Each Claude account has its own plan, so its own numbers (the same file Tsukuru keeps)."""
+    return LIMITS_FILE.with_name(f"plan-limits-{re.sub(r'[^A-Za-z0-9_-]', '-', acct)}.json")
 
 
-def note_limits(info):
-    """Keep the plan limits Claude Code reports in its stream (type "rate_limit_event")."""
+def _home_id():
+    try:
+        return accounts.pick(purpose="home")["id"]
+    except Exception:
+        report()
+        return None
+
+
+def plan_limits(acct=None):
+    """Session and weekly limits of one account's Claude plan (the home screen's when none is
+    named), as Claude Code itself last reported them (its rate_limit_event while working).
+    Kūhaku never reads or uses the Claude sign-in. One account's used-up plan never holds back another."""
+    acct = acct or _home_id()
+    if not acct:
+        return None
+    try:
+        out = json.loads(limits_file(acct).read_text())
+    except FileNotFoundError:
+        out = None
+    except Exception:
+        report()
+        out = None
+    if acct == _home_id():
+        _limits_cache[:] = [time.time(), out]
+    return out
+
+
+def note_limits(info, acct=None):
+    """Keep the plan limits Claude Code reports in its stream (type "rate_limit_event"), for the account that worked."""
+    acct = acct or _home_id()
+    if not acct:
+        return None
     names = {"five_hour": "session", "seven_day": "week", "seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}
-    out = dict(_limits_cache[1] or {})
+    out = dict(plan_limits(acct) or {})
     for key, w in ((info or {}).get("unifiedWindows") or {}).items():
         if key in names and w.get("utilization") is not None:
             at = w.get("resetsAt")
@@ -554,11 +578,17 @@ def note_limits(info):
             }
     if not out:
         return None
-    _limits_cache[:] = [time.time(), out]
-    try:
-        LIMITS_FILE.write_text(json.dumps(out))
-    except OSError:
-        pass
+    files = [limits_file(acct)]
+    if acct == _home_id():
+        _limits_cache[:] = [time.time(), out]
+        files.append(LIMITS_FILE)
+    for f in files:
+        try:
+            tmp = f.with_suffix(".tmp")
+            tmp.write_text(json.dumps(out))
+            os.replace(tmp, f)
+        except OSError:
+            pass
     return out
 
 

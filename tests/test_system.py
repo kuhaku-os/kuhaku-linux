@@ -554,6 +554,19 @@ class Limits(TempDirCase):
         p = mock.patch.object(ks, "_limits_cache", [0, None])
         p.start()
         self.addCleanup(p.stop)
+        p = mock.patch.object(ks, "_home_id", lambda: "work")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_each_account_its_own_plan(self):
+        full = {"unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 4000000000}}}
+        ks.note_limits(full, "private")  # the personal plan used up while another account is home
+        self.assertEqual(ks.plan_limits("private")["session"]["percent"], 100)
+        self.assertIsNone(ks.plan_limits())  # the work account's plan is not held back by it
+        self.assertFalse((self.tmp / "plan-limits.json").exists())
+        ks.note_limits({"unifiedWindows": {"five_hour": {"utilization": 0.1}}}, "work")
+        self.assertEqual(ks.plan_limits()["session"]["percent"], 10)
+        self.assertEqual(json.loads((self.tmp / "plan-limits.json").read_text())["session"]["percent"], 10)
 
     def test_note_and_read_back(self):
         out = ks.note_limits(
@@ -571,6 +584,7 @@ class Limits(TempDirCase):
         self.assertEqual(out["week"], {"percent": 63, "resets": None})
         self.assertEqual(set(out), {"session", "week"})
         self.assertEqual(json.loads((self.tmp / "plan-limits.json").read_text()), out)
+        self.assertEqual(json.loads((self.tmp / "plan-limits-work.json").read_text()), out)
         ks._limits_cache[:] = [0, None]
         self.assertEqual(ks.plan_limits(), out)  # after a restart, from the file
 

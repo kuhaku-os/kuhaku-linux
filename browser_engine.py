@@ -18,6 +18,16 @@ HOME = Path.home()
 DATA = Path(os.environ.get("KUHAKU_MADO_DATA") or HOME / ".local/share/kuhaku/mado-chromium")
 PROFILE = DATA / "chromium"  # Chromium's user data; the Qt WebEngine Mado kept its files in DATA itself
 EXTENSION = DATA / "extension"
+# The ad blocker: uBlock Origin Lite (GPLv3, github.com/uBlockOrigin/uBOL-home), a pinned release
+# checked by its hash, fetched once in the background; Chromium loads it from its next start.
+# To update: change both lines (the hash is `sha256sum` of the release's .chromium.zip).
+BLOCKER_VERSION = "2026.1214.1444"
+BLOCKER_SHA256 = "44d797ceb216896ee5bc61534f04fea7c147ab64b6fc216883499e92000c8fda"
+BLOCKER = DATA / f"ublock-lite-{BLOCKER_VERSION}"
+BLOCKER_URL = (
+    "https://github.com/uBlockOrigin/uBOL-home/releases/download/"
+    f"{BLOCKER_VERSION}/uBOLite_{BLOCKER_VERSION}.chromium.zip"
+)
 PORT = int(os.environ.get("KUHAKU_MADO_PORT") or 9222)
 DOWNLOADS = HOME / "Downloads"
 
@@ -251,6 +261,52 @@ def write_extension(blocked, h264_script):
             p.write_text(text)
 
 
+def blocker():
+    """The ad blocker's folder when it is in place; otherwise None, and it is fetched in its own
+    process (Mado's window never waits on the network). Older versions are cleared away."""
+    if (BLOCKER / "manifest.json").exists():
+        for old in DATA.glob("ublock-lite-*"):
+            if old != BLOCKER and not old.name.endswith(".part"):
+                shutil.rmtree(old, ignore_errors=True)
+        return BLOCKER
+    try:
+        subprocess.Popen(
+            ["python3", str(Path(__file__).resolve()), "fetch-blocker"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception:
+        report()
+    return None
+
+
+def fetch_blocker():
+    """Download the pinned release, check its hash, unpack it beside and move it into place whole."""
+    import hashlib
+    import io
+    import urllib.request
+    import zipfile
+
+    if (BLOCKER / "manifest.json").exists():
+        return
+    req = urllib.request.Request(BLOCKER_URL, headers={"User-Agent": "Mado"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        data = r.read()
+    if hashlib.sha256(data).hexdigest() != BLOCKER_SHA256:
+        raise ValueError("ad blocker download does not match its hash")
+    part = BLOCKER.with_name(BLOCKER.name + ".part")
+    shutil.rmtree(part, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for name in z.namelist():
+            target = (part / name).resolve()
+            if not str(target).startswith(str(part.resolve()) + os.sep):
+                raise ValueError("unsafe path in ad blocker archive")
+        z.extractall(part)
+    os.replace(part, BLOCKER)
+
+
 def flags(width, height, x, y):
     """Chromium's command line for Mado (without the first address)."""
     return [
@@ -265,7 +321,7 @@ def flags(width, height, x, y):
         # Cookies stay readable as they were in the Qt WebEngine Mado; a locked keyring at an
         # automatic login would otherwise lock every sign-in out.
         "--password-store=basic",
-        f"--load-extension={EXTENSION}",
+        f"--load-extension={','.join(str(e) for e in (EXTENSION, blocker()) if e)}",
         # The Core M decodes H.264 in hardware (VA-API); one renderer per site keeps memory down.
         "--enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks",
         "--ignore-gpu-blocklist",
@@ -336,3 +392,13 @@ def running():
         if all(w + b" " in line + b" " for w in want) and b" --type=" not in line:
             return Running(int(d.name))
     return None
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] == ["fetch-blocker"]:
+        try:
+            fetch_blocker()
+        except Exception:
+            report()

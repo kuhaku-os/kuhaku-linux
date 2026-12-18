@@ -27,6 +27,10 @@ other version by replacing their files in `lib/`.
 `tests/test_licenses.py` keeps this list honest: every library and vendored folder must be listed
 here with its version and licence text, under a licence on its allowed list.
 
+Mado's ad blocker, uBlock Origin Lite (Raymond Hill and contributors, GPL-3.0), is not shipped:
+Mado downloads one pinned, hash-checked release from its project's GitHub page on first use and
+loads it unchanged (`browser_engine.py`).
+
 Mado uses PyQt6 and Qt WebEngine (GPL-3.0, from Debian, not bundled). Mado combined with them
 is distributed under the GPL-3.0; Kūhaku's own code stays MIT, which is compatible with it.
 Mado's pages are shown by Chromium (BSD-3-Clause and others, Debian's `chromium` package, not

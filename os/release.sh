@@ -38,7 +38,7 @@ say "Package"
 rm -f "$DEV"/os/out/kuhaku_*.deb
 KUHAKU_RELEASE=1 KUHAKU_SRC="$STAGE" bash os/build-deb.sh >/dev/null
 DEB="$(ls "$DEV"/os/out/kuhaku_*.deb)"; ls -la "$DEB"
-dpkg-deb -I "$DEB" | grep -q "Version: $VERSION$" || stop "The package is not version $VERSION."
+[ "$(dpkg-deb -f "$DEB" Version)" = "$VERSION" ] || stop "The package is not version $VERSION."
 
 say "Signed package source (a trial copy)"
 TRY="$(mktemp -d)"

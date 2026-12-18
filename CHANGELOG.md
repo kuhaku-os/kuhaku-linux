@@ -13,6 +13,12 @@ Eiga (映画), the film app, is in this repository but not in the package until 
 - **Music with its rights, and music of your own.** Every track keeps where it comes from (a link you can click), its licence, credit and whether Content ID may claim it; each finished film gets a record of which music plays where. "Compose it" makes an original score fitted to the cut, on this computer, with nothing to license.
 - **Publish to YouTube from Eiga.** Claude suggests titles, a description with chapters and music credits, tags, when to post and what to watch out for; pick a still for the thumbnail and who can watch, and Eiga fills in YouTube Studio in Mado for you. Nothing is public unless you choose Public.
 
+## 0.7.1 — 2026-12-19
+
+### Changed
+- **Mado blocks ads with uBlock Origin Lite.** A pinned, checked release loads beside Mado's own extension; far fewer ad and tracking frames get through.
+- **Lighter while Claude works.** The breathing dots on the home screen are drawn by Kūhaku itself instead of the web page, about twenty times fewer wake-ups while Claude works. The recording dot breathes with the others.
+
 ## 0.7.0 — 2026-12-18
 
 ### New

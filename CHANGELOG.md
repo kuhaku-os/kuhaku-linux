@@ -3,16 +3,42 @@
 What changed in each release of Kūhaku. Versions follow [semantic versioning](https://semver.org); the
 number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
-## Unreleased
+## Not released yet
 
-### New
-- **Other AI apps, your choice of what sits on the bar.** The installer offers ChatGPT (OpenAI), Grok Build (xAI) and Antigravity (Google) beside the Claude app, fetched from their makers once online, and asks which of them sit on the bar; Settings → AI → On the bar changes it later, so any of them can join Claude or take its place. Each has its own mark in Kūhaku's pen. Antigravity, which Google ships only as an archive, is kept current weekly; the others update through apt.
-- **Choose your AI when installing.** The installer asks which AI the home screen uses (Claude, ChatGPT through Codex, Gemini, Grok or Copilot) and how freely it may work; at the first start, once online, Kūhaku fetches it and opens its sign-in. Choosing ChatGPT or Grok also offers its app, in Claude's place on the bar.
+Eiga (映画), the film app, is in this repository but not in the package until it is released.
+
 - **Eiga (映画), films from your takes.** Bring in the camera files and the separate mic's recordings: Eiga makes light review copies on the graphics chip, lays each recording under the take it belongs to, measures the sound, hears every word offline and says which takes are ready and why. Claude cuts a first draft from a short brief; you watch it, press N to leave a note at the moment, and send the notes for the next draft, with Claude's reply under each. The final renders in 4K or 1080p at streaming loudness, with captions. Rules from your notes carry over to every film.
 - **Eiga chooses the music and learns your taste.** A music library (~/Music/Eiga, a card beside each track for its credit and mood) is listened to for tempo and energy; Claude picks a track per part of the film, or silence, under the voice with a held duck. Change the music under any shot in Review and a new draft renders at once; your changes and notes become cutting and music rules, tidied after every finished film, and shown on the Learned page.
 - **Film in Eiga.** Any USB camera (a webcam, a capture card, a camera in USB streaming mode) shows live and records on the graphics chip; an iPhone joins as a second angle by opening a page in Safari, recording only between Record and Stop. A live sound check says when the room is too loud or the mic too far, while it can still be fixed. R records, M marks a moment for Claude, F fills the screen; each take goes straight into the film.
 - **Music with its rights, and music of your own.** Every track keeps where it comes from (a link you can click), its licence, credit and whether Content ID may claim it; each finished film gets a record of which music plays where. "Compose it" makes an original score fitted to the cut, on this computer, with nothing to license.
 - **Publish to YouTube from Eiga.** Claude suggests titles, a description with chapters and music credits, tags, when to post and what to watch out for; pick a still for the thumbnail and who can watch, and Eiga fills in YouTube Studio in Mado for you. Nothing is public unless you choose Public.
+
+## 0.7.0 — 2026-12-18
+
+### New
+- **Other AI apps, your choice of what sits on the bar.** The installer offers ChatGPT (OpenAI), Grok Build (xAI) and Antigravity (Google) beside the Claude app, fetched from their makers once online, and asks which of them sit on the bar; Settings → AI → On the bar changes it later, so any of them can join Claude or take its place. Each has its own mark in Kūhaku's pen. Antigravity, which Google ships only as an archive, is kept current weekly; the others update through apt.
+- **Choose your AI when installing.** The installer asks which AI the home screen uses (Claude, ChatGPT through Codex, Gemini, Grok or Copilot) and how freely it may work; at the first start, once online, Kūhaku fetches it and opens its sign-in. Choosing ChatGPT or Grok also offers its app, in Claude's place on the bar.
+- **Tsukuru works in parallel.** Sessions can each work on their own branch and be landed when ready; more work waits in a queue, and a session can split its task among helpers (forks of itself, or a fresh Haiku), a few at once, with what each split saved. History is a page by day, with what each session did, a short name Claude gave it, and what it would have cost at API prices; each project remembers its AI and model.
+- **Helpers at work, in sight.** While Claude's helpers work, the home screen shows what Claude has said so far, how many helpers are done, each one's latest step and a guess of the time left, so a quiet tab is never a mystery.
+- **One switcher for who answers.** Every AI and every account in one place, and a Claude sign-in that is never lost: an ended sign-in leads straight back in, in a private Mado tab.
+- **Miru unpacks archives.** A look inside zip and tar files with Space, and Unpack here; nothing is written outside the folder, and an unpack never fills the disk. Text previews can be searched (Ctrl+F).
+- **Kūhaku learns from its faults.** A daily health check finds faults that keep coming back and offers a Fix; every fix is kept as a lesson with a test so it cannot return.
+- **Right click to close.** On the bar, in the overview and in the open apps list, a right click on an app offers Show, Close or Close all; on the bar over apps, close the app in front or go home and keep it.
+- **Mado's downloads** on its bar, a + that is always there, Close all on the tab row, and modes that say what they are.
+- **Wi‑Fi password** with Show and Hide beside the field.
+- Pictures and files named in a question on the home screen open with a click.
+- The Claude desktop app and your Flathub apps update themselves with the system.
+
+### Changed
+- **Mado stays warm and heals itself.** Closing Mado rests it and it opens again at once; a Chromium crash brings it back with its tabs. Memory saver is on, a tab that slept keeps its place, and on battery it saves energy. An address being typed is looked up before Enter (never in a private window).
+- **Lighter and quieter.** The home screen, the bar and the on-screen level hear changes from X instead of polling, so an idle computer wakes far less.
+- **Plan limits per account.** Each Claude account keeps its own limits: one used-up plan never holds back another, and a limit whose reset time has passed no longer holds anything back.
+
+### Fixed
+- Mado: Chromium's blank start page and its toolbar never show; a page shown without the bar gets the bar back; Mado only ever takes over its own user's Chromium.
+- Tabs: the open tab always shows its ×, and the line keeps where it was scrolled.
+- Tsukuru commits by itself after a restart, and when its auditor only advises.
+- Kumo asks rclone its version once, not at every sync.
 
 ## 0.6.0 — 2026-12-06
 

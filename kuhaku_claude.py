@@ -278,40 +278,52 @@ class ClaudeJobs(Home):
             argv += ["--resume", tab["session_id"]]
         return argv
 
+    def tab_account(self, tab):
+        """The account that does a tab's job: the one chosen for it, else the home screen's."""
+        acct = (tab.get("agent") or "")[5:] if (tab.get("agent") or "").startswith("acct:") else None
+        if acct and acct not in {a["id"] for a in accounts.ready()}:
+            acct = None  # chosen before it was signed in (or signed out since): the home's AI does it
+        return acct or accounts.pick(purpose="home")["id"]
+
     def schedule(self):
-        """Start what the line allows: memory and the Claude plan decide how many run at once."""
+        """Start what the line allows: memory, and the plan of the account that does each job."""
         waiting = self.tabs.waiting()
-        # Claude's plan limits only hold back jobs when the home screen asks Claude, and then
-        # only that account's own plan: another account's used-up plan never holds it back.
-        home = accounts.pick(purpose="home")
-        limits = plan_limits(home["id"]) if accounts.kind(home) == "claude" else None
-        room, why, resets = jobs.slots(len(self.tabs.running()), jobs.max_jobs(self.config.get("max_jobs")), limits)
-        allowed = jobs.may_start(waiting, limits)
-        starting = allowed[:room]
-        for tab in starting:
-            tab.update(status="running", note=None)
+        running = self.tabs.running()
+        room, why, _ = jobs.slots(len(running), jobs.max_jobs(self.config.get("max_jobs")), None)
+
+        def plan_of(tab):
+            # Only a Claude account has a plan to wait for, and only its own: a used-up personal
+            # plan never holds back a job on the work account, Codex or Gemini.
+            acct = self.tab_account(tab)
+            return acct, plan_limits(acct) if accounts.kind(accounts.pick(ident=acct)) == "claude" else None
+
+        starting, held = jobs.pick_starts(waiting, room, {t.get("account") for t in running}, plan_of)
+        for tab, acct in starting:
+            tab.update(status="running", note=None, account=acct)
             self.live[tab["id"]] = {"activity": [], "tokens": None}
-            acct = (tab.get("agent") or "")[5:] if (tab.get("agent") or "").startswith("acct:") else None
-            if acct and acct not in {a["id"] for a in accounts.ready()}:
-                acct = None  # chosen before it was signed in (or signed out since): the home's AI does it
-            acct = acct or accounts.pick(purpose="home")["id"]
             threading.Thread(
                 target=self.run_claude, args=(self.argv_for(tab, acct), tab["question"], tab["id"], acct), daemon=True
             ).start()
-        back = ""
-        if resets:
-            try:
-                back = " until " + datetime.fromisoformat(resets.replace("Z", "+00:00")).astimezone().strftime("%H:%M")
-            except ValueError:
-                pass
-        note = {"plan": "Waiting for your Claude plan" + back, "memory": "Waiting for memory", "busy": "In line"}.get(
-            why or ""
-        )
+        several = len([a for a in accounts.ready() if accounts.kind(a) == "claude"]) > 1
         for tab in waiting:
-            if tab in starting:
+            if tab["id"] not in held:
                 continue
-            # Near the plan's limit a job not put first waits for the plan, whatever the room.
-            tab["note"] = note if tab in allowed else "Waiting for your Claude plan" + back + " · put it first to start"
+            reason, resets = held[tab["id"]]
+            if reason is None:
+                tab["note"] = "Waiting for memory" if why == "memory" else "In line"
+                continue
+            back = ""
+            if resets:
+                try:
+                    back = " until " + datetime.fromisoformat(resets.replace("Z", "+00:00")).astimezone().strftime(
+                        "%H:%M"
+                    )
+                except ValueError:
+                    pass
+            whose = accounts.pick(ident=self.tab_account(tab))["name"] + " " if several else ""
+            tab["note"] = f"Waiting for your {whose}Claude plan{back}" + (
+                " · put it first to start" if reason == "first" else ""
+            )
         self.tabs.save()
         self.push_tabs()
         return True

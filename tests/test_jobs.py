@@ -55,13 +55,6 @@ class Slots(unittest.TestCase):
         closed = {"week": {"percent": 100, "resets": "w"}}
         self.assertEqual(self.slots(0, 4, closed), (0, "plan", "w"))
 
-    def test_near_the_limit_only_first_jobs_start(self):
-        a, b = {"id": "a", "priority": jobs.NORMAL}, {"id": "b", "priority": jobs.FIRST}
-        self.assertEqual(jobs.may_start([a, b], None), [a, b])
-        self.assertEqual(jobs.may_start([a, b], {"session": {"percent": 50}}), [a, b])
-        self.assertEqual(jobs.may_start([a, b], {"session": {"percent": 95}}), [b])
-        self.assertEqual(jobs.may_start([a], {"week": {"percent": 92}}), [])
-
     def test_recommended_for_the_computer(self):
         self.assertEqual(jobs.recommended_jobs(8, 16000), 4)  # 4 cores, 16 GB
         self.assertEqual(jobs.recommended_jobs(16, 32768), 8)
@@ -296,6 +289,34 @@ class Costs(TempDirCase):
         self.assertEqual([json.loads(x) for x in lines], [{"a": 1}, {"b": 2}])
         with mock.patch.object(jobs, "RUNS_FILE", self.tmp / "missing/dir/jobs.jsonl"):
             jobs.log_run({"c": 3})  # quietly nothing
+
+
+class PickStartsTest(unittest.TestCase):
+    FULL = {"session": {"percent": 100, "resets": "2999-01-01T00:00:00+00:00"}}
+    TIGHT = {"session": {"percent": 95, "resets": "2999-01-01T00:00:00+00:00"}}
+
+    def plan(self, by_acct):
+        return lambda t: (t["acct"], by_acct.get(t["acct"]))
+
+    def test_one_full_plan_holds_back_only_its_own_jobs(self):
+        line = [{"id": "1", "acct": "private"}, {"id": "2", "acct": "work"}, {"id": "3", "acct": "codex"}]
+        starting, held = jobs.pick_starts(line, 5, set(), self.plan({"private": self.FULL}))
+        self.assertEqual([t["id"] for t, _ in starting], ["2", "3"])
+        self.assertEqual(held["1"][0], "plan")
+
+    def test_near_the_limit_only_first_and_one_at_a_time(self):
+        first = {"id": "1", "acct": "work", "priority": jobs.FIRST}
+        normal = {"id": "2", "acct": "work"}
+        starting, held = jobs.pick_starts([first, normal], 5, set(), self.plan({"work": self.TIGHT}))
+        self.assertEqual([t["id"] for t, _ in starting], ["1"])
+        self.assertEqual(held["2"][0], "first")
+        starting, held = jobs.pick_starts([first], 5, {"work"}, self.plan({"work": self.TIGHT}))
+        self.assertEqual((starting, held["1"][0]), ([], "plan"))
+
+    def test_room_still_counts(self):
+        line = [{"id": "1", "acct": "work"}, {"id": "2", "acct": "private"}]
+        starting, held = jobs.pick_starts(line, 1, set(), self.plan({}))
+        self.assertEqual(([t["id"] for t, _ in starting], held), (["1"], {"2": (None, None)}))
 
 
 if __name__ == "__main__":

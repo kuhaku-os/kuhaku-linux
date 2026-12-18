@@ -104,11 +104,31 @@ def slots(running: int, max_jobs: int, limits: dict | None) -> tuple[int, str | 
     return room, why, resets
 
 
-def may_start(waiting: list, limits: dict | None) -> list:
-    """The jobs in the line that may start: near the plan's limit, only those put first."""
-    if plan_room(limits)[0] != "tight":
-        return waiting
-    return [t for t in waiting if t.get("priority", NORMAL) == FIRST]
+def pick_starts(waiting: list, room: int, busy: set, plan_of) -> tuple[list, dict]:
+    """Which waiting jobs start now ([(tab, account)]), and why each other one waits ({tab id: (why, resets)}).
+
+    Each job is held back only by the plan of the account that does it: plan_of(tab) gives
+    (account, its limits, or None for a tool without Claude's plan). One used-up plan never
+    holds back another account's jobs. busy: accounts with a job running now.
+    """
+    starting: list = []
+    held: dict = {}
+    busy = set(busy)
+    for t in waiting:
+        acct, lim = plan_of(t)
+        level, resets = plan_room(lim)
+        if level == "closed":
+            held[t["id"]] = ("plan", resets)
+        elif level == "tight" and t.get("priority", NORMAL) != FIRST:
+            held[t["id"]] = ("first", resets)  # near the limit only what was put first runs
+        elif level == "tight" and acct in busy:
+            held[t["id"]] = ("plan", resets)  # and one at a time
+        elif len(starting) >= room:
+            held[t["id"]] = (None, None)  # waits for memory or room, not for a plan
+        else:
+            starting.append((t, acct))
+            busy.add(acct)
+    return starting, held
 
 
 WHEN = re.compile(r"^(?:at|@)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?[,:]?\s+", re.I)

@@ -971,6 +971,15 @@ class Browser:
         # Looked for often only while a window is awaited; once found, now and then (LESSONS.md, 1).
         waiting = not self.windows["normal"] or (self.expect_private and time.monotonic() - self.expect_private < 30)
         self.look_for_windows(fast=bool(waiting))
+        # The bar can fail to come up (a restart, the window manager missing a beat): then the
+        # page shows with Chromium's toolbar half under Kūhaku's row and no address bar at all.
+        # Whatever the cause, a shown window without its bar gets the bar back here.
+        w = self.windows.get(self.key())
+        if w and not self.fullscreen and not self.resting and not self.quitting and not self.bar.isVisible():
+            report("Mado's bar was missing: shown again")
+            self.bar_parent = 0
+            self.follow(w)
+            self.place()
 
     def look_for_windows(self, fast=True):
         want = 200 if fast else 3000

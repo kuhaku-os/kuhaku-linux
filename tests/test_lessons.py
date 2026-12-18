@@ -73,3 +73,12 @@ class Lessons(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MadoBar(unittest.TestCase):
+    def test_a_missing_bar_is_put_back(self):
+        """Lesson 13: Mado's page once showed with no bar, and nothing looked again."""
+        src = (ROOT / "browser.py").read_text()
+        body = src.split("def find_windows", 1)[1].split("\n    def ", 1)[0]
+        self.assertIn("not self.bar.isVisible()", body)
+        self.assertIn("self.follow(w)", body)

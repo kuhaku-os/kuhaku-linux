@@ -151,3 +151,16 @@ notification; Claude Code's own messages are never the person's words.
 
 Guard: `tests/test_tsukuru_lanes.py` (`Splitting.test_a_helper_in_the_background_ends_by_its_notification`
 and `test_the_cap_follows_settings_room_and_plan`, which holds the brief to the parameter).
+
+## 13. A layout of two windows checks that both are there (2026-12)
+
+Mado placed Chromium's window so its own toolbar hides under Mado's bar, but once the bar failed
+to come up (after a restart, the window placed with the bar's default height and no work area
+yet): the page showed with Chromium's toolbar half under Kūhaku's row and no address bar at all,
+and nothing ever looked again.
+
+Rule: a layout made of two windows checks now and then that both are there, and puts back the
+one that is missing, whatever made it go.
+
+Guard: `browser.py` `find_windows` shows the bar again (and reports it) whenever the shown
+window has none; `tests/test_lessons.py` holds that check in place.

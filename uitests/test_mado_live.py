@@ -92,6 +92,9 @@ class Live(unittest.TestCase):
     def test_ctrl_w_on_the_last_tab_leaves_nothing_for_next_time(self):
         m = self.start(names=("only",))
         self.wait_urls(m, m.pages)
+        # As a person would: once the page is there (a tab just made may not take a close yet).
+        wait_for(lambda: [t["title"] for t in m.state()["normal"]] == ["only"], 10)
+        time.sleep(0.5)
         m.do("closeTab")
         self.assertTrue(wait_for(lambda: m.state()["resting"], 15), "Mado did not close")
         self.assertEqual(m.saved(), [])

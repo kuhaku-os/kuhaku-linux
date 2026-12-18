@@ -66,6 +66,17 @@ class Lessons(unittest.TestCase):
             " with the reason after '  #':\n  " + "\n  ".join(new),
         )
 
+    def test_no_endless_page_animation_on_the_home_screen(self):
+        """Lesson 16: an endless animation is drawn by GTK over the page (kuhaku_dots.py)."""
+        import re
+
+        css = (ROOT / "home" / "home.css").read_text()
+        # Shown only while the microphone listens or records: short and asked for.
+        allowed = {".mic.rec", ".mic.voice.listening"}
+        for rule in re.findall(r"([^{}]+)\{([^{}]*infinite[^{}]*)\}", css):
+            selector = rule[0].strip().splitlines()[-1].strip()
+            self.assertIn(selector, allowed, f"endless page animation on {selector}: draw it in kuhaku_dots.py")
+
     def test_fast_timer_list_has_no_stale_lines(self):
         gone = sorted(allowed() - fast_timers())
         self.assertFalse(gone, "dev/fast-timers.txt lists timers that are no longer there:\n  " + "\n  ".join(gone))

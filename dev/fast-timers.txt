@@ -53,3 +53,4 @@ tegami.py: GLib.timeout_add(600, lambda: self.app.eval("document.querySelector('
 touchkeys.py: tick = GLib.timeout_add(800, self.follow_mode)  # only while a password window is open; removed with it
 tsukuru.py: GLib.timeout_add(900, lambda: self.read(os.environ["TSUKURU_OPEN"]) or False)  # one-shot or bounded
 tsukuru.py: self.inbox_monitor.connect("changed", lambda *_: GLib.timeout_add(150, lambda: self.take_tasks() or False))  # one-shot or bounded
+kuhaku_dots.py: self.timer = GLib.timeout_add(83, self.tick)  # animation frames, only while a dot breathes (12 a second)

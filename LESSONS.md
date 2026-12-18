@@ -191,3 +191,17 @@ piece of code.
 
 Guard: `tests/test_miru.py` (`test_no_unpack_fills_the_disk_or_leaves_files_open_to_others`,
 `test_a_big_tar_is_counted_only_briefly`) and `plan_limits.py`, shared by the home screen and Tsukuru.
+
+## 16. An animation that never stops is drawn where it is cheapest (2026-12)
+
+The breathing dot shown while Claude works was already slowed from 60 to 12 frames a second in the
+page, yet each frame still woke the web engine's processes and X: about 500 wake-ups a second for
+a line 1.5 pixels wide, for as long as Claude worked. The recording dot still had a CSS animation
+that overrode even that and ran at 60.
+
+Rule: an animation that lasts as long as some work does is not drawn by the web page. The page
+lays it out and takes its clicks; GTK draws it over the page (`kuhaku_dots.py`, about 30 wake-ups a
+second). A page animation is only for an entrance or a moment.
+
+Guard: `tests/test_lessons.py` (`test_no_endless_page_animation_on_the_home_screen`) fails on an
+infinite CSS animation in `home/home.css` that is not on the short list of ones shown only briefly.

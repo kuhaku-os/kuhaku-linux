@@ -3,25 +3,47 @@
 const $ = (id) => document.getElementById(id);
 // The pulsing dots breathe at 12 frames a second, not 60: every frame redraws the whole
 // screen, and a CSS animation kept the processor and X busy the whole time Claude worked.
+// In Kūhaku itself (nativeDots, set by kuhaku.py) the page draws no frames at all: its dots
+// turn clear and GTK breathes them over the page (kuhaku_dots.py), told here where they are.
+// While something on the page moves (an entrance animation), the page breathes them itself.
 // Nothing breathing (or the screen hidden under an app): it looks again only twice a second.
+let nativeDots = false, sentDots = '', movingUntil = 0;
 const pulseFrom = performance.now();
-(function breathe() {
-  let shown = false;
+document.addEventListener('animationstart', (e) => {
+  if (getComputedStyle(e.target).animationIterationCount !== 'infinite') movingUntil = performance.now() + 450;
+}, true);
+function breathe(again = true) {
+  let shown = false, paged = false;
+  const rects = [], now = performance.now(), here = nativeDots && now > movingUntil;
   if (!document.hidden) {
-    const o = (0.575 + 0.425 * Math.cos((performance.now() - pulseFrom) / 1400 * 2 * Math.PI)).toFixed(2);
+    const o = (0.575 + 0.425 * Math.cos((now - pulseFrom) / 1400 * 2 * Math.PI)).toFixed(2);
     document.querySelectorAll('span.dot, .rdot, .jobtab i.run').forEach((d) => {
       if (d.offsetParent === null) return;
       shown = true;
-      if (d.style.opacity !== o) d.style.opacity = o;
+      const cs = here && getComputedStyle(d);
+      // A ring (a tab waiting in line) has no fill to draw: the page breathes it itself.
+      if (here && !/^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor)) {
+        const r = d.getBoundingClientRect();
+        if (r.width && r.height) rects.push([+r.x.toFixed(1), +r.y.toFixed(1), +r.width.toFixed(1), +r.height.toFixed(1), parseFloat(cs.borderTopLeftRadius) || 0, cs.backgroundColor]);
+        if (d.style.opacity !== '0') d.style.opacity = '0';
+      } else { paged = true; if (d.style.opacity !== o) d.style.opacity = o; }
     });
   }
-  setTimeout(breathe, shown ? 83 : 500);
-})();
+  if (nativeDots) {
+    const k = JSON.stringify(rects);
+    if (k !== sentDots) { sentDots = k; native({ type: 'dots', dots: rects }); }
+  }
+  if (again) setTimeout(breathe, !shown ? 500 : paged ? 83 : 250);
+}
+// A dot that moves (a scroll of the tabs, a new size) is followed at once, not at the next look.
+window.addEventListener('scroll', () => nativeDots && breathe(false), { capture: true, passive: true });
+window.addEventListener('resize', () => nativeDots && breathe(false));
 const ask = $('ask');
 const native = (msg) => {
   try { window.webkit.messageHandlers.kuhaku.postMessage(JSON.stringify(msg)); }
   catch (e) { if (msg.type === 'ask') setTimeout(() => showAnswer({ question: msg.text, answer: 'Kūhaku is not connected to Claude here.' }), 1200); }
 };
+breathe();
 
 let pendingDraft = '', phase = 'home', hintTimer, history = [], historyAt = 0, showActivity = false, dictation = 'off', showWho = false;
 

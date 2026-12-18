@@ -31,6 +31,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_accounts as accounts
 import jobs
+import kuhaku_dots  # the breathing dots, drawn over the page
 import kuhaku_gtk
 import kuhaku_paste  # pasting from an empty clipboard crashed WebKitGTK 3
 import kuhaku_pick
@@ -151,7 +152,9 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         self.view.load_uri((HERE / "index.html").as_uri())
         self.view.connect("load-changed", self.on_load)
 
-        self.window.add(self.view)
+        # The breathing dots are drawn by GTK over the page (far cheaper than the page redrawing).
+        self.dots = kuhaku_dots.Dots(self.view)
+        self.window.add(self.dots.overlay)
         self.window.connect("destroy", self.quit)
         self.window.connect("key-press-event", self.on_key)
         self.window.connect("focus-in-event", lambda *a: self.js("focusInput()"))
@@ -275,6 +278,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             self.tablet_on = None  # a reloaded page is told again
             self.push_theme()
             self.push_status()
+            self.js("nativeDots = true")
             # Answers survive restarts: the list comes back, and the last one
             # stays on screen unless it was closed.
             answers = self.load_answers()[-300:]
@@ -922,6 +926,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
 
 # What the page may say (window.webkit.messageHandlers.kuhaku), and who listens.
 MESSAGES = {
+    "dots": lambda k, m: k.dots.set(m.get("dots")),
     "ask": lambda k, m: k.ask(m.get("text", ""), voice=bool(m.get("voice"))),
     "voice": lambda k, m: k.voice(m.get("on")),
     "cancel": lambda k, m: k.cancel(m.get("tab")),

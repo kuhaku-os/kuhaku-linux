@@ -912,6 +912,8 @@ class Runner:
         ]
         self.asked[sid] = text
         env = accounts.env(ident=acct["id"])
+        # Claude Code alone stops background helpers 10 minutes after its last words: wait for them.
+        env.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", str(4 * 3600 * 1000))
         self.roots[sid] = str(cwd or root)
         threading.Thread(target=self._run, args=(root, sid, argv, env, acct["id"], cwd), daemon=True).start()
         return sid

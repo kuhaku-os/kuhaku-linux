@@ -56,6 +56,37 @@ window.addActivity = ({ kind, text, tab }) => {
   $('activity').scrollTop = $('activity').scrollHeight;
 };
 
+// Claude's helpers at work: always shown while a tab waits for them, so a quiet tab is never a
+// mystery. Claude's words so far, how many are done, a guess of the time left, and each helper.
+let helpersView = null;
+function drawHelpers() {
+  const box = $('helpers'), v = helpersView;
+  box.replaceChildren();
+  box.hidden = phase !== 'working' || !v || !v.items || !v.items.length;
+  if (box.hidden) return;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  if (v.said) box.append(el('p', 'said', v.said));
+  const done = v.items.filter((h) => h.state === 'done').length, working = v.items.filter((h) => h.state === 'working').length;
+  const sum = [`${done} of ${v.items.length} ${v.items.length === 1 ? 'helper' : 'helpers'} done`];
+  if (working && v.left > 0) sum.push(`about ${v.left} min left`);
+  else if (working && v.left === 0) sum.push('taking longer than usual');
+  if (working && v.said) sum.push('then Claude goes on by itself');
+  box.append(el('p', 'sum', sum.join('  ·  ')));
+  const ul = el('ul');
+  const word = { working: 'working', done: 'done', stopped: 'stopped', failed: 'did not finish' };
+  v.items.forEach((h) => {
+    const li = el('li', h.state);
+    li.append(el('span', 'name', h.name));
+    const meta = [word[h.state] || h.state, `${h.minutes} min`];
+    if (h.steps) meta.push(`${h.steps} ${h.steps === 1 ? 'step' : 'steps'}`);
+    li.append(el('span', 'meta', meta.join(' · ')));
+    if (h.state === 'working' && h.now) li.append(el('span', 'now', h.now));
+    ul.append(li);
+  });
+  box.append(ul);
+}
+window.setHelpers = (v) => { if (v && v.tab && v.tab !== jobs.current) return; helpersView = v; drawHelpers(); };
+
 // Dictation: recorded and transcribed offline by Kūhaku, text lands in the line.
 function setMic(state) {
   dictation = state;
@@ -138,6 +169,8 @@ function show(next, question) {
   $('activity').hidden = next !== 'working' || !showActivity;
   $('tokens').hidden = next !== 'working' || !showActivity || !$('tokens').textContent;
   $('stopRow').hidden = next !== 'working' || !showActivity;
+  if (next !== 'working') helpersView = null;
+  drawHelpers();
   drawTabs();
   if (next === 'working') { $('activity').textContent = ''; $('tokens').textContent = ''; tok = null; }
   if (question !== undefined) { $('askedWorking').textContent = question; linkifyAsked($('askedAnswer'), question); }

@@ -164,3 +164,16 @@ one that is missing, whatever made it go.
 
 Guard: `browser.py` `find_windows` shows the bar again (and reports it) whenever the shown
 window has none; `tests/test_lessons.py` holds that check in place.
+
+## 14. Helpers outlive Claude's last words, and are seen meanwhile (2026-12)
+
+Claude set six helpers to work in the background and said "when they finish, I'll merge
+everything". The tab then showed only its pulsing dot. Claude Code in print mode stops background
+tasks still running 10 minutes after the last turn, so all six were stopped unseen, and the
+promise to go on never came true.
+
+Rule: whoever runs Claude Code for a job lets it wait for its background helpers
+(`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`, four hours here), and a tab that waits shows what it
+waits for: Claude's words so far, each helper, and a guess of the time left.
+
+Guard: `tests/test_lessons.py` (`HelpersOutliveTheTurn`) and `tests/test_system.py` (`Helpers`).

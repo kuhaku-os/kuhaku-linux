@@ -354,6 +354,17 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .limit .top span:last-child { color:var(--muted); font-size:12px; }
 .limit .meter { margin-top:9px; }
 .activity li:last-child { color:var(--fg); }
+/* Helpers at work: Claude's words so far, then one quiet line per helper. */
+.helpers { margin:-32px 0 0 23px; max-width:760px; animation:rise .35s cubic-bezier(.2,.7,.2,1) both; }
+.helpers .said { margin:0 0 18px; font-size:17px; line-height:1.55; font-weight:300; color:var(--fg);
+                 max-height:24vh; overflow-y:auto; scrollbar-width:none; white-space:pre-line; }
+.helpers .sum { margin:0 0 12px; font-size:13px; font-weight:300; color:var(--muted); letter-spacing:.02em;
+                font-variant-numeric:tabular-nums; }
+.helpers ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }
+.helpers li { display:flex; flex-wrap:wrap; column-gap:14px; font-size:15px; line-height:1.45; font-weight:300; }
+.helpers li .meta { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.helpers li .now { flex-basis:100%; color:var(--muted); font-size:13px; font-style:italic; overflow-wrap:anywhere; }
+.helpers li.done .name, .helpers li.stopped .name, .helpers li.failed .name { color:var(--muted); }
 
 .mic { width:36px; height:36px; margin:0 -8px 0 4px; padding:0; border:0; background:none; cursor:pointer; outline:none;
        color:var(--muted); opacity:.55; transition:opacity .2s, color .2s; flex-shrink:0; align-self:flex-start;

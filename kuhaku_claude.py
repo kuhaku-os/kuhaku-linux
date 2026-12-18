@@ -26,9 +26,9 @@ import jobs
 import keepawake
 import kuhaku_cap
 from kuhaku_base import Home
-from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, SYSTEM_PROMPT, VOICE_PROMPT
+from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, STATE_DIR, SYSTEM_PROMPT, VOICE_PROMPT
 from kuhaku_log import report
-from kuhaku_system import describe, note_limits, opened, plan_limits
+from kuhaku_system import describe, helper_times, note_limits, opened, plan_limits, track_helpers
 
 SIGNED_OUT = (
     "Failed to authenticate",
@@ -40,6 +40,25 @@ SIGNED_OUT = (
     "not logged in",
     "Please run /login",
 )
+# How long Claude's helpers took before (seconds, the last 40): the guess of time left comes from it.
+HELPER_TIMES = STATE_DIR / "helper-times.json"
+# Claude Code alone stops helpers still working 10 minutes after Claude's last words; a tab waits
+# for them (up to four hours) and shows them meanwhile, so "when they finish, I'll…" comes true.
+BG_WAIT_MS = str(4 * 3600 * 1000)
+
+
+def past_helper_times():
+    try:
+        return [float(x) for x in json.loads(HELPER_TIMES.read_text())][-40:]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def note_helper_time(seconds):
+    try:
+        HELPER_TIMES.write_text(json.dumps((past_helper_times() + [round(seconds)])[-40:]))
+    except OSError:
+        report()
 
 
 def signed_out(text):
@@ -344,6 +363,7 @@ class ClaudeJobs(Home):
                 "question": tab.get("question", ""),
                 "activity": live.get("activity", []),
                 "tokens": live.get("tokens"),
+                "helpers": self.helpers_view(tab["id"]) if live.get("helpers") else None,
                 "answer": tab.get("answer"),
                 "draft": tab.get("draft", ""),
                 "next": tab.get("next", ""),
@@ -405,10 +425,12 @@ class ClaudeJobs(Home):
         env = accounts.env(ident=acct)
         env.update(home_ai.ENV.get(kind, {}))
         env["PATH"] = f"{HOME}/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
+        env.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", BG_WAIT_MS)
         result, error, session_id, lost = None, None, None, False
         keepawake.hold()  # no idle sleep while Claude works; released when the answer is in
         tokens: dict[str, Any] = {"context": 0, "out": {}, "steps": 0}
         live = self.live.setdefault(tab_id, {"activity": [], "tokens": None})
+        live["past"] = past_helper_times()
         threading.Thread(target=lambda: GLib.idle_add(self.send, "setLimits", plan_limits(acct)), daemon=True).start()
         tab = self.tabs.get(tab_id) or {}
         run = {
@@ -541,6 +563,13 @@ class ClaudeJobs(Home):
         for thing in opened(ev):
             if thing not in live.setdefault("opened", []):
                 live["opened"] = (live["opened"] + [thing])[-4:]
+        helpers = live.setdefault("helpers", {})
+        if track_helpers(ev, helpers):
+            if ev.get("subtype") == "task_notification":
+                h = helpers[ev["task_id"]]
+                if h["state"] == "done" and h["background"]:
+                    note_helper_time(h["t1"] - h["t0"])
+            GLib.idle_add(self.send, "setHelpers", self.helpers_view(tab_id))
         for step in describe(ev):
             live["activity"] = (live["activity"] + [step])[-200:]
             GLib.idle_add(self.send, "addActivity", dict(step, tab=tab_id))
@@ -579,6 +608,9 @@ class ClaudeJobs(Home):
                 said = None
             if said and said != result:
                 result = said if not result else result + "\n\n" + said
+            if said and any(h["state"] == "working" for h in helpers.values()):
+                live["said"] = result  # Claude's words so far, shown while its helpers work on
+                GLib.idle_add(self.send, "setHelpers", self.helpers_view(tab_id))
             u = ev.get("usage") or {}
             run.update(
                 cost=ev.get("total_cost_usd"),
@@ -593,6 +625,12 @@ class ClaudeJobs(Home):
                 },
             )
         return session_id, result, error, lost
+
+    def helpers_view(self, tab_id):
+        """What a tab's helpers are doing, for the home screen: each, and the minutes left."""
+        live = self.live.get(tab_id) or {}
+        view = helper_times(live.get("helpers") or {}, live.get("past") or [])
+        return dict(view, tab=tab_id, said=live.get("said") or "")
 
     def sign_in_again(self, ident, tab_id=None, force=False):
         """Claude said it is not signed in: its sign-in window, once (not one per waiting tab);

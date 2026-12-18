@@ -103,7 +103,7 @@ window.setTabs = (j) => {
   drawTabs(); drawHist();
 };
 // Each tab keeps its own view, its own typed text and its own prepared next message.
-window.restoreTab = ({ id, status, question, activity, tokens, answer, draft, next }) => {
+window.restoreTab = ({ id, status, question, activity, tokens, helpers, answer, draft, next }) => {
   if (id) jobs.current = id;
   clearTimeout(draftT); drawHist();
   const busy = status === 'running' || status === 'queued';
@@ -113,6 +113,7 @@ window.restoreTab = ({ id, status, question, activity, tokens, answer, draft, ne
     show('working', question);
     (activity || []).forEach((a) => addActivity(a));
     if (tokens) setTokens(tokens);
+    helpersView = helpers || null; drawHelpers();
   } else if (answer) { answerAt = answers.findIndex((a) => a.time === answer.time && a.question === answer.question); renderAnswer(answer, true); }
   else show('home');
   ask.value = draft || ''; grow();

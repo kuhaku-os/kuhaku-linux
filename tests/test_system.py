@@ -545,6 +545,42 @@ class Describe(unittest.TestCase):
         self.assertEqual(ks.describe({"type": "assistant"}), [])
 
 
+class Helpers(unittest.TestCase):
+    def test_helpers_are_followed_and_time_left_is_guessed(self):
+        h = {}
+        start = {
+            "type": "system",
+            "subtype": "task_started",
+            "task_id": "a",
+            "task_type": "local_agent",
+            "description": "Icons",
+            "is_backgrounded": True,
+            "spawn_depth": 1,
+        }
+        self.assertTrue(ks.track_helpers(start, h, now=0))
+        self.assertTrue(ks.track_helpers(dict(start, task_id="b", description="Speed"), h, now=0))
+        # Their own helpers and background commands are not shown.
+        self.assertFalse(ks.track_helpers(dict(start, task_id="c", spawn_depth=2), h, now=0))
+        self.assertFalse(ks.track_helpers(dict(start, task_id="d", task_type="local_bash"), h, now=0))
+        prog = {
+            "type": "system",
+            "subtype": "task_progress",
+            "task_id": "a",
+            "description": "Running tests",
+            "usage": {"tool_uses": 7},
+        }
+        self.assertTrue(ks.track_helpers(prog, h, now=60))
+        self.assertEqual((h["a"]["steps"], h["a"]["now"]), (7, "Running tests"))
+        done = {"type": "system", "subtype": "task_notification", "task_id": "a", "status": "completed"}
+        self.assertTrue(ks.track_helpers(done, h, now=600))
+        view = ks.helper_times(h, [1200, 1800], now=900)
+        self.assertEqual([x["state"] for x in view["items"]], ["done", "working"])
+        self.assertEqual(view["items"][0]["minutes"], 10)
+        self.assertEqual(view["left"], 5)  # typical 1200 s (of 600, 1200, 1800), 900 s gone
+        self.assertEqual(ks.helper_times(h, [], now=5000)["left"], 0)  # longer than usual
+        self.assertIsNone(ks.helper_times({"b": h["b"]}, [], now=900)["left"])  # nothing to go by
+
+
 class Limits(TempDirCase):
     def setUp(self):
         super().setUp()

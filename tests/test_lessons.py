@@ -82,3 +82,10 @@ class MadoBar(unittest.TestCase):
         body = src.split("def find_windows", 1)[1].split("\n    def ", 1)[0]
         self.assertIn("not self.bar.isVisible()", body)
         self.assertIn("self.follow(w)", body)
+
+
+class HelpersOutliveTheTurn(unittest.TestCase):
+    def test_claude_code_waits_for_background_helpers(self):
+        """Lesson 14: six helpers were stopped 10 minutes after Claude's last words, unseen."""
+        for f in ("kuhaku_claude.py", "tsukuru_chat.py"):
+            self.assertIn("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", (ROOT / f).read_text(), f)

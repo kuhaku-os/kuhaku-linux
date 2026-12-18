@@ -1094,6 +1094,67 @@ def describe(ev):
     return steps
 
 
+def track_helpers(ev, helpers, now=None):
+    """Keep `helpers` ({task_id: helper}) up to date from one stream-json event: the helpers Claude
+    itself set to work (not their own helpers, nor background commands). True when one changed."""
+    if ev.get("type") != "system" or ev.get("owned_by_subagent") or (ev.get("spawn_depth") or 1) > 1:
+        return False
+    sub, tid = ev.get("subtype"), ev.get("task_id")
+    now = time.time() if now is None else now
+    if sub == "task_started":
+        if ev.get("task_type") != "local_agent":
+            return False
+        helpers[tid] = {
+            "name": short(ev.get("description"), 80),
+            "state": "working",
+            "t0": now,
+            "t1": None,
+            "steps": 0,
+            "now": "",
+            "background": bool(ev.get("is_backgrounded")),
+        }
+        return True
+    h = helpers.get(tid)
+    if not h:
+        return False
+    if sub == "task_progress":
+        u = ev.get("usage") or {}
+        h["steps"] = u.get("tool_uses") or h["steps"]
+        h["now"] = short(ev.get("description"), 90)
+        if h["state"] != "done":
+            h["state"] = "working"
+        return True
+    if sub == "task_notification":
+        h["state"] = {"completed": "done", "stopped": "stopped"}.get(ev.get("status"), "failed")
+        h["t1"], h["now"] = now, ""
+        return True
+    return False
+
+
+def helper_times(helpers, past, now=None):
+    """The helpers as the home screen shows them, and a guess of the minutes left: how long helpers
+    took before (`past`, seconds of finished ones) less how long the slowest still working has run.
+    None when there is nothing to go by; 0 when they are taking longer than usual."""
+    now = time.time() if now is None else now
+    items = [
+        dict(
+            name=h["name"],
+            state=h["state"],
+            steps=h["steps"],
+            now=h["now"],
+            minutes=round(((h["t1"] or now) - h["t0"]) / 60),
+        )
+        for h in helpers.values()
+    ]
+    working = [h for h in helpers.values() if h["state"] == "working"]
+    done = sorted([h["t1"] - h["t0"] for h in helpers.values() if h["state"] == "done"] + list(past))
+    left = None
+    if working and done:
+        typical = done[len(done) // 2]
+        left = max(0, round((typical - max(now - h["t0"] for h in working)) / 60))
+    return {"items": items, "left": left}
+
+
 # Commands that put something on screen: the words after them are what was opened.
 OPENERS = {"mado", "miru", "tegami", "tsukuru", "kansei", "kiroku", "eiga", "xdg-open"}
 

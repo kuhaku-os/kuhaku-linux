@@ -327,6 +327,8 @@ def running():
         if not d.name.isdigit():
             continue
         try:
+            if d.stat().st_uid != os.getuid():
+                continue  # another person's: never adopted, never driven
             # Chromium rewrites its own title: the arguments may be one line with spaces.
             line = (d / "cmdline").read_bytes().replace(b"\0", b" ")
         except OSError:

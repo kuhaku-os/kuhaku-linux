@@ -177,3 +177,17 @@ Rule: whoever runs Claude Code for a job lets it wait for its background helpers
 waits for: Claude's words so far, each helper, and a guess of the time left.
 
 Guard: `tests/test_lessons.py` (`HelpersOutliveTheTurn`) and `tests/test_system.py` (`Helpers`).
+
+## 15. What comes from outside is not trusted as it says (2026-12)
+
+A review before 0.7.0 found the same kind of fault in four places: an archive's own file modes
+and sizes were used as they were (a world-writable file, an unpack that could fill the disk), the
+phone page took clips with no limit, Mado would adopt any process that looked like its Chromium,
+and plan limits were kept by two copies of the same code, each hiding a failed write.
+
+Rule: sizes, modes and owners from outside are checked before use; a server that receives files
+leaves the disk room; a process is adopted only when it is this user's; one thing is kept by one
+piece of code.
+
+Guard: `tests/test_miru.py` (`test_no_unpack_fills_the_disk_or_leaves_files_open_to_others`,
+`test_a_big_tar_is_counted_only_briefly`) and `plan_limits.py`, shared by the home screen and Tsukuru.

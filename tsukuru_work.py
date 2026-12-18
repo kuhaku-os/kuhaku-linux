@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import kuhaku_cap
+import plan_limits as plan_limits_store
 
 HOME = Path.home()
 COMMENTS = HOME / ".local" / "state" / "kuhaku" / "mado-comments.json"
@@ -136,7 +137,7 @@ def comments_prompt(notes, path=COMMENTS):
 
 def limits_file(acct):
     """Where one Claude account's limits are kept: each account has its own plan, so its own numbers."""
-    return LIMITS.with_name(f"plan-limits-{re.sub(r'[^A-Za-z0-9_-]', '-', acct)}.json")
+    return plan_limits_store.file_for(LIMITS, acct)
 
 
 def all_limits(accts, home=None):
@@ -150,37 +151,17 @@ def all_limits(accts, home=None):
     return out
 
 
-def limits(path=LIMITS):
+def limits(path=None):
     """The plan's session and weekly use, as Claude Code last reported it."""
-    try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
+    return plan_limits_store.read(path or LIMITS)
 
 
-def note_limits(info, path=LIMITS):
+def note_limits(info, path=None):
     """Keep the limits from Claude Code's rate_limit_event, in the file Kūhaku's home screen reads too."""
-    names = {"five_hour": "session", "seven_day": "week", "seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}
-    out = dict(limits(path) or {})
-    from datetime import UTC, datetime
-
-    for key, w in ((info or {}).get("unifiedWindows") or {}).items():
-        if key in names and isinstance(w, dict) and w.get("utilization") is not None:
-            at = w.get("resetsAt")
-            u = w["utilization"]
-            out[names[key]] = {
-                "percent": u * 100 if u <= 1 else u,
-                "resets": datetime.fromtimestamp(at, UTC).isoformat() if at else None,
-            }
-    if not out:
-        return None
-    try:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        tmp = Path(path).with_suffix(".tmp")
-        tmp.write_text(json.dumps(out))
-        os.replace(tmp, path)
-    except OSError:
-        pass
+    path = path or LIMITS
+    out = plan_limits_store.merge(limits(path), info)
+    if out:
+        plan_limits_store.write(path, out)
     return out
 
 

@@ -388,7 +388,7 @@ class Archives(TempDirCase):
             f.writestr("sub/b.txt", "b")
             f.writestr("__MACOSX/._a.txt", "junk")
         self.assertTrue(miru_files.is_archive(z))
-        names, count, size = miru_files.archive_list(z)
+        names, count, size, whole = miru_files.archive_list(z)
         self.assertEqual(count, 3)
         made = miru_files.unpack(z, self.tmp, self.unique)
         self.assertEqual(made, self.tmp / "pack")
@@ -430,6 +430,35 @@ class Archives(TempDirCase):
         g = self.tmp / "log.txt.gz"
         g.write_bytes(gzip.compress(b"hello"))
         self.assertEqual(miru_files.unpack(g, self.tmp, self.unique).read_text(), "hello")
+
+    def test_no_unpack_fills_the_disk_or_leaves_files_open_to_others(self):
+        # Lesson: an archive's own sizes and modes are not to be trusted as they are.
+        from unittest import mock
+
+        z = self.tmp / "big.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            info = zipfile.ZipInfo("open.sh")
+            info.external_attr = 0o777 << 16
+            f.writestr(info, "x")
+        made = miru_files.unpack(z, self.tmp, self.unique)
+        self.assertEqual(made.stat().st_mode & 0o022, 0)
+        made.unlink()
+        before = set(self.tmp.iterdir())
+        with mock.patch.object(miru_files, "ROOM", 1 << 62), self.assertRaises(OSError):
+            miru_files.unpack(z, self.tmp, self.unique)
+        self.assertEqual(set(self.tmp.iterdir()), before)
+
+    def test_a_big_tar_is_counted_only_briefly(self):
+        import tarfile
+
+        t = self.tmp / "many.tar.gz"
+        with tarfile.open(t, "w:gz") as f:
+            for i in range(50):
+                info = tarfile.TarInfo(f"f{i}")
+                f.addfile(info)
+        names, count, size, whole = miru_files.archive_list(t, limit=10, budget=-1)
+        self.assertFalse(whole)
+        self.assertEqual((len(names), count), (1, 1))
 
     def test_a_broken_archive_leaves_nothing(self):
         z = self.tmp / "broken.zip"

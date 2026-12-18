@@ -360,7 +360,7 @@ function show(it) {
   } else if (it.kind === 'archive') {
     const many = it.files > it.names.length ? `<div class="note">and ${(it.files - it.names.length).toLocaleString()} more</div>` : '';
     st.innerHTML = `<div class="archive"><div class="other"><div class="big">${esc(it.name)}</div>
-      <div class="sub">${esc(it.error || [it.files === 1 ? '1 file' : it.files.toLocaleString() + ' files', it.unpacked && it.unpacked + ' unpacked'].filter(Boolean).join('  ·  '))}</div>
+      <div class="sub">${esc(it.error || [(it.atLeast ? 'at least ' : '') + (it.files === 1 ? '1 file' : it.files.toLocaleString() + ' files'), it.unpacked && (it.atLeast ? 'over ' : '') + it.unpacked + ' unpacked'].filter(Boolean).join('  ·  '))}</div>
       ${it.error ? '' : '<button id="unpack">Unpack here</button>'}</div>
       <pre>${it.names.map((n) => `<span class="l">${esc(n)}</span>`).join('')}</pre>${many}</div>`;
     if ($('unpack')) $('unpack').onclick = () => send({ type: 'unpack' });

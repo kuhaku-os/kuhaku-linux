@@ -587,9 +587,6 @@ class Limits(TempDirCase):
         p = mock.patch.object(ks, "LIMITS_FILE", self.tmp / "plan-limits.json")
         p.start()
         self.addCleanup(p.stop)
-        p = mock.patch.object(ks, "_limits_cache", [0, None])
-        p.start()
-        self.addCleanup(p.stop)
         p = mock.patch.object(ks, "_home_id", lambda: "work")
         p.start()
         self.addCleanup(p.stop)
@@ -621,7 +618,6 @@ class Limits(TempDirCase):
         self.assertEqual(set(out), {"session", "week"})
         self.assertEqual(json.loads((self.tmp / "plan-limits.json").read_text()), out)
         self.assertEqual(json.loads((self.tmp / "plan-limits-work.json").read_text()), out)
-        ks._limits_cache[:] = [0, None]
         self.assertEqual(ks.plan_limits(), out)  # after a restart, from the file
 
     def test_nothing_to_note(self):

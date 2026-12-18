@@ -564,8 +564,9 @@ class Miru:
         elif is_archive(path):
             kind = item["kind"] = "archive"
             try:
-                names, count, unpacked = archive_list(path)
+                names, count, unpacked, whole = archive_list(path)
                 item["names"], item["files"], item["unpacked"] = names, count, human_size(unpacked) if unpacked else ""
+                item["atLeast"] = not whole
             except Exception as e:
                 item["names"], item["files"], item["error"] = [], 0, f"It cannot be read: {e}"[:140]
         elif kind == "image" and mime not in WEB_IMAGES:

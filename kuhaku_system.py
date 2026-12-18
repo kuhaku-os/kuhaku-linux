@@ -13,9 +13,8 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 import gi
@@ -25,6 +24,7 @@ from gi.repository import Gtk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_accounts as accounts
+import plan_limits as plan_limits_store
 from kuhaku_log import report
 
 HERE = Path(__file__).resolve().parent
@@ -524,15 +524,12 @@ def daily_tokens():
     return days
 
 
-_limits_cache: list = [0.0, None]  # [when asked, the numbers of the account in use]
-_limits_lock = threading.Lock()
-_limits_wait = [0]  # no new asks before this time (after a failure or rate limit)
 LIMITS_FILE = STATE_DIR / "plan-limits.json"  # the account in use (Tsukuru reads it too)
 
 
 def limits_file(acct):
     """Each Claude account has its own plan, so its own numbers (the same file Tsukuru keeps)."""
-    return LIMITS_FILE.with_name(f"plan-limits-{re.sub(r'[^A-Za-z0-9_-]', '-', acct)}.json")
+    return plan_limits_store.file_for(LIMITS_FILE, acct)
 
 
 def _home_id():
@@ -545,21 +542,9 @@ def _home_id():
 
 def plan_limits(acct=None):
     """Session and weekly limits of one account's Claude plan (the home screen's when none is
-    named), as Claude Code itself last reported them (its rate_limit_event while working).
-    Kūhaku never reads or uses the Claude sign-in. One account's used-up plan never holds back another."""
+    named), as Claude Code itself last reported them. One account's used-up plan never holds back another."""
     acct = acct or _home_id()
-    if not acct:
-        return None
-    try:
-        out = json.loads(limits_file(acct).read_text())
-    except FileNotFoundError:
-        out = None
-    except Exception:
-        report()
-        out = None
-    if acct == _home_id():
-        _limits_cache[:] = [time.time(), out]
-    return out
+    return plan_limits_store.read(limits_file(acct)) if acct else None
 
 
 def note_limits(info, acct=None):
@@ -567,28 +552,11 @@ def note_limits(info, acct=None):
     acct = acct or _home_id()
     if not acct:
         return None
-    names = {"five_hour": "session", "seven_day": "week", "seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}
-    out = dict(plan_limits(acct) or {})
-    for key, w in ((info or {}).get("unifiedWindows") or {}).items():
-        if key in names and w.get("utilization") is not None:
-            at = w.get("resetsAt")
-            out[names[key]] = {
-                "percent": w["utilization"] * 100 if w["utilization"] <= 1 else w["utilization"],
-                "resets": datetime.fromtimestamp(at, UTC).isoformat() if at else None,
-            }
-    if not out:
-        return None
-    files = [limits_file(acct)]
-    if acct == _home_id():
-        _limits_cache[:] = [time.time(), out]
-        files.append(LIMITS_FILE)
-    for f in files:
-        try:
-            tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps(out))
-            os.replace(tmp, f)
-        except OSError:
-            pass
+    out = plan_limits_store.merge(plan_limits(acct), info)
+    if out:
+        plan_limits_store.write(limits_file(acct), out)
+        if acct == _home_id():
+            plan_limits_store.write(LIMITS_FILE, out)
     return out
 
 

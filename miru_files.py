@@ -501,22 +501,52 @@ def is_archive(path):
         return False
 
 
-def archive_list(path, limit=300):
-    """What is inside: (names (at most limit), how many files, their unpacked size)."""
+def archive_list(path, limit=300, budget=1.0):
+    """What is inside: (names (at most limit), how many files, their unpacked size, all counted).
+    A compressed tar must be unpacked to be counted, so counting stops after budget seconds: a
+    look at a big one stays quick, and says "at least" (all counted is then False)."""
     import tarfile
     import zipfile
 
     path = Path(path)
     low = path.name.lower()
     if low.endswith(tuple(SINGLES)) and not low.endswith(ARCHIVES):
-        return [archive_stem(path)], 1, 0
+        return [archive_stem(path)], 1, 0, True
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
             infos = [i for i in z.infolist() if not i.is_dir()]
-            return [i.filename for i in infos[:limit]], len(infos), sum(i.file_size for i in infos)
+            return [i.filename for i in infos[:limit]], len(infos), sum(i.file_size for i in infos), True
+    names: list[str] = []
+    count, size, end = 0, 0, time.monotonic() + budget
     with tarfile.open(path) as t:
-        members = [m for m in t.getmembers() if not m.isdir()]
-        return [m.name for m in members[:limit]], len(members), sum(m.size for m in members)
+        for m in t:
+            if not m.isdir():
+                count, size = count + 1, size + m.size
+                if len(names) < limit:
+                    names.append(m.name)
+            if time.monotonic() > end:
+                return names, count, size, False
+    return names, count, size, True
+
+
+ROOM = 1 << 30  # an unpack always leaves this much of the disk free
+
+
+def room_for(folder, size):
+    """Refuse an unpack that would fill the disk (a small archive can hold a huge file)."""
+    free = shutil.disk_usage(folder).free - ROOM
+    if size > free:
+        raise OSError(f"it needs {size >> 20:,} MB and the disk has {max(free, 0) >> 20:,} MB to spare")
+
+
+def copy_capped(src, out, folder):
+    """Copy a single compressed file out, stopping before the disk is full."""
+    left = shutil.disk_usage(folder).free - ROOM
+    while chunk := src.read(1 << 20):
+        left -= len(chunk)
+        if left < 0:
+            raise OSError("it would fill the disk")
+        out.write(chunk)
 
 
 def unpack(path, folder, unique):
@@ -537,7 +567,7 @@ def unpack(path, folder, unique):
         try:
             opener: Any = {"gzip": gzip.open, "bz2": bz2.open, "lzma": lzma.open}[how]
             with opener(path, "rb") as src, open(dst, "xb") as out:
-                shutil.copyfileobj(src, out, 1 << 20)
+                copy_capped(src, out, folder)
         except BaseException:
             dst.unlink(missing_ok=True)
             raise
@@ -548,6 +578,7 @@ def unpack(path, folder, unique):
     try:
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as z:
+                room_for(folder, sum(i.file_size for i in z.infolist()))  # extract() never writes more than this
                 for info in z.infolist():
                     if info.flag_bits & 0x1:
                         raise PermissionError("it is locked with a password")
@@ -561,9 +592,10 @@ def unpack(path, folder, unique):
                     made = Path(z.extract(info, work))  # extract() keeps ".." and "/" names inside
                     mode = (info.external_attr >> 16) & 0o777
                     if mode and not info.is_dir():
-                        made.chmod(mode | 0o600)
+                        made.chmod(mode & 0o755 | 0o600)  # never writable by others
         else:
             with tarfile.open(path) as t:
+                room_for(folder, sum(m.size for m in t.getmembers()))
                 t.extractall(work, filter="data")  # "data": nothing outside, no devices, no setuid
         top = [p for p in work.iterdir() if p.name != "__MACOSX"]
         if len(top) == 1:

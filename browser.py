@@ -1286,7 +1286,7 @@ class Browser:
         """An address being typed: its name is looked up now, so Enter goes straight to the site
         (the computer's resolver keeps the answer for Chromium, as its own address bar does)."""
         host = host_to_warm(text)
-        if not host or host == self.warmed:
+        if self.mode == "private" or not host or host == self.warmed:
             return
         self.warmed = host
 

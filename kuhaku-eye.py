@@ -19,6 +19,7 @@ in Eiga, then sends that clip here (~/.local/state/kuhaku/eye/clips). The first 
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -33,6 +34,9 @@ PORT = 8770
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "eye" / "index.html"
 FILM_PAGE = HERE / "eye" / "film.html"
+# The filming pages exist only where Eiga is installed: no Eiga, nothing to receive clips.
+FILMING = (HERE / "eiga.py").exists()
+ROOM = 1 << 30  # a clip is refused when it would leave less than this free on the disk
 STATE = Path.home() / ".local/state/kuhaku/eye"
 PICTURE = STATE / "latest.jpg"
 PASS = STATE / "ask.pass"  # lets only this computer's user ask for a picture
@@ -90,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path.startswith("/film") and not FILMING:
+            path = "/not-here"
         if path in ("/", "/index.html"):
             self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         elif path == "/wait":
@@ -110,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path.startswith("/film") and not FILMING:
+            path = "/not-here"
         if path == "/picture":
             self.picture()
         elif path == "/ask":
@@ -250,6 +258,9 @@ class Handler(BaseHTTPRequestHandler):
             self.json(400, {"error": "a video, please"})
             return
         CLIPS.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(CLIPS).free - size < ROOM:
+            self.json(507, {"error": "the computer's disk is too full for this clip"})
+            return
         ext = ".mp4" if "mp4" in kind else ".mov" if "quicktime" in kind else ".webm"
         name = time.strftime("iPhone %Y-%m-%d %H%M%S") + ext
         part = CLIPS / (name + ".part")

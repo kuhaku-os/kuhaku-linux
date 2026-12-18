@@ -160,3 +160,13 @@ class Package(unittest.TestCase):
                 pkg = f"lib{name.lower()}{'-' if name[-1].isdigit() else ''}{so}"
                 with self.subTest(file=f.name, library=pkg):
                     self.assertIn(pkg, depends)
+
+
+class UnreleasedApps(unittest.TestCase):
+    """Eiga is in the repository but not released: the package must leave it out until it is."""
+
+    def test_package_leaves_eiga_out(self):
+        build = (ROOT / "os" / "build-deb.sh").read_text(encoding="utf-8")
+        self.assertIn("--exclude '/eiga*.py'", build)
+        self.assertIn("--exclude '/eiga'", build)
+        self.assertIn("-name 'eiga.*'", build)

@@ -16,7 +16,9 @@ sed "s/@VERSION@/$VERSION/" package/DEBIAN/control.in > "$STAGE/DEBIAN/control"
 # The app, without what belongs to one person (browser data, dictation venv, old archives).
 mkdir -p "$STAGE/usr/share/kuhaku/app"
 rsync -a --exclude .git --exclude /os --exclude venv --exclude browser-data --exclude archive --exclude backup \
-  --exclude __pycache__ --exclude /models --exclude /face --exclude 'system/home' --exclude 'system/packages' --exclude mado-chromium --exclude VISION-jobs.md --exclude mac "$SRC/" "$STAGE/usr/share/kuhaku/app/"
+  --exclude __pycache__ --exclude /models --exclude /face --exclude 'system/home' --exclude 'system/packages' --exclude mado-chromium --exclude VISION-jobs.md --exclude mac \
+  --exclude '/eiga' --exclude '/eiga*.py' --exclude '/tests/test_eiga.py' "$SRC/" "$STAGE/usr/share/kuhaku/app/"
+# Eiga (the film app) is not released yet: it stays in the repository but out of the package.
 # Home pieces every user gets: launchers, app entries, icons, theme, file defaults.
 mkdir -p "$STAGE/usr/share/kuhaku/home"
 cp -a "$SRC/system/home/." "$STAGE/usr/share/kuhaku/home/"
@@ -28,6 +30,8 @@ rm -rf "$STAGE/usr/share/kuhaku/home/.claude" "$STAGE/usr/share/kuhaku/home/src"
 rm -f "$STAGE/usr/share/kuhaku/home/.local/share/applications/com.anthropic.Claude.desktop" \
       "$STAGE/usr/share/kuhaku/home/.local/share/applications/claude-code-url-handler.desktop" \
       "$STAGE/usr/share/kuhaku/home/.local/share/applications/mimeinfo.cache"
+# Eiga's launcher, app entry and icons wait for its release too.
+find "$STAGE/usr/share/kuhaku" \( -name 'eiga' -o -name 'eiga.*' \) -prune -exec rm -rf {} +
 # Everything readable by every user (a file only its owner could read once broke the first start).
 chmod -R u+rwX,go+rX,go-w "$STAGE/usr" "$STAGE/etc"
 # Nothing from Mint: the login look must not lean on Mint's theme or icons.

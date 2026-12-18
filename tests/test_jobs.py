@@ -26,6 +26,10 @@ class PlanRoom(unittest.TestCase):
             ("closed", "w"),
         )
         self.assertEqual(jobs.plan_room({"session": {"percent": None}, "week": None}), ("open", None))
+        # A window whose reset has passed is empty again, though nothing new was heard since.
+        past, future = "2020-01-01T00:00:00+00:00", "2999-01-01T00:00:00+00:00"
+        self.assertEqual(jobs.plan_room({"session": {"percent": 100, "resets": past}}), ("open", None))
+        self.assertEqual(jobs.plan_room({"session": {"percent": 100, "resets": future}}), ("closed", future))
 
 
 class Slots(unittest.TestCase):

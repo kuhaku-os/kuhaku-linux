@@ -33,10 +33,22 @@ def mem_available_mb() -> int:
     return 4096
 
 
+def _current(window: dict | None) -> dict:
+    """A limit window as it is now: once its reset time has passed it is empty again, whatever was last heard."""
+    window = window or {}
+    try:
+        at = datetime.fromisoformat(str(window.get("resets")).replace("Z", "+00:00"))
+        if at.tzinfo and at.timestamp() <= time.time():
+            return {}
+    except ValueError:
+        pass
+    return window
+
+
 def plan_room(limits: dict | None) -> tuple[str, str | None]:
     """(level, resets, an ISO time): "open", "tight" (only first jobs, one at a time) or "closed" until resets."""
-    s = (limits or {}).get("session") or {}
-    w = (limits or {}).get("week") or {}
+    s = _current((limits or {}).get("session"))
+    w = _current((limits or {}).get("week"))
     worst = max(s.get("percent") or 0, w.get("percent") or 0)
     resets = (w if (w.get("percent") or 0) >= (s.get("percent") or 0) else s).get("resets")
     if worst >= 99:

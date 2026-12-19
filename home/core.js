@@ -47,7 +47,16 @@ breathe();
 
 let pendingDraft = '', phase = 'home', hintTimer, history = [], historyAt = 0, showActivity = false, dictation = 'off', showWho = false;
 
-function grow() { ask.style.height = 'auto'; ask.style.height = ask.scrollHeight + 'px'; if (typeof place === 'function') place(); }
+// Growing the line measures it at height auto for a moment: the page around it shrinks, and a
+// scrolled answer above would lose its place. Every scrolled box keeps its place across it.
+function grow() {
+  const boxes = ['answerText', 'answerChat', 'answerList'].map($).filter((b) => b && b.scrollTop);
+  const kept = boxes.map((b) => b.scrollTop), root = document.scrollingElement, top = root.scrollTop;
+  ask.style.height = 'auto'; ask.style.height = ask.scrollHeight + 'px';
+  if (typeof place === 'function') place();
+  boxes.forEach((b, i) => { if (b.scrollTop !== kept[i]) b.scrollTop = kept[i]; });
+  if (root.scrollTop !== top) root.scrollTop = top;
+}
 function setAsk(v) { ask.value = v; grow(); if (typeof keepDraft === "function") keepDraft(); }
 ask.addEventListener('input', grow);
 

@@ -12,6 +12,7 @@ Swipe up with three or four fingers and every open screen lies as a small card
 along the bottom, Kūhaku first (see Overview).
 """
 
+import json
 import os
 import signal
 import subprocess
@@ -47,6 +48,7 @@ from gestures_common import (
 from gestures_overview import (
     Overview,
 )
+from kuhaku_context import PICTURE
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from kuhaku_sun import theme as sun_theme
 
@@ -268,11 +270,36 @@ class Deck:
             xid = win.get_xid() if win else 0
         except Exception:
             xid = 0
+        if xid != self.seen and self.seen and (not xid or is_home(hex(xid))):
+            self.leave_picture(self.seen)
         if xid != self.seen or time.monotonic() - self.seen_at > 20:
             self.seen = xid
             GLib.timeout_add(700, self.remember)
             self.seen_at = time.monotonic()
         return True
+
+    def leave_picture(self, xid):
+        """Coming home from an app: its last picture is left for Claude, for questions about "this"
+        (kuhaku_context). Only on this computer, replaced each time, read only when asked about."""
+
+        def same(k):
+            try:
+                return k != "kuhaku" and int(k, 16) == xid
+            except ValueError:
+                return False
+
+        shot = next((v for k, v in self.shots.items() if same(k)), None)
+        if shot is None:
+            return
+        try:
+            PICTURE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = PICTURE.with_suffix(".tmp")
+            shot.write_to_png(str(tmp))
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, PICTURE)
+            PICTURE.with_suffix(".json").write_text(json.dumps({"xid": xid, "time": time.time()}))
+        except Exception:
+            report()
 
     def refit(self, screen):
         """A new resolution: the swipe covers the new screen, not the old one."""

@@ -25,6 +25,7 @@ import home_ai
 import jobs
 import keepawake
 import kuhaku_cap
+import kuhaku_context
 import kuhaku_warm
 from kuhaku_base import Home
 from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, STATE_DIR, SYSTEM_PROMPT, VOICE_PROMPT
@@ -419,6 +420,10 @@ class ClaudeJobs(Home):
         self.schedule()
 
     def run_claude(self, argv, question, tab_id, acct=None):
+        # A question about "this" carries a note of what was in front (kuhaku_context).
+        extra = kuhaku_context.note(question, getattr(self, "front_app", None))
+        if extra:
+            argv = [a + extra if a == question else a for a in argv]
         who = accounts.pick(ident=acct)
         kind = accounts.kind(who)
         name = accounts.KINDS[kind]["label"]

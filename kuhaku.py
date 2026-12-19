@@ -124,6 +124,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             self.save_state()
         self.state["session_id"] = self.tabs.get(self.tabs.current)["session_id"]
         self.procs, self.live = {}, {}
+        self.front_app = None  # the last app in front (kuhaku_context)
         self.spares = kuhaku_warm.Spares()  # Claude kept ready, so answers start at once
         self.recorder = None
         self.convo = 0  # a conversation's number while one is on (0: off); a new one outdates the old
@@ -366,6 +367,18 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         if wins != self.last_windows:
             self.last_windows = wins
             self.send("setWindows", wins)
+        # The app in front, remembered for questions about "this" (kuhaku_context).
+        try:
+            active = watch.active_window() if watch and watch.ok else 0
+            front = next((w for w in wins if int(w["xid"], 16) == active), None) if active else None
+            if front:
+                self.front_app = {**front, "at": time.time()}
+            elif self.front_app and self.front_app.get("in_front"):
+                self.front_app["at"] = time.time()  # it was in front until just now (Kūhaku came over it)
+            if self.front_app:
+                self.front_app["in_front"] = bool(front)
+        except Exception:
+            report()
         return True
 
     def current_theme(self):

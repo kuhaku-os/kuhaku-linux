@@ -58,6 +58,14 @@ class KumoCase(TempDirCase):
         kumo._save(kumo.STATUS, data)
 
 
+class OldChoices(KumoCase):
+    def test_a_folder_inside_another_is_not_synced_twice(self):
+        """A choice saved before tidy() held PiData and PiData/20261116: two syncs of the same files
+        stopped each other with "too many deletes". Choices are tidied as they are read."""
+        self.choices({"dropbox": {"folders": ["PiData/20261116", "PiData"]}})
+        self.assertEqual(kumo.folders("dropbox"), ["PiData"])
+
+
 class Tidy(unittest.TestCase):
     def test_parent_brings_children(self):
         self.assertEqual(kumo.tidy(["Work", "Work/2024", "Work/2024/Jan", "Photos"]), ["Photos", "Work"])

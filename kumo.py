@@ -221,7 +221,10 @@ def connected(key: str) -> bool:
 
 
 def folders(key: str) -> list[str]:
-    return list(_load(CHOICES).get(key, {}).get("folders", []))
+    """The chosen folders, tidied as they are read too: a choice saved before tidy() existed could
+    hold a folder inside another, and two syncs of the same files each saw the other's work as
+    deletions ("too many deletes")."""
+    return tidy(_load(CHOICES).get(key, {}).get("folders", []))
 
 
 def tidy(paths: Iterable[str]) -> list[str]:

@@ -222,3 +222,14 @@ reader that ends always keeps the reason.
 
 Guard: `tests/test_mado_chromium.py` (`LineEnds`): the reason a line ended is kept, and a cut line
 with Chromium still running is taken over, not healed.
+
+## 17. A rule added for new data is applied to the data already saved (2026-12)
+
+Kumo learned to drop a folder whose parent is chosen too (`tidy()`), but only when folders were
+chosen; a choice saved earlier still held `PiData` and `PiData/20261116`. The two syncs of the same
+files each saw the other's work as deletions, and rclone stopped with "too many deletes" for weeks
+while the home screen said nothing more than "will retry".
+
+Rule: a rule about what may be saved is applied where the data is read, so older files obey it too.
+
+Guard: `tests/test_kumo.py` (`OldChoices`).

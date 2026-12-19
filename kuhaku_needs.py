@@ -55,14 +55,7 @@ def backup(now=None):
             "~/.local/state/kuhaku/backup.json) and fix it.",
         }
     if not last:
-        return {
-            "key": "backup",
-            "word": "No backup",
-            "detail": "Your files are not backed up anywhere yet.",
-            "ask": "My files are not backed up yet. Help me set up Kūhaku's backup (kuhaku-backup-files.py): "
-            "ask me which drive or folder to use, set backup_to in ~/.config/kuhaku/config.json, and run the "
-            "first backup.",
-        }
+        return None  # backups not set up: a choice, not a fault (Settings or Claude sets them up)
     if now - last > STALE_BACKUP:
         days = int((now - last) // DAY)
         return {

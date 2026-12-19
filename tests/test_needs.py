@@ -30,7 +30,7 @@ class Needs(unittest.TestCase):
                 return kuhaku_needs.backup()
 
     def test_backup_states(self):
-        self.assertEqual(self.backup_with(None)["word"], "No backup")
+        self.assertIsNone(self.backup_with(None))  # not set up is a choice, not a need
         self.assertIsNone(self.backup_with({"last": time.time() - 3600}))
         self.assertEqual(self.backup_with({"last": time.time() - 5 * 86400})["word"], "Backup old")
         failed = {"last": time.time() - 86400, "error": "disk gone", "failed": time.time()}

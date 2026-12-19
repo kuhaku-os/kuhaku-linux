@@ -4,7 +4,6 @@
 
 browser.py: self.connect_timer.start(150)  # until Chromium answers at start, then stopped
 browser.py: self.window_timer.start(200)  # only while a window is awaited; every 3 s once found (look_for_windows)
-browser.py: self.x_timer.start(250)  # TO FIX: X events Xlib already read; should be drained after each X call instead
 corner.py: GLib.timeout_add(800, self.poll)  # only without X events (fallback)
 corner.py: Gdk.Screen.get_default().connect("monitors-changed", lambda *_: GLib.timeout_add(300, self.refit))  # one-shot or bounded
 corner.py: Gtk.Settings.get_default().connect("notify::gtk-xft-dpi", lambda *_: GLib.timeout_add(300, self.refit))  # one-shot or bounded

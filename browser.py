@@ -131,6 +131,27 @@ GRABS = {
 }
 
 
+class XDrained:
+    """Mado's X connection, which after each call hands on any events Xlib read meanwhile."""
+
+    def __init__(self, x, drain):
+        self._x, self._drain = x, drain
+
+    def __getattr__(self, name):
+        attr = getattr(self._x, name)
+        if not callable(attr) or name in ("events", "queued", "fd"):
+            return attr
+
+        def call(*args, **kwargs):
+            try:
+                return attr(*args, **kwargs)
+            finally:
+                if self._x.queued():
+                    self._drain()
+
+        return call
+
+
 class Tab:
     """One of Chromium's tabs, as Mado knows it."""
 
@@ -206,12 +227,11 @@ class Browser:
         self.save_timer.setSingleShot(True)
         self.save_timer.timeout.connect(self.save)
 
-        self.x = browser_x.Display()
+        # X events: heard on the socket; events Xlib read off it during a call of ours are drained
+        # right after that call (XDrained), so no timer has to look for them.
+        self.x = XDrained(browser_x.Display(), lambda: QTimer.singleShot(0, self.on_x))
         self.x_notice = QSocketNotifier(self.x.fd(), QSocketNotifier.Type.Read)
         self.x_notice.activated.connect(self.on_x)
-        self.x_timer = QTimer()  # Xlib may have read events off the socket already
-        self.x_timer.timeout.connect(self.on_x)
-        self.x_timer.start(250)
 
         self.cdp = Cdp()
         self.cdp.event.connect(self.on_event)
@@ -1934,7 +1954,7 @@ class Browser:
         self.cdp.call("Target.getTargets", {}, done=when_gone)
 
     def ticking(self):
-        return (self.x_timer, self.window_timer, self.notes_timer, self.theme_timer)
+        return (self.window_timer, self.notes_timer, self.theme_timer)
 
     def state(self):
         """What Mado shows, for the tests (asked over its socket)."""

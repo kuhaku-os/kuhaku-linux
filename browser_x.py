@@ -27,6 +27,7 @@ X.XkbKeycodeToKeysym.restype = ul
 X.XkbKeycodeToKeysym.argtypes = [vp, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int]
 X.XKeysymToString.restype = ctypes.c_char_p
 X.XKeysymToString.argtypes = [ul]
+X.XQLength.argtypes = [vp]
 X.XGetGeometry.argtypes = [
     vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
     ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
@@ -139,6 +140,10 @@ class Display:
 
     def flush(self):
         X.XFlush(self.dpy)
+
+    def queued(self):
+        """Events Xlib has already read off the socket (a round trip does): no socket notice comes for them."""
+        return X.XQLength(self.dpy)
 
     # --- reading ----------------------------------------------------------
     def longs(self, win, prop):

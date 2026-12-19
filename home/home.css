@@ -99,6 +99,10 @@ body.paged .quick { opacity:0; pointer-events:none; }
 #batteryWrap { gap:5px; }
 
 .rec { color:var(--fg); gap:10px; }
+/* Something on the computer needs you: a red dot (where you are needed) and a grey word; a click asks Claude. */
+.stat.need { gap:8px; font-size:13.5px; font-weight:300; color:var(--muted); }
+.stat.need:hover { color:var(--fg); }
+.stat.need i { width:5px; height:5px; border-radius:9px; background:var(--accent); flex-shrink:0; }
 .rdot { width:7px; height:7px; border-radius:9px; background:var(--accent); }
 .rec:hover { color:var(--fg); }
 .recmic { gap:8px; }

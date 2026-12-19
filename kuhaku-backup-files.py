@@ -106,9 +106,9 @@ def save_status(**values):
 
 def keep(names, today):
     """Which dated copies stay: the last KEEP_DAYS, and the first of each of the last KEEP_MONTHS months."""
-    days = sorted(n for n in names if len(n) == 10 and n[4] == "-" and n[7] == "-")
+    days = sorted({n for n in names if len(n) == 10 and n[4] == "-" and n[7] == "-"})
     kept = set(days[-KEEP_DAYS:])
-    months = {}
+    months: dict[str, str] = {}
     for n in days:
         months.setdefault(n[:7], n)
     kept |= set(sorted(months.values())[-KEEP_MONTHS:])

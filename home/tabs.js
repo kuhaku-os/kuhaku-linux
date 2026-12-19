@@ -327,6 +327,18 @@ $('panel').addEventListener('click', (e) => {
   else { a.signing = true; renderAccounts(); }
 });
 window.setTablet = () => {};
+// What needs you (kuhaku_needs.py): one quiet word in the bar; a click hands it to Claude as a new job.
+let needs = [];
+window.setNeeds = (list) => {
+  needs = list || [];
+  $('needBtn').hidden = !needs.length;
+  if (!needs.length) return;
+  $('needWord').textContent = needs.length > 1 ? `${needs[0].word} +${needs.length - 1}` : needs[0].word;
+  $('needBtn').title = needs.map((n) => n.detail).join('\n') + '\nClick: Claude looks into it';
+};
+$('needBtn').addEventListener('click', () => {
+  if (needs.length) native({ type: 'ask', text: needs.map((n) => n.ask).join('\n\n') });
+});
 window.setStatus = ({ battery, wifi, bt: btIcon, signal, vpn }) => {
   // A VPN in use: a thin line under the bars, and its name in the tooltip; the panel shows and switches it.
   $('wifi').classList.toggle('vpn', !!vpn);

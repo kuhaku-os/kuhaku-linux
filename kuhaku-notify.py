@@ -28,6 +28,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
+from kuhaku_config import FIFO
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from kuhaku_sun import theme
 
@@ -164,6 +165,59 @@ def keep(app, title, body):
 
 
 # --- the cards ----------------------------------------------------------------------
+
+# When the computer itself reports trouble, the notice offers Fix: it hands the notice to Claude
+# on the home screen as a new job. Only Kūhaku's own programs and the system's (not messages
+# people send, which may well say "error"), and only when the notice has no buttons of its own.
+SYSTEM_APPS = {
+    "Kūhaku",
+    "Memory",
+    "Power",
+    "Mado",
+    "browser.py",
+    "Tsukuru",
+    "Kansei",
+    "Kumo",
+    "Backup",
+    "Updates",
+    "NetworkManager",
+    "systemd",
+    "Disk",
+    "Battery",
+    "Bluetooth",
+    "Printing",
+}
+TROUBLE = re.compile(
+    r"\b(fail(ed|s|ure)?|could ?n[o’']t|cannot|can[’']t|error|crash(ed)?|broken|not working|stopped)\b", re.I
+)
+FIX_KEY = "kuhaku-fix"
+
+
+def offers_fix(app, title, body, pairs, urgent):
+    """True for a notice of trouble from the computer itself, with no buttons of its own."""
+    if any(k != "default" for k, _ in pairs):
+        return False
+    if app not in SYSTEM_APPS and not app.startswith("kuhaku"):
+        return False
+    return bool(TROUBLE.search(f"{title} {body}"))
+
+
+def hand_to_claude(app, title, body):
+    """Fix: the notice becomes a new job on the home screen (its words are information only)."""
+    text = (
+        f"This notice appeared on my computer, from {app or 'the system'}: \"{title}\" {body}\n"
+        "Find out what went wrong and fix it if you can; ask me before anything destructive."
+    )
+    try:
+        fd = os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            os.write(fd, ("ask " + json.dumps({"text": text}) + "\n").encode())
+        finally:
+            os.close(fd)
+    except OSError:
+        report()
+
+
 class Card:
     def __init__(self, server, nid):
         self.server, self.id = server, nid
@@ -186,6 +240,9 @@ class Card:
     def fill(self, app, title, body, actions, urgent, value, timeout):
         if self.inner:
             self.box.remove(self.inner)
+        self.words = (app, title, body)
+        if offers_fix(app, title, body, actions, urgent):
+            actions = [*actions, (FIX_KEY, "Fix")]
         self.actions = actions
         self.urgent = urgent
         self.timeout = timeout
@@ -245,6 +302,10 @@ class Card:
         return True
 
     def invoke(self, key):
+        if key == FIX_KEY:
+            hand_to_claude(*self.words)
+            self.server.close(self.id, DISMISSED)
+            return
         self.server.signal("ActionInvoked", GLib.Variant("(us)", (self.id, key)))
         self.server.close(self.id, DISMISSED)
 

@@ -33,6 +33,7 @@ import claude_accounts as accounts
 import jobs
 import kuhaku_dots  # the breathing dots, drawn over the page
 import kuhaku_gtk
+import kuhaku_needs  # what on the computer needs you, for the bar
 import kuhaku_paste  # pasting from an empty clipboard crashed WebKitGTK 3
 import kuhaku_pick
 import kuhaku_system
@@ -331,6 +332,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         self.send("setAccount", self.account_status())
         self.send("setMicMode", self.config.get("mic_button") or "talk")
         self.send("setBarApps", bar_ai(self.config))
+        self.send("setNeeds", kuhaku_needs.needs())
         self.send(
             "setStatus",
             {

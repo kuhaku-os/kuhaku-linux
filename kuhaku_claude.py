@@ -25,6 +25,7 @@ import home_ai
 import jobs
 import keepawake
 import kuhaku_cap
+import kuhaku_warm
 from kuhaku_base import Home
 from kuhaku_config import ANSWERS_FILE, HOME, LOG_FILE, STATE_DIR, SYSTEM_PROMPT, VOICE_PROMPT
 from kuhaku_log import report
@@ -422,10 +423,7 @@ class ClaudeJobs(Home):
         kind = accounts.kind(who)
         name = accounts.KINDS[kind]["label"]
         translate = home_ai.Translate(kind)  # every AI's events in Claude Code's shape
-        env = accounts.env(ident=acct)
-        env.update(home_ai.ENV.get(kind, {}))
-        env["PATH"] = f"{HOME}/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
-        env.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", BG_WAIT_MS)
+        env = self.job_env(acct, kind)
         result, error, session_id, lost = None, None, None, False
         keepawake.hold()  # no idle sleep while Claude works; released when the answer is in
         tokens: dict[str, Any] = {"context": 0, "out": {}, "steps": 0}
@@ -450,16 +448,22 @@ class ClaudeJobs(Home):
             log.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')}  [tab {tab_id}]  {question}\n")
             log.flush()
             try:
-                proc = self.procs[tab_id] = subprocess.Popen(
-                    kuhaku_cap.capped(argv),  # a heavy job slows itself, not the computer
-                    cwd=HOME,
-                    env=env,
-                    text=True,
-                    stdout=subprocess.PIPE,
-                    stderr=log if kind == "claude" else subprocess.PIPE,
-                    stdin=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+                # A copy of Claude already started and waiting answers at once (kuhaku_warm).
+                proc = self.spares.take(argv, acct) if kind == "claude" and not anon else None
+                if proc:
+                    run["warm"] = True
+                    self.procs[tab_id] = proc
+                else:
+                    proc = self.procs[tab_id] = subprocess.Popen(
+                        kuhaku_cap.capped(argv),  # a heavy job slows itself, not the computer
+                        cwd=HOME,
+                        env=env,
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        stderr=log if kind == "claude" else subprocess.PIPE,
+                        stdin=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
                 if proc.stderr:  # the others say why they stopped there (Copilot: "Error: …")
 
                     def errors(stream=proc.stderr):
@@ -542,12 +546,47 @@ class ClaudeJobs(Home):
                 run["wh"], run["wh_from"] = jobs.energy_wh(run["seconds"], cpu, watts)
                 if not anon:
                     jobs.log_run(run)
+                if kind == "claude" and not anon:
+                    self.ready_next(argv, acct, env, session_id if result else None)
         if lost and not result:
             i = argv.index("--resume")
             if self.tabs.get(tab_id):
                 self.tabs.get(tab_id)["session_id"] = None
             return self.run_claude(argv[:i] + argv[i + 2 :], question, tab_id, acct)
         GLib.idle_add(self.finish, question, result, error, session_id, tab_id)
+
+    def job_env(self, acct, kind):
+        """The environment a job runs in (the same for a copy made ready ahead of time)."""
+        env = accounts.env(ident=acct)
+        env.update(home_ai.ENV.get(kind, {}))
+        env["PATH"] = f"{HOME}/.local/bin:" + env.get("PATH", "/usr/bin:/bin")
+        env.setdefault("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", BG_WAIT_MS)
+        return env
+
+    def ready_next(self, argv, acct, env, session_id):
+        """After a job: Claude made ready for a new conversation, and for the next question in this one."""
+        if "--resume" in argv:
+            i = argv.index("--resume")
+            argv = argv[:i] + argv[i + 2 :]
+        self.spares.start(argv, acct, env, kuhaku_warm.NEW_TTL)
+        if session_id:
+            self.spares.start(argv + ["--resume", session_id], acct, env, kuhaku_warm.NEXT_TTL)
+
+    def warm_up(self):
+        """At start: one copy of Claude made ready for the first question (on a thread: it reads accounts)."""
+
+        def work():
+            try:
+                tab = {"question": "", "agent": ""}
+                acct = self.tab_account(tab)
+                argv = self.argv_for(tab, acct)
+                if tab.get("session_kind") == "claude" and kuhaku_warm.question_at(argv) is not None:
+                    self.spares.start(argv, acct, self.job_env(acct, "claude"), kuhaku_warm.NEW_TTL)
+            except Exception:
+                report()
+
+        threading.Thread(target=work, daemon=True).start()
+        return False
 
     def take_event(self, ev, run, tab_id, live, tokens, argv, session_id, result, error, lost):
         """One event of a job, in Claude Code's stream-json shape: steps, tokens, limits, the answer."""
@@ -558,6 +597,8 @@ class ClaudeJobs(Home):
                 GLib.idle_add(self.send, "setLimits", lim)
         if ev.get("subtype") == "init":
             run.update(model=ev.get("model"), cwd=ev.get("cwd"))
+        if ev.get("type") == "assistant" and "first" not in run:
+            run["first"] = round(time.time() - run["start"], 2)  # seconds to the first words (dev/speed)
             if ev.get("model") and not run["agent"].startswith(("agent:", "acct:")):
                 self.state.setdefault("models", {})[run["agent"]] = ev["model"]
         for thing in opened(ev):

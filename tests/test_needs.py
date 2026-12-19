@@ -46,6 +46,23 @@ class Needs(unittest.TestCase):
             with mock.patch.object(kuhaku_needs, "HEALTH", p):
                 self.assertEqual(kuhaku_needs.faults()["word"], "Faults")
 
+    def test_a_sync_failing_for_a_day_is_said(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "cloud.json"
+            with mock.patch.object(kuhaku_needs, "CLOUD", p):
+                p.write_text(
+                    json.dumps({"dropbox": {"state": "error", "error": "too many deletes", "last": time.time() - 3600}})
+                )
+                self.assertIsNone(kuhaku_needs.sync())  # a short outage first mends itself
+                p.write_text(
+                    json.dumps(
+                        {"dropbox": {"state": "error", "error": "too many deletes", "last": time.time() - 9 * 86400}}
+                    )
+                )
+                self.assertEqual(kuhaku_needs.sync()["word"], "Dropbox not syncing")
+                p.write_text(json.dumps({"dropbox": {"state": "ok", "last": time.time() - 9 * 86400}}))
+                self.assertIsNone(kuhaku_needs.sync())
+
     def test_needs_never_raise(self):
         self.assertIsInstance(kuhaku_needs.needs(), list)
 

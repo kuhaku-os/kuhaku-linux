@@ -37,6 +37,7 @@ import kuhaku_needs  # what on the computer needs you, for the bar
 import kuhaku_paste  # pasting from an empty clipboard crashed WebKitGTK 3
 import kuhaku_pick
 import kuhaku_system
+import kuhaku_warm
 from kuhaku_claude import ClaudeJobs
 from kuhaku_config import (
     CONFIG_DIR,
@@ -123,6 +124,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             self.save_state()
         self.state["session_id"] = self.tabs.get(self.tabs.current)["session_id"]
         self.procs, self.live = {}, {}
+        self.spares = kuhaku_warm.Spares()  # Claude kept ready, so answers start at once
         self.recorder = None
         self.convo = 0  # a conversation's number while one is on (0: off); a new one outdates the old
         self.speaker = None  # the Piper worker, loaded once
@@ -177,6 +179,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         GLib.timeout_add_seconds(20, lambda: (self.check_sign_ins(), False)[1])
         GLib.timeout_add_seconds(3600, self.check_sign_ins)  # a sign-in's last day is never a surprise
         GLib.timeout_add(1500, lambda: (self.schedule(), False)[1])
+        GLib.timeout_add_seconds(45, self.warm_up)  # after the start's own rush
+        GLib.timeout_add_seconds(300, self.spares.tidy)
         self.last_windows = None
         # Open windows: redrawn the moment the window manager's list or the active window changes;
         # a look every 4 seconds besides keeps the names (titles) current.
@@ -913,6 +917,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             spawn(["x-terminal-emulator", "-e", "bash", "-lc", f"{cmd}; exec bash"])
 
     def quit(self, *_):
+        self.spares.stop()
         # Running jobs stay "running" in tabs.json, so after a restart they continue from the line.
         for proc in list(self.procs.values()):
             try:

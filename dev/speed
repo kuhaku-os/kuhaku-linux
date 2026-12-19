@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""How fast Claude answers on the home screen: seconds to the first words, from Kūhaku's own job log.
+
+    dev/speed        the last 14 days: ready copies (kuhaku_warm) against fresh starts
+
+A slower median than before means something got in the way of the first answer; check before a release.
+"""
+
+import json
+import statistics
+import time
+from pathlib import Path
+
+RUNS = Path.home() / ".local/state/kuhaku/jobs.jsonl"
+since = time.time() - 14 * 86400
+groups: dict[str, list[float]] = {"ready copy": [], "fresh start": []}
+try:
+    lines = RUNS.read_text().splitlines()
+except FileNotFoundError:
+    lines = []
+for line in lines:
+    try:
+        r = json.loads(line)
+    except ValueError:
+        continue
+    if r.get("client") == "Kūhaku" and r.get("first") and (r.get("start") or 0) > since:
+        groups["ready copy" if r.get("warm") else "fresh start"].append(r["first"])
+print("Seconds to Claude's first words on the home screen, last 14 days:\n")
+for name, xs in groups.items():
+    if xs:
+        q = sorted(xs)
+        print(f"  {name:12} {len(xs):4} answers   median {statistics.median(xs):5.2f}   slowest tenth {q[int(len(q) * 0.9)]:5.2f}")
+    else:
+        print(f"  {name:12}    none yet")

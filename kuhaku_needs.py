@@ -17,6 +17,7 @@ DAY = 86400
 BACKUP = STATE_DIR / "backup.json"
 HEALTH = STATE_DIR / "health.txt"
 REBOOT = Path("/var/run/reboot-required")
+CLOUD = STATE_DIR / "cloud.json"  # Kumo's sync status
 STALE_BACKUP = 3 * DAY  # a missed day or two is fine (the drive was not plugged in)
 
 
@@ -101,9 +102,38 @@ def faults(now=None):
     }
 
 
+def sync(now=None):
+    """A cloud folder (Kumo: Dropbox, Google Drive) that has not synced for a day: said, not hidden."""
+    now = now or time.time()
+    try:
+        st = json.loads(CLOUD.read_text())
+    except FileNotFoundError:
+        return None
+    except Exception:
+        report()
+        return None
+    for key, s in st.items():
+        if not isinstance(s, dict) or s.get("state") != "error":
+            continue
+        last = s.get("last") or 0
+        if now - last < DAY:
+            continue  # a day of retries first: a short outage mends itself
+        name = "Google Drive" if key.startswith("drive") else "Dropbox" if key.startswith("dropbox") else key
+        days = int((now - last) // DAY) if last else None
+        since = f"for {days} days" if days else "for over a day"
+        return {
+            "key": "sync",
+            "word": f"{name} not syncing",
+            "detail": f"{name} has not synced {since}: {str(s.get('error') or '')[:160]}",
+            "ask": f"Kūhaku's {name} sync (kumo.py, status in ~/.local/state/kuhaku/cloud.json, log in "
+            f"cloud.log) has failed {since}. Find out why and fix it; never delete files to make it pass.",
+        }
+    return None
+
+
 def needs():
     out = []
-    for check in (backup, disk, restart, faults):
+    for check in (backup, sync, disk, restart, faults):
         try:
             n = check()
         except Exception:

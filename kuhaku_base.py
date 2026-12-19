@@ -21,6 +21,7 @@ class Home:
     tabs: "jobs.Tabs"  # every conversation is a tab
     procs: dict[str, subprocess.Popen]  # running Claude jobs by id
     live: dict[str, Any]  # what each running job has said so far
+    spares: Any  # Claude kept ready for the next question (kuhaku_warm.Spares)
     claude: str  # the claude command
     window: Any  # the Gtk.Window
     convo: float  # when the spoken conversation on now began, its number (0: off)

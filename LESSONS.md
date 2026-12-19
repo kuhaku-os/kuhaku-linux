@@ -205,3 +205,20 @@ second). A page animation is only for an entrance or a moment.
 
 Guard: `tests/test_lessons.py` (`test_no_endless_page_animation_on_the_home_screen`) fails on an
 infinite CSS animation in `home/home.css` that is not on the short list of ones shown only briefly.
+
+## 17. A cut line is not a crash, and how it ended is written down (2026-12)
+
+The health check found "Chromium went (None): Mado starts again" in Mado's log about once a day,
+every time just after the computer woke from sleep. `None` meant Chromium was still running: only
+Mado's DevTools connection had ended. Mado called that a crash and started over. Mado's reader also
+dropped how the connection had ended (a close frame, the end of the stream, an error), so the log
+could not say why.
+
+Rule: the end of a connection and the end of the process behind it are two faults, handled apart.
+When the line goes and Chromium still runs and answers, Mado takes it over again (as after a crash
+of Mado itself) and notes why the line ended. Only a Chromium that has gone or no longer answers,
+or a line that goes again within a minute, is healed as a crash and written down as a fault. A
+reader that ends always keeps the reason.
+
+Guard: `tests/test_mado_chromium.py` (`LineEnds`): the reason a line ended is kept, and a cut line
+with Chromium still running is taken over, not healed.

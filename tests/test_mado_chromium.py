@@ -49,6 +49,36 @@ class Frames(unittest.TestCase):
             r.message()
 
 
+@unittest.skipIf(browser_cdp is None, "PyQt6 missing")
+class LineEnds(unittest.TestCase):
+    """LESSONS.md 17: how the line to Chromium ended is kept, and a cut line is not a crash."""
+
+    def ended(self, stream):
+        cdp = browser_cdp.Cdp()
+        chunks = [stream] if stream else []
+        cdp._read(browser_cdp.Reader(lambda _n: chunks.pop(0) if chunks else b""))
+        return cdp.why
+
+    def test_the_reason_the_line_ended_is_kept(self):
+        self.assertEqual(
+            self.ended(bytes([0x88, 6]) + struct.pack("!H", 1001) + b"away"), "Chromium closed the line (1001: away)"
+        )
+        self.assertEqual(self.ended(bytes([0x88, 0])), "Chromium closed the line (no code)")
+        self.assertIn("without a close frame", self.ended(b""))
+
+    def test_a_cut_line_with_chromium_running_is_taken_over_not_healed(self):
+        import browser
+
+        for answers, want in ((True, "retake"), (False, "heal")):
+            me = mock.Mock(quitting=False, restart_warm=False)
+            me.proc.poll.return_value = None  # Chromium still runs
+            me.engine_answers.return_value = answers
+            with mock.patch.object(browser.time, "monotonic", side_effect=[0.0, 10.0]):
+                browser.Browser.on_engine_gone(me)
+            self.assertTrue(getattr(me, want).called, want)
+            self.assertFalse(getattr(me, {"retake": "heal", "heal": "retake"}[want]).called)
+
+
 @unittest.skipIf(browser_engine is None, "PyQt6 missing")
 class Profile(unittest.TestCase):
     def setUp(self):

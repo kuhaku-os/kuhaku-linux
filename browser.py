@@ -49,6 +49,7 @@ from PyQt6.QtWidgets import QApplication
 import browser_engine
 import browser_notes
 import browser_x
+import kuhaku_log
 from browser_cdp import Cdp, browser_socket_url
 from browser_web import (
     BLOCKED,
@@ -395,16 +396,42 @@ class Browser:
                 os.execv(sys.executable, [sys.executable, str(HERE / "browser.py"), "--warm"])
             if code == 0:
                 self.app.quit()  # Chromium ended as asked
+            elif code is None and self.engine_answers():
+                self.retake()  # only the line went: Chromium runs and answers
             else:
                 self.heal(code)
 
         settle()
 
+    def engine_answers(self):
+        """Chromium's DevTools port still answers (blocking, at most a second)."""
+        try:
+            browser_socket_url(browser_engine.PORT, timeout=1)
+            return True
+        except OSError:
+            return False  # not there, or not answering: a crash for heal()
+        except Exception:
+            report()
+            return False
+
+    def retake(self):
+        """The line to Chromium was cut but Chromium still runs and answers (it happens as the
+        computer wakes from sleep). Chromium did not crash: Mado takes it over again, tabs and
+        all, as after a Mado crash. Twice within a minute is a fault, and heal() decides."""
+        last = float(os.environ.get("KUHAKU_MADO_RETAKEN") or 0)
+        if time.time() - last < 60:
+            self.heal(None)
+            return
+        why = self.cdp.why or "no reason given"
+        kuhaku_log.note(f"The line to Chromium was cut ({why}); Chromium runs: Mado takes it over")
+        os.environ["KUHAKU_MADO_RETAKEN"] = str(time.time())
+        os.execv(sys.executable, [sys.executable, str(HERE / "browser.py")])
+
     def heal(self, code):
         """Chromium crashed (or no longer answers): Mado starts again, with its tabs back. Not
         twice within a minute, so a Chromium that cannot run never spins."""
         last = float(os.environ.get("KUHAKU_MADO_HEALED") or 0)
-        report(f"Chromium went ({code}): Mado starts again")
+        report(f"Chromium went ({code}; {self.cdp.why or 'no reason given'}): Mado starts again")
         if time.time() - last < 60:
             report("Chromium went again within a minute: Mado stays closed")
             if self.proc and self.proc.poll() is None:

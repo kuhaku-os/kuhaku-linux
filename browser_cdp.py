@@ -80,6 +80,15 @@ class Reader:
                 return first or 0x1, b"".join(parts)
 
 
+def close_reason(data: bytes) -> str:
+    """What a close frame says: its code and reason (RFC 6455, 5.5.1), or that it said nothing."""
+    if len(data) < 2:
+        return "Chromium closed the line (no code)"
+    code = struct.unpack("!H", data[:2])[0]
+    text = data[2:].decode(errors="replace")
+    return f"Chromium closed the line ({code}{': ' + text if text else ''})"
+
+
 def browser_socket_url(port, host="127.0.0.1", timeout=2):
     with urllib.request.urlopen(f"http://{host}:{port}/json/version", timeout=timeout) as r:
         return json.loads(r.read())["webSocketDebuggerUrl"]
@@ -99,6 +108,7 @@ class Cdp(QObject):
         self.lock = threading.Lock()
         self.n = 0
         self.waiting = {}
+        self.why = ""  # how the line ended, once it has: Chromium's close frame, or the socket's end
         self.answer.connect(self._answered)
 
     def connect_to(self, ws_url):
@@ -132,10 +142,12 @@ class Cdp(QObject):
         return True
 
     def _read(self, reader):
+        self.why = ""
         try:
             while True:
                 op, data = reader.message()
                 if op == 0x8:
+                    self.why = close_reason(data)
                     break
                 if op == 0x9:  # ping
                     self._send(data, 0xA)
@@ -150,10 +162,13 @@ class Cdp(QObject):
                     self.answer.emit(msg["id"], msg.get("result") or {}, msg.get("error") or {})
                 elif "method" in msg:
                     self.event.emit(msg["method"], msg.get("params") or {}, msg.get("sessionId") or "")
-        except (OSError, ConnectionError):
-            pass
+        except ConnectionError as e:
+            self.why = f"the socket ended without a close frame ({e})"
+        except OSError as e:
+            self.why = f"the socket broke ({e})"
         except Exception:
             report()
+            self.why = "a fault in reading (see the line above)"
         self.sock = None
         self.closed.emit()
 

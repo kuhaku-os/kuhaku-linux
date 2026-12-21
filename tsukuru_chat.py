@@ -38,6 +38,12 @@ TOGETHER_NOTE = (
     "Other Claude sessions may be working in this same folder at the same time. "
     "Leave changes you did not make alone, and do not undo, reset, stash or commit them."
 )
+# A wait written as `while pgrep -f "x"` finds its own command line and never ends (2026-12).
+WAIT_NOTE = (
+    "To wait for something you started in the background, wait for that command itself or read its output; "
+    "never loop on pgrep -f or ps | grep, which finds the loop's own command line and never ends. "
+    "Builds and type checks can take minutes here: run each once, in the foreground, with a long enough timeout."
+)
 MODES = {"auto": "bypassPermissions", "plan": "plan", "ask": "default"}
 VERBS = {
     "Bash": "Run",
@@ -908,7 +914,9 @@ class Runner:
             argv += ["--model", model]
         argv += [
             "--append-system-prompt",
-            " ".join(x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), notes or TOGETHER_NOTE, rules) if x),
+            " ".join(
+                x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), notes or TOGETHER_NOTE, WAIT_NOTE, rules) if x
+            ),
         ]
         self.asked[sid] = text
         env = accounts.env(ident=acct["id"])
@@ -1057,7 +1065,9 @@ class Runner:
         data["blocks"].append({"k": "user", "t": text})
         keep(root, sid, data)
         notes = " ".join(
-            x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE.replace("Claude", "AI"), rules) if x
+            x
+            for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE.replace("Claude", "AI"), WAIT_NOTE, rules)
+            if x
         )
         prompt = text if data.get("thread") else f"<tsukuru-notes>\n{notes}\n</tsukuru-notes>\n\n{text}"
         argv = [accounts.exe("codex"), "exec"]
@@ -1235,7 +1245,9 @@ class Runner:
         data["blocks"].append({"k": "user", "t": text})
         keep(root, sid, data)
         notes = " ".join(
-            x for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE.replace("Claude", "AI"), rules) if x
+            x
+            for x in ((AUTOCOMMIT_NOTE if autocommit else ""), TOGETHER_NOTE.replace("Claude", "AI"), WAIT_NOTE, rules)
+            if x
         )
         prompt = text if data.get("thread") else f"<tsukuru-notes>\n{notes}\n</tsukuru-notes>\n\n{text}"
         argv = [agy() or "agy", "-p", prompt, "--output-format", "stream-json"]

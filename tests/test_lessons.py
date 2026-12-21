@@ -100,3 +100,11 @@ class HelpersOutliveTheTurn(unittest.TestCase):
         """Lesson 14: six helpers were stopped 10 minutes after Claude's last words, unseen."""
         for f in ("kuhaku_claude.py", "tsukuru_chat.py"):
             self.assertIn("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", (ROOT / f).read_text(), f)
+
+
+class SessionsKnowHowToWait(unittest.TestCase):
+    def test_tsukuru_sessions_know_how_to_wait(self):
+        """Lesson 18: every Tsukuru session (Claude, ChatGPT, Gemini) is told not to loop on pgrep -f."""
+        src = (ROOT / "tsukuru_chat.py").read_text()
+        self.assertIn("pgrep -f", src.split("WAIT_NOTE = (", 1)[1].split("\n)", 1)[0])
+        self.assertEqual(src.count("WAIT_NOTE, rules)"), 3)

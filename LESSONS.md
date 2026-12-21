@@ -233,3 +233,15 @@ while the home screen said nothing more than "will retry".
 Rule: a rule about what may be saved is applied where the data is read, so older files obey it too.
 
 Guard: `tests/test_kumo.py` (`OldChoices`).
+
+## 18. A wait loop that looks for its own command never ends (2026-12)
+
+A Tsukuru session waited for a type check with `while pgrep -f "tsc -b"; do sleep 10; done`. The
+check had finished long before, but `pgrep -f` matched the shell running the loop, whose command
+line holds the same words, so the session sat idle until someone stopped it.
+
+Rule: every Tsukuru session is told (`WAIT_NOTE`) to wait for the command it started or read its
+output, never to loop on `pgrep -f` or `ps | grep`, and to run builds once in the foreground with a
+long enough timeout.
+
+Guard: `tests/test_lessons.py` (`test_tsukuru_sessions_know_how_to_wait`).

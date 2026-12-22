@@ -80,6 +80,52 @@ class KamiPage(PageCase):
         self.page.click("#menu button")
         self.assertIn("- [ ] ", self.page.js("return markdown();"))
 
+    def test_the_list_is_a_small_sheet_that_goes_away(self):
+        """It was a column that held a sixth of the window, always there, for a handful of titles."""
+        other = {**NOTE, "id": "b" * 16, "title": "Trip"}
+        two = {"place": "all", "query": "", "folders": ["Home"], "notes": [NOTE, other], "todo": 1, "deleted": 0}
+        self.open("# Garden\nwords")
+        self.page.js(f"setList({json.dumps(two)}); return 1;")
+        hidden = "return document.querySelector('#side').hidden;"
+        self.assertTrue(self.page.js(hidden), "at rest there is only paper")
+        self.assertEqual(self.page.js("return document.querySelector('#main').offsetWidth === innerWidth;"), True)
+        self.page.click("#sideBtn")
+        self.assertFalse(self.page.js(hidden))
+        self.assertLess(self.page.js("return document.querySelector('#side').offsetWidth;"), 250)
+        self.assertEqual(
+            self.page.js("return [...document.querySelectorAll('#list button')].map(b => b.innerText);"),
+            ["Garden", "Trip"],
+        )
+        self.assertLooksLike("kami-list")
+        self.page.click("[data-where]")
+        self.assertEqual(
+            self.page.js("return [...document.querySelectorAll('#menu button')].map(b => b.innerText);"),
+            ["Home", "New folder"],
+        )
+        self.page.key("Escape")
+        self.assertFalse(self.page.js(hidden), "Escape closes one thing at a time")
+        self.page.key("Escape")
+        self.assertTrue(self.page.js(hidden))
+        self.page.key("f", ctrlKey=True)
+        self.assertEqual(self.page.js("return document.activeElement.id;"), "find")
+        self.page.click("#paper", kind="pointerdown")
+        self.assertTrue(self.page.js(hidden), "the paper sends it away")
+        self.page.click("#sideBtn")
+        self.page.click(f"[data-id='{other['id']}']")
+        self.assertTrue(self.page.js(hidden), "so does choosing a note")
+        self.assertEqual(self.page.messages[-1], {"type": "open", "id": other["id"]})
+
+    def test_after_a_note_goes_the_next_one_is_there(self):
+        other = {**NOTE, "id": "b" * 16, "title": "Trip"}
+        one = {"place": "all", "query": "", "folders": [], "notes": [other], "todo": 0, "deleted": 1}
+        self.open("# Garden\nwords")
+        self.page.js("remove(note); return 1;")
+        self.page.js(f"setList({json.dumps({**one, 'notes': [NOTE, other]})}); return 1;")  # told before it went
+        self.assertEqual(self.page.messages[-1], {"type": "open", "id": other["id"]})
+        self.page.js(f"showNote({json.dumps({**other, 'md': '# Trip'})}); remove(note); return 1;")
+        self.page.js(f"setList({json.dumps({**one, 'notes': []})}); return 1;")
+        self.assertTrue(self.page.js("return view === 'note' && note.fresh;"), "none left: an empty page")
+
     def test_a_finger_draws_two_scroll(self):
         self.open("# Garden\n![](kami:d.svg)")
         self.assertFalse(

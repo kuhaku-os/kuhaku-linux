@@ -24,56 +24,66 @@ window.exported = (m) => toast(`${m.name} is in Downloads`, 'Show', () => send('
 
 // ---------------------------------------------------------------- the list
 function ask4list(place = list.place, query = $('find').value) { send('list', { place, query }); }
-function dayOf(n) {
-  if (n.pinned) return 'Pinned';
-  const d = new Date(n.changed * 1000), now = new Date(), days = Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return 'This week';
-  return d.toLocaleDateString('en-GB', d.getFullYear() === now.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' });
-}
 function whenOf(n) {
   const d = new Date(n.changed * 1000);
   return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 window.setBase = (b) => { base = b; };
+const placeName = (p) => (p === 'all' ? 'All notes' : p === 'deleted' ? 'Deleted' : p.slice(7));
+let openNext = '';                             // the note that just went: the first other one takes its place
 window.setList = (l) => {
   list = l;
-  const word = (p, t, n) => `<button data-place="${esc(p)}" class="${view !== 'todos' && l.place === p ? 'on' : ''}">${esc(t)}${n ? `<small>${n}</small>` : ''}</button>`;
   if (!$('places').querySelector('input')) {
-    $('places').innerHTML = word('all', 'All') + `<button data-todos class="${view === 'todos' ? 'on' : ''}">To do${l.todo ? `<small>${l.todo}</small>` : ''}</button>` +
-      l.folders.map((f) => word('folder:' + f, f)).join('') + (l.deleted ? word('deleted', 'Deleted') : '') + '<button data-newfolder title="New folder">+ Folder</button>';
+    $('places').innerHTML = `<button data-where title="Folders">${esc(placeName(l.place))}</button>` + (l.todo ? `<button data-todos>To do<small>${l.todo}</small></button>` : '');
   }
-  $('count').textContent = l.query ? (l.notes.length === 1 ? '1 note' : `${l.notes.length} notes`) : '';
-  let day = '';
-  $('list').innerHTML = l.notes.map((n) => {
-    const d = l.place === 'deleted' ? '' : dayOf(n), h = d !== day ? `<h3>${esc(d)}</h3>` : '';
-    day = d;
-    return `${h}<button data-id="${n.id}" class="${note && note.id === n.id && view === 'note' ? 'on' : ''}"><b>${esc(n.title || 'New note')}</b><span>${esc(whenOf(n))}${n.snippet ? ' · ' + esc(n.snippet) : n.ink ? ' · Drawing' : ''}</span></button>`;
-  }).join('') || `<p>${l.query ? 'Nothing found.' : l.place === 'all' ? 'No notes yet. Start writing.' : 'Nothing here.'}</p>`;
-  if (view === 'nothing' && !note && l.notes.length === 0 && l.place === 'all' && !l.query) newNote();
+  $('list').innerHTML = l.notes.map((n, i) => {
+    const line = i && l.notes[i - 1].pinned && !n.pinned ? '<hr>' : '';
+    const more = [whenOf(n), n.snippet || (n.ink ? 'Drawing' : '')].filter(Boolean).join(' · ');
+    return `${line}<button data-id="${n.id}" title="${esc(more)}" class="${note && note.id === n.id && view === 'note' ? 'on' : ''}">${esc(n.title || 'New note')}</button>`;
+  }).join('') || `<p>${l.query ? 'Nothing found' : 'Nothing here'}</p>`;
+  if (openNext && l.place !== 'deleted' && view === 'nothing') {
+    const n = l.notes.find((x) => x.id !== openNext && !x.deleted);
+    openNext = '';
+    if (n) openNote(n.id); else newNote();
+  } else if (view === 'nothing' && !note && l.notes.length === 0 && l.place === 'all' && !l.query) newNote();
 };
+function openSide(find) {
+  if ($('side').hidden) { $('side').hidden = false; $('list').querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+  if (find) { $('find').focus(); $('find').select(); }
+}
+function closeSide() {
+  if ($('side').hidden) return;
+  const typing = $('side').contains(document.activeElement);
+  $('side').hidden = true;
+  if ($('find').value) { $('find').value = ''; ask4list(); }
+  if (typing && view === 'note' && note && !note.deleted) paper.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#side, #sideBtn, #menu')) closeSide(); }, true);
 $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openNote(b.dataset.id); });
 $('list').addEventListener('contextmenu', (e) => {
   const b = e.target.closest('[data-id]'), n = b && list.notes.find((x) => x.id === b.dataset.id);
   if (n) { e.preventDefault(); openMenu(noteMenu(n), e.clientX, e.clientY); }
 });
+$('side').addEventListener('keydown', (e) => {   // the arrows walk from Find through the titles
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const all = [$('find'), ...$('list').querySelectorAll('button')], i = all.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  all[Math.max(0, Math.min(all.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
+});
 $('places').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if ('newfolder' in b.dataset) return nameFolder('', (name) => send('folderAdd', { name }));
-  if ('todos' in b.dataset) { flush(); show('todos'); send('todos'); return ask4list(); }
-  if (view === 'todos') show(note ? 'note' : 'nothing');
-  ask4list(b.dataset.place);
+  if ('todos' in b.dataset) { flush(); show('todos'); send('todos'); closeSide(); return ask4list(); }
+  const r = b.getBoundingClientRect(); openMenu(placeMenu(), r.left - 6, r.bottom);
 });
-$('places').addEventListener('contextmenu', (e) => {
-  const p = e.target.closest('[data-place]')?.dataset.place || '';
-  if (!p.startsWith('folder:')) return;
-  e.preventDefault();
-  const name = p.slice(7);
-  openMenu([['Rename', () => nameFolder(name, (to) => send('folderRename', { old: name, name: to }))],
-    ['Remove the folder', () => { send('folderRemove', { name }); toast('The folder is gone; its notes are under All'); }]], e.clientX, e.clientY);
-});
+function placeMenu() {                         // where one is, and what can be done with that folder
+  const go = (p) => [placeName(p), () => ask4list(p)], name = list.place.startsWith('folder:') ? list.place.slice(7) : '';
+  return [...['all', ...list.folders.map((f) => 'folder:' + f), ...(list.deleted ? ['deleted'] : [])].filter((p) => p !== list.place).map(go), null,
+    ['New folder', () => nameFolder('', (to) => send('folderAdd', { name: to }))],
+    ...(name ? [[`Rename ${name}`, () => nameFolder(name, (to) => send('folderRename', { old: name, name: to }))],
+      [`Remove ${name}`, () => { send('folderRemove', { name }); toast('The folder is gone; its notes are under All notes'); }]] : [])];
+}
 function nameFolder(was, done) {
   const i = document.createElement('input');
   i.value = was; i.placeholder = 'Folder name';
@@ -81,12 +91,11 @@ function nameFolder(was, done) {
   const end = (ok) => { if (over) return; over = true; const v = i.value.trim(); i.remove(); if (ok && v && v !== was) done(v); else setList(list); };
   i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); };
   i.onblur = () => end(true);
-  $('places').append(i); i.focus(); i.select();
+  $('places').replaceChildren(i); i.focus(); i.select();
 }
 let findIn = 0;
 $('find').addEventListener('input', () => { clearTimeout(findIn); findIn = setTimeout(() => ask4list(), 120); });
 $('find').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { e.stopPropagation(); $('find').value = ''; ask4list(); $('find').blur(); }
   if (e.key === 'Enter' && list.notes[0]) openNote(list.notes[0].id);
 });
 
@@ -98,12 +107,11 @@ function show(v) {
   $('tools').hidden = (v !== 'note' && v !== 'todos') || gone;
   $('gone').hidden = v !== 'note' || !gone;
   for (const b of $('tools').children) b.hidden = v === 'todos' && b.dataset.do !== 'ask';
-  if (v !== 'note') $('nothing').textContent = 'Choose a note, or press Ctrl+N.';
+  if (v !== 'note') $('nothing').textContent = '';
 }
 function openNote(id) {
-  flush();
+  flush(); closeSide();
   if (note && note.id === id && view === 'note') return;
-  if (document.body.clientWidth < 800) document.body.classList.add('alone');
   send('open', { id });
 }
 window.showNote = (n) => {
@@ -123,7 +131,7 @@ window.showNote = (n) => {
   setList(list);
 };
 function newNote(title = '') {
-  flush();
+  flush(); closeSide();
   note = { id: newId(), folder: list.place.startsWith('folder:') ? list.place.slice(7) : '', title: '', fresh: true };
   inks = {}; dirtyInks.clear(); dirty = false;
   paper.contentEditable = 'true';
@@ -532,15 +540,19 @@ function mark(cmd) {
   } else { document.execCommand('styleWithCSS', false, false); document.execCommand(cmd); }
   did(true);
 }
-const noteMenu = (n) => [
-  [n.deleted ? 'Put back' : n.pinned ? 'Unpin' : 'Pin to the top', () => { flush(); send(n.deleted ? 'putBack' : 'pin', { id: n.id, on: !n.pinned }); if (note && note.id === n.id) { if (n.deleted) closeNote(); else note.pinned = !n.pinned; } }],
-  ...(n.deleted ? [] : [null, ...(n.folder ? [['Out of ' + n.folder, () => move(n, '')]] : []), ...list.folders.filter((f) => f !== n.folder).map((f) => ['Move to ' + f, () => move(n, f)]), null, ['Delete', () => remove(n)]]),
-];
+function noteMenu(n) {
+  if (n.deleted) return [['Put back', () => putBack(n)]];
+  const moves = [...(n.folder ? [['Out of ' + n.folder, () => move(n, '')]] : []), ...list.folders.filter((f) => f !== n.folder).map((f) => ['Move to ' + f, () => move(n, f)])];
+  return [[n.pinned ? 'Unpin' : 'Pin to the top', () => { flush(); send('pin', { id: n.id, on: !n.pinned }); if (note && note.id === n.id) note.pinned = !n.pinned; }],
+    ...(moves.length > 2 ? [['Move', () => openMenu(moves, parseFloat($('menu').style.left), parseFloat($('menu').style.top)), '›']] : moves), ['Delete', () => remove(n)]];
+}
+// A note put back is the note one goes on with.
+function putBack(n) { send('putBack', { id: n.id }); ask4list('all', ''); send('open', { id: n.id }); closeSide(); toast('Put back'); }
 function move(n, folder) { flush(); send('move', { id: n.id, folder }); if (note && note.id === n.id) note.folder = folder; toast(folder ? `Moved to ${folder}` : 'Moved'); }
-function closeNote() { note = null; dirty = false; clearTimeout(saveIn); draw([]); show('nothing'); }
+function closeNote() { openNext = note.id; note = null; dirty = false; clearTimeout(saveIn); draw([]); show('nothing'); }
 function remove(n) {
   flush();
-  if (note && note.id === n.id) { const fresh = note.fresh; closeNote(); if (fresh) return; }
+  if (note && note.id === n.id) { const fresh = note.fresh; closeNote(); if (fresh) return ask4list(); }
   send('delete', { id: n.id });
   toast('Deleted', 'Undo', () => { send('putBack', { id: n.id }); send('open', { id: n.id }); });
 }
@@ -581,16 +593,16 @@ document.addEventListener('pointerdown', (e) => { if (!$('menu').hidden && !e.ta
 $('bar').addEventListener('mousedown', (e) => { if (e.target.closest('.words')) e.preventDefault(); });    // the caret stays in the note
 const DO = {
   draw: startDrawing, ask: () => openAsk(),
-  putBack: () => { send('putBack', { id: note.id }); toast('Put back'); closeNote(); },
-  throwAway: () => { send('throwAway', { id: note.id }); toast('In the Trash'); closeNote(); },
+  putBack: () => putBack(note),
+  throwAway: () => { send('throwAway', { id: note.id }); toast('In the Trash'); closeNote(); ask4list('all', ''); },
 };
 $('bar').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 'sideBtn') return document.body.classList.toggle('alone');
+  if (b.id === 'sideBtn') return $('side').hidden ? openSide() : closeSide();
+  if (b.id === 'newBtn') return newNote();
   if (b.dataset.do) return DO[b.dataset.do]();
   if (b.dataset.menu) { if (menuFor === b) return closeMenu(); under(b, MENUS[b.dataset.menu]()); }
 });
-$('newBtn').onclick = () => newNote();
 
 // ---------------------------------------------------------------- everything to do
 window.showTodos = (all) => {
@@ -675,15 +687,16 @@ document.addEventListener('keydown', (e) => {
   const on = (f) => { e.preventDefault(); f(); };
   if (e.key === 'Escape') {
     if (!$('menu').hidden) return on(closeMenu);
+    if (!$('side').hidden) return on(closeSide);
     if (live) return on(() => (live.big ? live.size(false) : sleep(live)));
     if (!$('ask').hidden) return on(closeAsk);
     return;
   }
   const inPaper = view === 'note' && note && !note.deleted && (document.activeElement === paper || live || document.activeElement === document.body);
   if (c && k === 'n') return on(() => newNote());
-  if (c && k === 'f') return on(() => { document.body.classList.remove('alone'); $('find').focus(); $('find').select(); });
+  if (c && k === 'f') return on(() => openSide(true));
   if (c && k === 'j') return on(openAsk);
-  if (c && k === '\\') return on(() => document.body.classList.toggle('alone'));
+  if (c && k === '\\') return on(() => ($('side').hidden ? openSide(true) : closeSide()));
   if (!inPaper) return;
   if (c && k === 'z') return on(e.shiftKey ? redo : undo);
   if (c && k === 'y') return on(redo);

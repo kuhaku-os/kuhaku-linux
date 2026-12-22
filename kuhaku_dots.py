@@ -56,6 +56,9 @@ class Dots:
         self.overlay = Gtk.Overlay()
         self.overlay.add(view)
         self.area = Gtk.DrawingArea()
+        # No window of its own: GTK's pass-through only covers the overlay's window, and a child
+        # window inside it still took every left click and gave it to nobody (lesson 22).
+        self.area.set_has_window(False)
         self.area.set_app_paintable(True)
         self.overlay.add_overlay(self.area)
         self.overlay.set_overlay_pass_through(self.area, True)  # clicks go to the page beneath

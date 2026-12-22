@@ -286,3 +286,18 @@ every fault and hide it, the guard writes down when it had to act, and Ctrl+Alt+
 
 Guard: `tests/test_lessons.py` (`test_swipe_screens_go_away_when_nobody_uses_them`,
 `test_a_fault_in_the_overview_animation_hides_it`, `test_ctrl_alt_backspace_frees_the_screen`).
+
+## 22. A clear layer over the page must not have a window of its own (2026-12)
+
+Left clicks did nothing anywhere on the home screen, top bar included; the middle button (given to
+the overview) and the overview's own clicks still worked, which looked like a stuck overlay
+(lessons 20 and 21). The clicks reached X and Kūhaku's window: the breathing dots' DrawingArea,
+laid over the web view since 2026-12-18, had a GdkWindow of its own. `set_overlay_pass_through`
+only makes the overlay's window pass events on; a child window inside it still took each click and,
+selecting no button events, handed it to nobody.
+
+Rule: a layer drawn over the page is a no-window widget (`set_has_window(False)`), and that clicks
+reach the page beneath is tested with a real click, not assumed from a flag.
+
+Guard: `tests/test_dots.py` (`test_the_layer_lets_clicks_through`) clicks through the layer with
+XTest and fails without the fix.

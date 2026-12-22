@@ -165,7 +165,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.resetConversation = () => { setAsk(''); show('home'); };
-window.focusInput = () => { if (!renaming && phase !== 'working' && $('sheet').hidden && $('picks').hidden && !panel && !page) ask.focus(); };
+window.focusInput = () => { if (!renaming && phase !== 'working' && $('sheet').hidden && $('picks').hidden && $('drawing').hidden && !panel && !page) ask.focus(); };
 
 // Escape empties the line, and Up brings what was there back.
 function clearAsk() {

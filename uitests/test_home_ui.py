@@ -403,3 +403,91 @@ class AccountMark(PageCase):
         self.assertIn("Sign in", listed[1])
         self.page.click('[data-acct="work"]')
         self.assertIn({"type": "panel", "action": "account-pick", "id": "work"}, self.page.messages)
+
+
+FINGER = """
+const c = document.querySelector('#drawing canvas'), r = c.getBoundingClientRect();
+const ev = (kind, pts) => { const e = new Event(kind, {bubbles: true, cancelable: true});
+  e.targetTouches = pts.map(([x, y]) => ({clientX: r.x + x, clientY: r.y + y})); c.dispatchEvent(e); };
+const line = (pts) => { ev('touchstart', [pts[0]]); pts.slice(1).forEach((p) => ev('touchmove', [p])); ev('touchend', []); };
+"""
+
+
+class DrawingForClaude(PageCase):
+    """The pen beside the line: draw, add, ask."""
+
+    def setUp(self):
+        self.page = home()
+        self.page.click("#draw")
+
+    def draw(self, theme="day"):
+        self.page.js(
+            FINGER
+            + "line([[300, 200], [600, 200], [600, 420], [300, 420], [300, 200]]);"
+            + "document.querySelector('[data-pen=red]').click();"
+            + "line([[700, 310], [800, 310], [900, 310]]); return 1;"
+        )
+
+    def key(self, key, **opts):
+        self.page.key(key, **opts)
+
+    def added(self):
+        return [m for m in self.page.messages if isinstance(m, dict) and m.get("action") == "add"]
+
+    def value(self):
+        return self.page.js("return document.getElementById('ask').value;")
+
+    def test_draw_add_and_ask(self):
+        self.assertIn({"type": "drawing", "action": "open"}, self.page.messages)
+        self.assertTrue(self.page.js("return document.querySelector('#drawing [data-done]').disabled;"))
+        self.draw()
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.map((s) => s.c);"), ["ink", "red"])
+        self.assertLooksLike("draw-day", tolerance=0.01)
+        self.page.click("#drawing [data-done]")
+        self.assertTrue(self.added()[0]["png"].startswith("data:image/png;base64,"))
+        self.page.js("drawingAdded({file: '~/Pictures/ForClaude/Drawing 1.png'}); return 1;")
+        self.assertEqual(self.value(), "Picture: ~/Pictures/ForClaude/Drawing 1.png\n")
+        self.assertTrue(self.page.js("return document.getElementById('drawing').hidden;"))
+        self.assertEqual(self.page.js("return document.activeElement.id;"), "ask")
+        # Opened again before it is sent, the same drawing goes on, and takes its own place in the line.
+        self.page.click("#draw")
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.length;"), 2)
+        self.key("Enter")
+        self.page.js("drawingAdded({file: '~/Pictures/ForClaude/Drawing 2.png'}); return 1;")
+        self.assertEqual(self.value(), "Picture: ~/Pictures/ForClaude/Drawing 2.png\n")
+        # Once it is sent, the next one starts on an empty sheet.
+        self.page.js("setAsk(''); return 1;")
+        self.page.click("#draw")
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.length;"), 0)
+
+    def test_keys_belong_to_the_sheet(self):
+        self.draw()
+        self.key("z", ctrlKey=True)
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.length;"), 1)
+        self.key("z", ctrlKey=True, shiftKey=True)
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.length;"), 2)
+        self.page.click("#drawing [data-clear]")
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.length;"), 0)
+        self.page.click("#drawing [data-undo]")
+        self.key("t", ctrlKey=True)
+        self.assertNotIn("tab", [m.get("type") for m in self.page.messages if isinstance(m, dict)])
+        self.key("Escape")
+        self.assertIn({"type": "drawing", "action": "close"}, self.page.messages)
+        self.assertTrue(self.page.js("return document.getElementById('drawing').hidden;"))
+        self.key("d", ctrlKey=True)
+        self.assertEqual(self.page.js("return sketch.ink.data.strokes.length;"), 2, "closing loses nothing")
+
+    def test_at_night_the_picture_is_still_ink_on_white(self):
+        self.page = home("night")
+        self.page.click("#draw")
+        self.draw()
+        self.assertLooksLike("draw-night", tolerance=0.01)
+        ink = self.page.js(
+            "const cx = HTMLCanvasElement.prototype.getContext, seen = []; HTMLCanvasElement.prototype.toDataURL = function () {"
+            " const d = cx.call(this, '2d').getImageData(0, 0, this.width, this.height).data; let dark = 0;"
+            " for (let i = 0; i < d.length; i += 4) if (d[i] < 60) dark++; seen.push(d[0], dark, this.width / this.height); return ''; };"
+            " sheetPicture(); return seen;"
+        )
+        self.assertEqual(ink[0], 255)
+        self.assertGreater(ink[1], 1000)
+        self.assertGreater(ink[2], 1.5, "cut to what was drawn")

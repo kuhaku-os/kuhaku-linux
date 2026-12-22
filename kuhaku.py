@@ -51,6 +51,7 @@ from kuhaku_config import (
     STATE_DIR,
     STATE_FILE,
 )
+from kuhaku_draw import Drawing
 from kuhaku_log import report  # faults go to the log instead of vanishing
 from kuhaku_panels import Panels
 from kuhaku_settings import AI_TOOLS, Settings, bar_ai, welcome_due
@@ -105,7 +106,7 @@ def boot_time() -> int:
         return 0
 
 
-class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
+class Kuhaku(Panels, Voice, Settings, ClaudeJobs, Drawing):
     def __init__(self):
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -162,7 +163,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         self.window.add(self.dots.overlay)
         self.window.connect("destroy", self.quit)
         self.window.connect("key-press-event", self.on_key)
-        self.window.connect("focus-in-event", lambda *a: self.js("focusInput()"))
+        self.window.connect("focus-in-event", lambda *a: (self.js("focusInput()"), self.pen_here(True))[0])
+        self.window.connect("focus-out-event", lambda *a: self.pen_here(False))
         self.window.show_all()
         self.window.present()
 
@@ -982,6 +984,7 @@ MESSAGES = {
     "menu": lambda k, m: k.menu(m.get("id")),
     "dictate": lambda k, m: k.dictate(m.get("on")),
     "picture": lambda k, m: k.pictures(m),
+    "drawing": lambda k, m: k.draw_message(m),
     "stopRecording": lambda k, m: k.stop_recording(),
     "recMic": lambda k, m: k.toggle_rec_mic(),
     "dismiss": lambda k, m: k.dismiss(),

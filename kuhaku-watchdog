@@ -18,6 +18,14 @@ LIMIT=4   # checks of 5 s without a beat
 restart() { pkill -9 -f '^python3 .*/kuhaku\.py$'; }
 
 if [ "${1:-}" = restart ]; then
+  # The way out by keyboard alone: whatever covers the screen goes too. The swipe screens let
+  # go at once (SIGUSR2), and if their program is gone it starts again (lesson 21).
+  pid=$(cat "${XDG_RUNTIME_DIR:-/tmp}/kuhaku-gestures.pid" 2>/dev/null)
+  if [ -n "$pid" ] && grep -q kuhaku-gestures "/proc/$pid/cmdline" 2>/dev/null; then
+    kill -USR2 "$pid"
+  else
+    setsid -f python3 "$(dirname "$(readlink -f "$0")")/kuhaku-gestures.py" >/dev/null 2>&1
+  fi
   restart
   exit 0
 fi

@@ -2,6 +2,7 @@
 the bottom. Shown by the Deck in kuhaku-gestures.py."""
 
 import subprocess
+import time
 
 import cairo
 import gi
@@ -32,6 +33,7 @@ from gestures_common import (
     showing_desktop,
     ui_scale,
 )
+from kuhaku_log import report
 
 
 class Overview:
@@ -61,6 +63,7 @@ class Overview:
         self.origin = "kuhaku"
         self.left_closed = False  # the app you came from was closed here
         self.grabbed = False
+        self.touched = 0.0  # when a finger, the pointer or a key last did something here
         self.s = ui_scale()
         self.win = Gtk.Window(type=Gtk.WindowType.POPUP)
         self.win.set_app_paintable(True)
@@ -75,6 +78,7 @@ class Overview:
 
     def toggle(self):
         """The red dot (rundot.overview) opens the cards without a swipe."""
+        self.touched = time.monotonic()
         if not self.visible:
             self.show()
             self.target = 1.0
@@ -90,6 +94,7 @@ class Overview:
 
     # --- gestures --------------------------------------------------------
     def begin(self, direction, pct):
+        self.touched = time.monotonic()
         self.mode = None
         if not self.visible:
             if direction == UP:
@@ -114,6 +119,7 @@ class Overview:
                 self.update(pct)
 
     def update(self, pct):
+        self.touched = time.monotonic()
         if self.mode == "open":
             self.target = max(0.0, min(1.0, pct / UP_DISTANCE))
             self.animate()
@@ -124,6 +130,7 @@ class Overview:
                 self.select(self.sel + self.nav_dir)
 
     def end(self):
+        self.touched = time.monotonic()
         if self.mode == "open":
             self.following = False
             self.target = 1.0 if self.target >= UP_COMMIT else 0.0
@@ -344,6 +351,7 @@ class Overview:
         return bool(r) and r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3]
 
     def on_motion(self, _w, ev):
+        self.touched = time.monotonic()
         if not self.open:
             return
         all_hot = self.on_close_all(ev.x, ev.y)
@@ -360,6 +368,7 @@ class Overview:
             self.win.queue_draw()
 
     def on_click(self, _w, ev):
+        self.touched = time.monotonic()
         if not self.open:
             return True
         if self.on_close_all(ev.x, ev.y):
@@ -381,6 +390,7 @@ class Overview:
         return True
 
     def on_key(self, _w, ev):
+        self.touched = time.monotonic()
         if not self.open:
             return True
         k = Gdk.keyval_name(ev.keyval)
@@ -486,6 +496,26 @@ class Overview:
             self.anim = GLib.timeout_add(16, self.step)
 
     def step(self):
+        try:
+            return self.move()
+        except Exception:
+            # A full-screen window must never outlive a fault in its animation (lesson 21).
+            report("overview animation")
+            self.anim = None
+            self.picking = None
+            self.hide()
+            return False
+
+    def stuck(self, now):
+        """True when the cards cover the screen but nobody is using them: no finger has moved for a
+        few seconds while they are only half out or flying away (a lost end of a swipe, a stuck
+        animation), or nothing at all has happened for two minutes while they are fully out."""
+        if not self.visible:
+            return False
+        idle = now - self.touched
+        return idle > (120 if self.open and self.picking is None else 4)
+
+    def move(self):
         moving = False
         rate = 0.5 if self.following else 0.34
         for name, goal in (("p", self.target), ("q", 1.0 if self.picking is not None else 0.0)):

@@ -133,3 +133,69 @@ class OverviewDrawKeepsItsNames(unittest.TestCase):
             t.id for n in ast.walk(draw) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)
         ]
         self.assertEqual(names.count("r"), 1)
+
+    @staticmethod
+    def gestures():
+        import importlib.util
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        spec = importlib.util.spec_from_file_location("kuhaku_gestures", ROOT / "kuhaku-gestures.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_swipe_screens_go_away_when_nobody_uses_them(self):
+        """Lesson 21: a lost end of a swipe left a full-screen window up that ate every click."""
+        from types import SimpleNamespace
+
+        from gestures_overview import Overview
+
+        def ov(**kw):
+            base = dict(visible=True, open=False, picking=None, touched=100.0)
+            return SimpleNamespace(**{**base, **kw})
+
+        self.assertTrue(Overview.stuck(ov(), 105))  # half out, no finger for 5 s
+        self.assertFalse(Overview.stuck(ov(), 102))  # a finger still on the pad
+        self.assertFalse(Overview.stuck(ov(open=True), 160))  # fully out, someone choosing
+        self.assertTrue(Overview.stuck(ov(open=True), 230))  # fully out, forgotten
+        self.assertTrue(Overview.stuck(ov(open=True, picking=1), 105))  # a pick that never landed
+        self.assertFalse(Overview.stuck(ov(visible=False), 1000))
+
+        g = self.gestures()
+        freed = []
+        deck = SimpleNamespace(
+            win=SimpleNamespace(get_visible=lambda: True),
+            touched=100.0,
+            ov=SimpleNamespace(stuck=lambda now: False),
+            unstick=lambda: freed.append(1),
+        )
+        from unittest import mock
+
+        with mock.patch.object(g.time, "monotonic", return_value=106.0):
+            self.assertTrue(g.Deck.guard(deck))
+        self.assertEqual(freed, [1])
+        src = (ROOT / "kuhaku-gestures.py").read_text()
+        self.assertIn("GLib.timeout_add(1000, self.guard)", src)
+
+    def test_a_fault_in_the_overview_animation_hides_it(self):
+        from types import SimpleNamespace
+
+        from gestures_overview import Overview
+
+        hidden = []
+
+        def boom():
+            raise RuntimeError("a bad frame")
+
+        ov = SimpleNamespace(move=boom, anim=5, picking=2, hide=lambda: hidden.append(1))
+        self.assertFalse(Overview.step(ov))
+        self.assertEqual(hidden, [1])
+        self.assertIsNone(ov.anim)
+
+    def test_ctrl_alt_backspace_frees_the_screen(self):
+        src = (ROOT / "kuhaku-watchdog").read_text()
+        restart = src.split('if [ "${1:-}" = restart ]; then', 1)[1].split("\nfi\n", 1)[0]
+        self.assertIn("kill -USR2", restart)
+        self.assertIn("kuhaku-gestures.py", restart)
+        self.assertIn("signal.SIGUSR2, deck.unstick", (ROOT / "kuhaku-gestures.py").read_text())

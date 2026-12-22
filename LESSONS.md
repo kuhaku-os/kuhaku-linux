@@ -269,3 +269,20 @@ Rule: inside a drawing function each short name means one thing; a full-screen o
 depend on its draw finishing to go away.
 
 Guard: `tests/test_lessons.py` (`test_overview_draw_assigns_each_name_once`).
+
+## 21. A screen over everything takes itself away (2026-12)
+
+Clicks stopped reaching anything again after lesson 20 was fixed. That draw fault could only spoil
+pictures; the real hole was wider: both swipe screens in `kuhaku-gestures.py` (the sliding row and
+the overview cards) are full-screen windows above every app, and each went away only when its
+animation finished. Touchégg can lose the end of a swipe, and a fault can stop an animation; either
+way the window stayed up, invisible because it shows the screen beneath, and ate every click. The
+way out by keyboard, Ctrl+Alt+Backspace, restarted only the home screen and left it there.
+
+Rule: a window that covers the screen has a guard of its own that takes it away when nobody is
+using it (no finger for 5 s; cards fully out untouched for 2 minutes), its animation steps catch
+every fault and hide it, the guard writes down when it had to act, and Ctrl+Alt+Backspace clears it
+(SIGUSR2 to the gestures, or starts them again).
+
+Guard: `tests/test_lessons.py` (`test_swipe_screens_go_away_when_nobody_uses_them`,
+`test_a_fault_in_the_overview_animation_hides_it`, `test_ctrl_alt_backspace_frees_the_screen`).

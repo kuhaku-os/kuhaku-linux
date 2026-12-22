@@ -28,6 +28,7 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkX11, Gio, GLib, Gtk
 
+import kuhaku_log
 from gestures_common import (
     COMMIT,
     DISTANCE,
@@ -78,11 +79,13 @@ class Deck:
         self.gesture = None
         self.seen = None
         self.seen_at = 0.0
+        self.touched = 0.0  # when Touchégg last told of a finger
 
         self.bus = None
         self.connect()
         GLib.timeout_add(1500, self.remember)
         GLib.timeout_add_seconds(2, self.watch)
+        GLib.timeout_add(1000, self.guard)
 
     # --- Touchégg --------------------------------------------------------
     def connect(self):
@@ -109,6 +112,7 @@ class Deck:
         return kind, direction, pct, fingers
 
     def on_begin(self, _c, _s, _p, _i, _n, params):
+        self.touched = time.monotonic()
         kind, direction, pct, fingers = self.args(params)
         self.gesture = None
         if kind != SWIPE:
@@ -175,6 +179,7 @@ class Deck:
         return False
 
     def on_update(self, _c, _s, _p, _i, _n, params):
+        self.touched = time.monotonic()
         if self.gesture == "overview":
             self.ov.update(self.args(params)[2])
             return
@@ -188,6 +193,7 @@ class Deck:
             self.anim = GLib.timeout_add(16, self.step)
 
     def on_end(self, _c, _s, _p, _i, _n, params):
+        self.touched = time.monotonic()
         if self.gesture == "overview":
             self.gesture = None
             self.ov.end()
@@ -203,6 +209,57 @@ class Deck:
 
     # --- motion ----------------------------------------------------------
     def step(self):
+        try:
+            return self.move()
+        except Exception:
+            report("swipe animation")
+            self.anim = None
+            self.active = False
+            self.hide()
+            return False
+
+    # --- never in the way ------------------------------------------------
+    def guard(self):
+        """Both screens here are full-screen windows above everything, and while one is up no
+        click reaches any app. Touchégg can lose the end of a swipe, an animation can stop on a
+        fault: whatever the cause, a screen nobody is using goes away within a few seconds
+        (lesson 21)."""
+        try:
+            now = time.monotonic()
+            if self.win.get_visible() and now - self.touched > 5:
+                kuhaku_log.note("the swipe screen was left up with no finger on the pad; taken away")
+                self.unstick()
+            elif self.ov.stuck(now):
+                kuhaku_log.note("the overview was left up with nobody using it; taken away")
+                self.unstick()
+        except Exception:
+            report("guard")
+        return True
+
+    def unstick(self):
+        """Everything this program shows goes away at once and lets go of the keyboard
+        (also on SIGUSR2, which Ctrl+Alt+Backspace sends)."""
+        for owner in (self, self.ov):
+            if owner.anim:
+                GLib.source_remove(owner.anim)
+                owner.anim = None
+        self.active = False
+        self.done = None
+        self.gesture = None
+        try:
+            self.ov.picking = None
+            self.ov.hide()
+        except Exception:
+            report("unstick overview")
+            self.ov.win.hide()
+        self.hide()
+        try:
+            Gdk.Display.get_default().get_default_seat().ungrab()
+        except Exception:
+            report("ungrab")
+        return True
+
+    def move(self):
         diff = self.target - self.p
         self.p += diff * (0.35 if self.active else 0.22)
         settled = abs(diff) < 0.004
@@ -367,6 +424,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     deck = Deck()
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, deck.ov.toggle)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, deck.unstick)
     try:
         with open(PID_FILE, "w") as f:
             f.write(str(os.getpid()))

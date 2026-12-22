@@ -158,6 +158,58 @@ class Asking(PageCase):
         self.assertNotIn("cancel", [m.get("type") for m in self.page.messages if isinstance(m, dict)])
 
 
+AGENTS = [
+    {"id": "", "name": "Opus 5.6", "about": "the default"},
+    {"id": "model:sonnet", "name": "Sonnet 5.6", "about": "quick and capable"},
+    {"id": "acct:work", "name": "Claude · Work", "about": "in your Work account"},
+]
+
+
+class ChoosingTheModel(PageCase):
+    """The row under the line, and the red line itself, choose who answers."""
+
+    def setUp(self):
+        self.page = home()
+        tab = {"id": "1", "title": "", "status": "idle", "place": None}
+        old = [{"question": "Old one", "answer": "Yes.", "error": False, "time": 1794500000, "tab": "1"}]
+        self.page.js(
+            f"setTabs({json.dumps({'tabs': [tab], 'current': '1', 'agents': AGENTS})});"
+            f"setAnswers({json.dumps({'answers': old, 'show': False})}); return true;"
+        )
+        self.page.wait(150)
+
+    def closed(self):
+        return self.page.js("return document.getElementById('agentMenu').hidden;")
+
+    def test_the_red_line_opens_the_models_not_the_last_answer(self):
+        self.page.click("#inputRow .line")
+        self.assertEqual(self.page.js("return phase;"), "home")
+        self.assertFalse(self.closed())
+        self.assertLooksLike("home-models", tolerance=0.01)
+        self.page.click('[data-agent="model:sonnet"]')
+        self.assertIn({"type": "tab", "action": "agent", "id": "1", "agent": "model:sonnet"}, self.page.messages)
+        self.assertEqual(self.page.js("return document.getElementById('agentBtn').textContent;"), "Sonnet 5.6")
+        self.assertTrue(self.closed())
+
+    def test_escape_closes_only_the_choice(self):
+        self.page.type_into("#ask", "Half a thought")
+        self.page.click("#agentBtn")
+        self.assertFalse(self.closed())
+        ask_key(self.page, "Escape")
+        self.assertTrue(self.closed())
+        self.assertEqual(self.page.js("return document.getElementById('ask').value;"), "Half a thought")
+
+    def test_the_row_is_under_the_line_and_away_while_claude_works(self):
+        under = "return document.getElementById('tools').getBoundingClientRect().top >= document.getElementById('ask').getBoundingClientRect().bottom;"
+        self.assertTrue(self.page.js(under))
+        self.page.js("show('working', 'Next'); return true;")
+        self.assertTrue(
+            self.page.js(
+                "return document.getElementById('tools').hidden && getComputedStyle(document.getElementById('tools')).display === 'none';"
+            )
+        )
+
+
 class Night(PageCase):
     def setUp(self):
         self.page = home("night")

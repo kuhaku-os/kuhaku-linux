@@ -206,6 +206,7 @@ class ClaudeJobs(Home):
                 k: now[a]
                 for k, a in (
                     ("", "default"),
+                    ("model:opus", "opus"),
                     ("model:fable", "fable"),
                     ("model:sonnet", "sonnet"),
                     ("model:haiku", "haiku"),
@@ -236,6 +237,10 @@ class ClaudeJobs(Home):
                 "about": "the fastest, for short simple jobs; lightest on your plan",
             },
         ]
+        if not out[0]["name"].startswith("Opus"):  # another default (Settings → AI): Opus is still a choice
+            opus = jobs.model_label(seen.get("model:opus") or "claude-opus-5-6")
+            out.insert(1, {"id": "model:opus", "name": opus, "about": "most capable, for building and hard problems"})
+            out[0]["about"] = "the default, chosen in Settings"
         for f in sorted((accounts.config_dir() / "agents").glob("*.md")):
             head = f.read_text(errors="ignore")[:2000]
             m = re.search(r"^name:\s*(.+)$", head, re.M)

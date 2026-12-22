@@ -76,16 +76,16 @@
     </div>
 
     <label class="row" id="inputRow">
-      <span class="line" aria-hidden="true"></span>
+      <span class="line" aria-hidden="true" title="Choose the model"></span>
       <textarea id="ask" rows="1" placeholder="Ask Claude" autocomplete="off" spellcheck="false" autofocus></textarea>
-      <span class="tools">
-        <button class="mic" id="mic" title="Talk with Claude (Ctrl+Space)" aria-label="Talk with Claude"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M7 9v6M12 5v14M17 9v6"/></svg></button>
-        <button class="mic" id="histBtn" title="Earlier messages as a chat" aria-label="Earlier messages as a chat" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M4 9h10M10 15h10"/></svg></button>
-        <button class="mic" id="pic" title="Add a file for Claude" aria-label="Add a file for Claude"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M4 5h16v14H4z"/><path class="dot hot" d="M12.09 12.5A3.5 3.5 0 1 1 14.51 14.42A12 12 0 0 1 13.5 12.5z"/><path d="M4 19A12 12 0 0 0 10.5 12.5H13.5A12 12 0 0 0 20 19"/></svg></button>
-        <button class="mic" id="draw" title="Draw for Claude (Ctrl+D)" aria-label="Draw for Claude"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M15 4l5 5L9 20H4v-5z"/><path class="hot" d="M13 20h7"/></svg></button>
-      </span>
     </label>
-    <button class="agent" id="agentBtn" title="Who does this job" hidden></button>
+    <div class="under" id="tools">
+      <button class="mic" id="mic" title="Talk with Claude (Ctrl+Space)" aria-label="Talk with Claude"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M7 9v6M12 5v14M17 9v6"/></svg></button>
+      <button class="mic" id="pic" title="Add a file for Claude" aria-label="Add a file for Claude"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M4 5h16v14H4z"/><path class="dot hot" d="M12.09 12.5A3.5 3.5 0 1 1 14.51 14.42A12 12 0 0 1 13.5 12.5z"/><path d="M4 19A12 12 0 0 0 10.5 12.5H13.5A12 12 0 0 0 20 19"/></svg></button>
+      <button class="mic" id="draw" title="Draw for Claude (Ctrl+D)" aria-label="Draw for Claude"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M15 4l5 5L9 20H4v-5z"/><path class="hot" d="M13 20h7"/></svg></button>
+      <button class="mic" id="histBtn" title="Earlier messages as a chat" aria-label="Earlier messages as a chat" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M4 9h10M10 15h10"/></svg></button>
+      <button class="agent" id="agentBtn" title="Choose the model (or click the red line)" aria-expanded="false" aria-controls="agentMenu" hidden></button>
+    </div>
     <div class="agentmenu" id="agentMenu" hidden></div>
   </div>
 </main>

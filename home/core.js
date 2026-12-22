@@ -45,7 +45,7 @@ const native = (msg) => {
 };
 breathe();
 
-let pendingDraft = '', phase = 'home', hintTimer, history = [], historyAt = 0, showActivity = false, dictation = 'off', showWho = false;
+let pendingDraft = '', phase = 'home', hintTimer, history = [], historyAt = 0, showActivity = false, dictation = 'off';
 
 // Growing the line measures it at height auto for a moment: the page around it shrinks, and a
 // scrolled answer above would lose its place. Every scrolled box keeps its place across it.
@@ -196,7 +196,7 @@ function show(next, question) {
   }
   $('answer').hidden = next !== 'answer';
   $('answer').classList.remove('glance');
-  $('inputRow').hidden = next === 'working';
+  $('inputRow').hidden = $('tools').hidden = next === 'working';
   $('activity').hidden = next !== 'working' || !showActivity;
   $('tokens').hidden = next !== 'working' || !showActivity || !$('tokens').textContent;
   $('stopRow').hidden = next !== 'working' || !showActivity;
@@ -394,12 +394,8 @@ $('closeAnswer').addEventListener('click', () => {
   if (!quiet && jobs.tabs.length > 1) { native({ type: 'dismiss' }); return tabDo('close', jobs.current); }
   closeAnswer();
 });
-// Clicking the line beside the prompt shows earlier messages; again hides them.
-document.querySelector('#inputRow .line').addEventListener('click', (e) => {
-  e.preventDefault();
-  if (phase === 'answer') closeAnswer(); else if (answers.length) showAt(answers.length - 1);
-  else { showWho = !showWho; if (!showWho) $('agentMenu').hidden = true; drawAgent(); place(); }
-});
+// The red line opens the choice of model under it; again closes it. Earlier messages have their own button.
+document.querySelector('#inputRow .line').addEventListener('click', (e) => { e.preventDefault(); toggleAgents(); });
 // From home, the left arrow on an empty line brings the last answer back.
 document.addEventListener('keydown', (e) => {
   if (!e.altKey || page || panel) return;

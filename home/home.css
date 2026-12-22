@@ -262,7 +262,7 @@ body.dim .stage { opacity:.08; filter:blur(3px); pointer-events:none; }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--accent); flex-shrink:0; margin-left:-3px; }
 #inputRow { align-items:stretch; min-height:0; padding:8px 0; }
 #inputRow .line { height:auto; margin:3px 0; position:relative; cursor:pointer; }
-/* The line is the way back to earlier messages: a wider hit area than its 1.5px. */
+/* The line opens the choice of model: a wider hit area than its 1.5px. */
 #inputRow .line::before { content:""; position:absolute; inset:-6px -14px; }
 textarea { flex:1; border:0; outline:none; background:transparent; padding:0; margin:0; font:inherit; resize:none;
            font-size:26px; line-height:1.4; font-weight:200; letter-spacing:-.01em; color:var(--fg); caret-color:var(--accent);
@@ -315,12 +315,16 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 /* A tab's name: click the open tab (or double-click any) to rename it. */
 .jobtab input.tabname { font:inherit; color:var(--fg); background:none; border:0; outline:none; padding:0 0 1px; margin:0;
                         border-bottom:1px solid var(--accent); min-width:40px; max-width:240px; }
-/* Who does this tab's job: a quiet word under the line, its choices underneath. */
-.agent { border:0; background:none; padding:0; margin:-46px 0 0 23px; font:inherit; font-size:13.5px; font-weight:300; color:var(--muted);
-         cursor:pointer; align-self:flex-start; white-space:nowrap; flex-shrink:0; transition:color .15s; }
-.agent:hover { color:var(--fg); }
-.agentmenu { display:flex; flex-direction:column; gap:10px; margin:-42px 0 0 23px; font-size:14px; font-weight:300; color:var(--muted); }
-.agentmenu button { border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; transition:color .15s; text-align:left; }
+/* Under the line: talk, a file, a drawing, earlier messages, and who does this tab's job. The choice opens below. */
+.under { display:flex; align-items:center; margin:-50px 0 0 8px; flex-shrink:0; }
+.agent { border:0; background:none; padding:0; margin:0 0 0 12px; height:36px; font:inherit; font-size:13.5px; font-weight:300; color:var(--muted);
+         cursor:pointer; white-space:nowrap; transition:color .15s; }
+.agent:hover, .agent[aria-expanded="true"] { color:var(--fg); }
+.agentmenu { display:flex; flex-direction:column; gap:10px; margin:-42px 0 0 17px; font-size:14px; font-weight:300; color:var(--muted);
+             flex-shrink:0; max-height:44vh; overflow-y:auto; scrollbar-width:none; }
+.agentmenu h4 { margin:14px 0 0; font-size:12.5px; font-weight:300; color:var(--muted); }
+.agentmenu h4:first-child { margin-top:0; }
+.agentmenu button { flex-shrink:0; border:0; background:none; padding:0; font:inherit; color:inherit; cursor:pointer; transition:color .15s; text-align:left; }
 .agentmenu button small { font-size:12px; color:var(--muted); margin-left:14px; }
 .agentmenu button.anon { margin-top:6px; padding-top:12px; border-top:1px solid var(--faint); }
 .agentmenu button:hover, .agentmenu button.on { color:var(--fg); }
@@ -385,9 +389,7 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .mic.voice { color:var(--fg); opacity:1; }
 .mic.voice.listening { animation:pulse 1.4s ease-in-out infinite; }
 .mic.voice.thinking { opacity:.6; }
-.tools { display:flex; flex-direction:column; align-self:flex-start; margin:0 -8px 0 4px; flex-shrink:0; }
-.tools .mic { margin:0; }
-#inputRow .tools { flex-direction:row; flex-wrap:nowrap; gap:0; padding-top:0; }
+.under .mic { margin:0; }
 
 .answer { display:flex; flex-direction:column; gap:20px; min-height:0; animation:rise .6s cubic-bezier(.2,.7,.2,1) both; }
 .answer .nav { display:flex; align-items:center; gap:6px; margin:-8px 0 -6px -10px; color:var(--muted);

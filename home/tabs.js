@@ -41,24 +41,34 @@ function drawTabs() {
     $('qNow').hidden = !t.at;
   }
 }
-// Who does the job stays out of sight until the red line is clicked (earlier answers, or the line alone).
+// Who does the job: its name in the row under the line. A click on it, or on the red line, opens the choice.
 const askWho = (id) => (id || '').startsWith('agent:') ? agentName(id) : 'Claude';
+const AGENT_GROUPS = [['Model', (id) => !id || id.startsWith('model:')], ['Your agents', (id) => id.startsWith('agent:')], ['Another account', (id) => id.startsWith('acct:')]];
 function drawAgent() {
-  const t = curTab(), many = jobs.agents.length > 1;
-  if (phase === 'working') showWho = false;
-  $('agentBtn').hidden = !many || !(showWho || phase === 'answer');
-  if ($('agentBtn').hidden) $('agentMenu').hidden = true;
+  const t = curTab(), many = jobs.agents.length > 1, menu = $('agentMenu');
+  if (!many || phase === 'working') menu.hidden = true;
+  $('agentBtn').hidden = !many;
   $('agentBtn').textContent = agentName(t?.agent) + (t?.anon ? ' · anonymous' : '');
+  $('agentBtn').setAttribute('aria-expanded', !menu.hidden);
   if (dictation === 'off') ask.placeholder = 'Ask ' + askWho(t?.agent);
-  if (!many) $('agentMenu').hidden = true;
-  if (!$('agentMenu').hidden) $('agentMenu').innerHTML = jobs.agents.map((a) =>
-    `<button data-agent="${escT(a.id)}" class="${a.id === (t?.agent || '') ? 'on' : ''}">${escT(a.name)}${a.about ? `<small>${escT(a.about)}</small>` : ''}</button>`).join('') +
+  if (menu.hidden) return;
+  const row = (a) => `<button data-agent="${escT(a.id)}" class="${a.id === (t?.agent || '') ? 'on' : ''}">${escT(a.name)}${a.about ? `<small>${escT(a.about)}</small>` : ''}</button>`;
+  menu.innerHTML = AGENT_GROUPS.map(([name, mine]) => {
+    const list = jobs.agents.filter((a) => mine(a.id));
+    return list.length ? `<h4>${name}</h4>` + list.map(row).join('') : '';
+  }).join('') +
     `<button data-anon class="anon${t?.anon ? ' on' : ''}">Anonymous${t?.anon ? ' · on' : ''}<small>not kept in Kiroku or any log; erased from this computer when the tab closes (Anthropic still processes it). Starts a fresh conversation.</small></button>`;
 }
-$('agentBtn').addEventListener('click', (e) => {
-  e.preventDefault();
-  $('agentMenu').hidden = !$('agentMenu').hidden; drawAgent(); place();
-});
+function toggleAgents(on = $('agentMenu').hidden) { $('agentMenu').hidden = !on; drawAgent(); place(); }
+$('agentBtn').addEventListener('click', () => toggleAgents());
+// A click anywhere else, or Escape, closes the choice before anything behind it.
+document.addEventListener('click', (e) => {
+  if (!$('agentMenu').hidden && !e.target.closest('#agentMenu, #agentBtn, #inputRow .line')) toggleAgents(false);
+}, true);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('agentMenu').hidden) return;
+  e.preventDefault(); e.stopImmediatePropagation(); toggleAgents(false); focusInput();
+}, true);
 $('agentMenu').addEventListener('click', (e) => {
   if (e.target.closest('[data-anon]')) {
     $('agentMenu').hidden = true;

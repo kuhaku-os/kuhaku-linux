@@ -257,3 +257,15 @@ Rule: a security check reads the fact itself (the firmware's own variable, group
 when it cannot know, says "not visible" instead of a reassuring answer; a fix installs what it needs.
 
 Guard: `tests/test_lessons.py` (`test_security_checks_need_no_missing_tools`).
+
+## 20. A reused short name turns one bad frame into a dead mouse (2026-12)
+
+The window overview's `draw()` set `r` to the card corner radius, then reused `r` for the "Close
+all" button rect, which is None with fewer than three apps open. Picking an app then crashed on
+every animation frame, the pick never finished, and the overview stayed as an invisible window over
+the whole screen, so no click reached anything.
+
+Rule: inside a drawing function each short name means one thing; a full-screen overlay must never
+depend on its draw finishing to go away.
+
+Guard: `tests/test_lessons.py` (`test_overview_draw_assigns_each_name_once`).

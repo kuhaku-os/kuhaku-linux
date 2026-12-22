@@ -118,3 +118,18 @@ class SecurityChecks(unittest.TestCase):
         self.assertNotIn("this Mac", src)
         self.assertIn("apt-get install -y -q ufw", src)  # the firewall button brings its own firewall
         self.assertIn("can_read_system_log()", src)  # an unreadable journal is not "no failed logins"
+
+
+class OverviewDrawKeepsItsNames(unittest.TestCase):
+    def test_overview_draw_assigns_each_name_once(self):
+        """The overview's draw() reused "r" (corner radius) for the Close-all rect; with one or two
+        apps open that was None, every frame of the pick animation crashed, and the invisible
+        full-screen overview stayed up eating every click."""
+        import ast
+
+        tree = ast.parse((ROOT / "gestures_overview.py").read_text())
+        draw = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "draw")
+        names = [
+            t.id for n in ast.walk(draw) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)
+        ]
+        self.assertEqual(names.count("r"), 1)

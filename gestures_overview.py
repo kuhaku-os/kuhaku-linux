@@ -590,9 +590,9 @@ class Overview:
                 cr.stroke()
             cr.pop_group_to_source()
             cr.paint_with_alpha(alpha if chosen else alpha * 0.9)
-        r = self.all_rect()
-        if r and self.picking is None:
-            bx, by, bw, bh = r
+        ar = self.all_rect()  # not "r": r is the card corner radius, used again below
+        if ar and self.picking is None:
+            bx, by, bw, bh = ar
             by += y - self.top
             rounded(cr, bx, by, bw, bh, bh / 2)
             cr.set_source_rgba(*(accent if self.all_hot else (0.14, 0.14, 0.14)), 0.9 * alpha)

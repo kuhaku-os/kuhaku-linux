@@ -218,3 +218,12 @@ class ClaudeCodeUpdates(unittest.TestCase):
         line = '{"type":"control_response","response":{"subtype":"success","response":{"claude_code_version":"9","models":[{"value":"opus","resolvedModel":"claude-opus-9-9"},{"value":"claude-opus-5-5","resolvedModel":"claude-opus-5-5","overflow":true}]}}}'
         self.assertEqual(claude_models.parse(["noise", line]), {"version": "9", "models": {"opus": "claude-opus-9-9"}})
         self.assertIn("claude_models.resolved()", (ROOT / "kuhaku_claude.py").read_text())
+
+
+class KeyboardOnly(unittest.TestCase):
+    def test_the_home_screen_works_without_a_mouse(self):
+        css = (ROOT / "home" / "home.css").read_text()
+        self.assertRegex(css, r":focus-visible \{ outline:[^;]*!important")  # no control hides where focus is
+        js = (ROOT / "home" / "core.js").read_text()
+        self.assertIn("e.key === 'F6'", js)  # F6 reaches the top bar
+        self.assertIn("const BARS = ['.lead', '.status']", js)

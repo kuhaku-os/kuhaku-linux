@@ -656,3 +656,6 @@ svg .dot { fill:currentColor; stroke:none; }
 .pens .sw[data-pen=red]::before { background:var(--accent); }
 .pens .sw[data-pen=mark]::before { height:10px; background:var(--accent); opacity:.25; }
 .pens button.first { min-height:34px; padding:0 16px; background:var(--fg); color:var(--bg); }
+
+/* Moving with the keyboard (Tab, F6, arrows) always shows where you are, whatever a control's own style. */
+:is(button, a, input, select, [tabindex]):focus-visible { outline:1.5px solid var(--accent) !important; outline-offset:3px; border-radius:6px; }

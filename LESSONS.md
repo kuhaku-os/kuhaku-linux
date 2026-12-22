@@ -365,3 +365,15 @@ is the program, and the click ended in silence.
 Rule: an action that cannot work is not offered, and one that fails says so where it was pressed.
 
 Guard: `tests/test_miru.py`, `AppImages`; `uitests/test_miru_ui.py`, `Program`.
+
+## 28. A screen with no working mouse is still a screen you can use (2026-12)
+
+When clicks stopped reaching the home screen (lessons 20 to 22), there was no way to reach the top
+bar by keyboard: its icons were real buttons, but every one had `outline:none`, so Tab moved focus
+nowhere anyone could see, and nothing jumped to the bar.
+
+Rule: keyboard focus is always visible on the home screen (one `:focus-visible` rule over every
+control's own style), and F6 moves between the top bar's two halves and the Ask line; Left and Right
+move along the bar, Enter presses, Escape goes back.
+
+Guard: `tests/test_lessons.py` (`test_the_home_screen_works_without_a_mouse`).

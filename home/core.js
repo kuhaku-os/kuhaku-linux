@@ -476,3 +476,30 @@ window.setDraft = ({ text, next }) => {
     else if (!ask.value) setAsk(next);
   }
 };
+
+// The whole screen by keyboard: F6 jumps to the top bar's left (menu and apps), again to its right
+// (connections, battery, date, time), again back to the Ask line. In the bar, Left and Right move
+// between its buttons, Enter or Space presses one, Escape goes back to the Ask line.
+const barButtons = (sel) => [...document.querySelectorAll(sel + ' button')].filter((b) => !b.hidden && b.offsetParent);
+const BARS = ['.lead', '.status'];
+document.addEventListener('keydown', (e) => {
+  const here = BARS.findIndex((s) => document.activeElement && document.activeElement.closest(s));
+  if (e.key === 'F6' && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    let next = e.shiftKey ? (here === -1 ? BARS.length - 1 : here - 1) : here + 1;
+    while (next >= 0 && next < BARS.length && !barButtons(BARS[next]).length) next += e.shiftKey ? -1 : 1;
+    if (next < 0 || next >= BARS.length) { document.activeElement && document.activeElement.blur(); focusInput(); return; }
+    barButtons(BARS[next])[0].focus({ focusVisible: true });
+    return;
+  }
+  if (here === -1) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const all = [...barButtons(BARS[0]), ...barButtons(BARS[1])];
+    const i = all.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    all[(i + (e.key === 'ArrowLeft' ? all.length - 1 : 1)) % all.length].focus({ focusVisible: true });
+  } else if (e.key === 'Escape' && !panel && !page) {
+    document.activeElement.blur(); focusInput();
+  }
+});

@@ -256,6 +256,9 @@ never work.
 Rule: a security check reads the fact itself (the firmware's own variable, group membership) and,
 when it cannot know, says "not visible" instead of a reassuring answer; a fix installs what it needs.
 
+Later the button did install `ufw` and load its rules, but left its service stopped, so Kansei and the
+network watch went on saying "off" until a restart. A fix leaves behind the state its own check reads.
+
 Guard: `tests/test_lessons.py` (`test_security_checks_need_no_missing_tools`).
 
 ## 20. A reused short name turns one bad frame into a dead mouse (2026-12)

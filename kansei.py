@@ -715,7 +715,8 @@ class Kansei:
                         " && ufw default deny incoming && ufw default allow outgoing"
                         # your own devices over Tailscale stay welcome
                         " && { ! ip link show tailscale0 >/dev/null 2>&1 || ufw allow in on tailscale0; }"
-                        " && ufw --force enable",
+                        # enable loads the rules; the service must run too, or it reads as off until a restart
+                        " && ufw --force enable && systemctl enable ufw && systemctl restart ufw",
                     ],
                     capture_output=True,
                     text=True,

@@ -117,6 +117,8 @@ class SecurityChecks(unittest.TestCase):
         self.assertNotIn("mokutil", src)
         self.assertNotIn("this Mac", src)
         self.assertIn("apt-get install -y -q ufw", src)  # the firewall button brings its own firewall
+        # ...and starts its service, which is what Kansei and the network watch look at
+        self.assertIn("ufw --force enable && systemctl enable ufw && systemctl restart ufw", src)
         self.assertIn("can_read_system_log()", src)  # an unreadable journal is not "no failed logins"
 
 

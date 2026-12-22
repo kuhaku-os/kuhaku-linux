@@ -95,9 +95,9 @@ function show(v) {
   view = v;
   paper.hidden = v !== 'note'; $('todos').hidden = v !== 'todos'; $('nothing').hidden = v !== 'nothing';
   const gone = !!(note && note.deleted);
-  $('tools').hidden = $('tools2').hidden = v !== 'note' || gone;
+  $('tools').hidden = (v !== 'note' && v !== 'todos') || gone;
   $('gone').hidden = v !== 'note' || !gone;
-  if (v === 'todos') { $('tools2').hidden = false; for (const b of $('tools2').children) b.hidden = b.dataset.do !== 'ask'; } else for (const b of $('tools2').children) b.hidden = false;
+  for (const b of $('tools').children) b.hidden = v === 'todos' && b.dataset.do !== 'ask';
   if (v !== 'note') $('nothing').textContent = 'Choose a note, or press Ctrl+N.';
 }
 function openNote(id) {
@@ -553,9 +553,13 @@ const MENUS = {
     ['Take out to-dos', () => ask('todos')], ['Sum up', () => ask('short')], null,
     ['Save as PDF', () => { flushThen(() => send('export', { id: note.id, as: 'pdf' })); }], ['Save as Markdown', () => flushThen(() => send('export', { id: note.id, as: 'md' }))],
     ['Show the notes folder', () => send('showFile')]],
-  more: () => noteMenu(note),
+  more: () => [['To do', () => style('todo'), 'Ctrl+Shift+L'], ['Picture', () => send('picture')], ['Style', () => inside('style'), '›'], null,
+    ['Take out', () => inside('take'), '›'], null, ...noteMenu(note)],
 };
 function flushThen(f) { for (const k of [...figs.values()]) if (k.live) sleep(k); flush(); if (note.fresh) return toast('Nothing written yet'); const go = () => (busy || dirty ? setTimeout(go, 60) : f()); go(); }
+// One menu inside another takes its place, under the same word.
+function inside(name) { const b = $('bar').querySelector('[data-menu]'); under(b, MENUS[name]()); }
+function under(b, items) { const r = b.getBoundingClientRect(); openMenu(items, r.left - 22, r.bottom + 2, b); }
 let menuFor = null;
 function openMenu(items, x, y, from = null) {
   const m = $('menu');
@@ -576,7 +580,7 @@ function closeMenu() { $('menu').hidden = true; menuFor = null; }
 document.addEventListener('pointerdown', (e) => { if (!$('menu').hidden && !e.target.closest('#menu') && !(menuFor && menuFor.contains(e.target))) closeMenu(); }, true);
 $('bar').addEventListener('mousedown', (e) => { if (e.target.closest('.words')) e.preventDefault(); });    // the caret stays in the note
 const DO = {
-  draw: startDrawing, todo: () => style('todo'), picture: () => send('picture'), ask: () => openAsk(),
+  draw: startDrawing, ask: () => openAsk(),
   putBack: () => { send('putBack', { id: note.id }); toast('Put back'); closeNote(); },
   throwAway: () => { send('throwAway', { id: note.id }); toast('In the Trash'); closeNote(); },
 };
@@ -584,7 +588,7 @@ $('bar').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.id === 'sideBtn') return document.body.classList.toggle('alone');
   if (b.dataset.do) return DO[b.dataset.do]();
-  if (b.dataset.menu) { if (menuFor === b) return closeMenu(); const r = b.getBoundingClientRect(); openMenu(MENUS[b.dataset.menu](), r.left - 22, r.bottom + 2, b); }
+  if (b.dataset.menu) { if (menuFor === b) return closeMenu(); under(b, MENUS[b.dataset.menu]()); }
 });
 $('newBtn').onclick = () => newNote();
 

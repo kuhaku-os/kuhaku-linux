@@ -47,19 +47,38 @@ class KamiPage(PageCase):
             self.assertEqual(self.page.js("return innerWidth;"), width)
             at = self.page.js(
                 "const x = (s) => document.querySelector(s).getBoundingClientRect(), p = x('#paper > [data-k=p]');"
-                "return {draw: x('[data-do=draw]').left, title: x('[data-k=title]').left, words: p.left, long: p.width,"
+                "return {mark: x('#sideBtn path').left, title: x('[data-k=title]').left, words: p.left, long: p.width,"
                 " gap: x('[data-k=title]').top - x('#bar').bottom, fig: x('.fig').right, end: x('#scroll').right,"
                 " name: getComputedStyle(document.querySelector('[data-k=title]'), '::before').content,"
                 " over: document.querySelector('#scroll').scrollHeight - document.querySelector('#scroll').clientHeight};"
             )
-            self.assertAlmostEqual(at["title"], at["draw"], delta=2)
-            self.assertAlmostEqual(at["words"], at["draw"], delta=2)
+            self.assertAlmostEqual(at["title"], at["mark"], delta=2)
+            self.assertAlmostEqual(at["words"], at["mark"], delta=2)
             self.assertLess(at["gap"], 30)
             self.assertLessEqual(at["long"], 760)
             self.assertLess(at["end"] - at["fig"], 60, "a drawing has the whole width")
             self.assertIn("New note", at["name"], "a note without a title says so")
             if at["fig"] < 1200:
                 self.assertLessEqual(at["over"], 0, "a short note does not scroll")
+
+    def test_the_bar_is_three_words_and_more_holds_the_rest(self):
+        self.open("# Garden\nwords")
+        words = (
+            "return [...document.querySelectorAll('%s')].filter(b => b.offsetWidth).map(b => b.firstChild.textContent);"
+        )
+        self.assertEqual(self.page.js(words % "#bar .words button"), ["Draw", "Ask", "More"])
+        self.page.click("[data-menu=more]")
+        more = self.page.js(words % "#menu button")
+        self.assertEqual(more, ["To do", "Picture", "Style", "Take out", "Pin to the top", "Move to Home", "Delete"])
+        for name, has in (("Style", "Heading"), ("Take out", "Save as PDF")):
+            self.page.js(
+                f"[...document.querySelectorAll('#menu button')].find(b => b.firstChild.textContent === '{name}').click();"
+            )
+            self.assertIn(has, self.page.js(words % "#menu button"))
+            self.page.click("[data-menu=more]")  # closed
+            self.page.click("[data-menu=more]")
+        self.page.click("#menu button")
+        self.assertIn("- [ ] ", self.page.js("return markdown();"))
 
     def test_a_finger_draws_two_scroll(self):
         self.open("# Garden\n![](kami:d.svg)")

@@ -38,6 +38,29 @@ class KamiPage(PageCase):
         self.assertFalse(self.page.js("return dirty;"), "opening a note changes nothing")
         self.assertLooksLike("kami-note")
 
+    def test_a_note_starts_top_left_however_wide_the_window(self):
+        """It once floated in a narrow column in the middle of a wide screen, the drawing with it."""
+        for width in (1280, 1900):
+            self.page.view.set_size_request(width, 1000)
+            self.open("# \n![](kami:d.svg)\nwords")
+            self.page.wait(200)
+            self.assertEqual(self.page.js("return innerWidth;"), width)
+            at = self.page.js(
+                "const x = (s) => document.querySelector(s).getBoundingClientRect(), p = x('#paper > [data-k=p]');"
+                "return {draw: x('[data-do=draw]').left, title: x('[data-k=title]').left, words: p.left, long: p.width,"
+                " gap: x('[data-k=title]').top - x('#bar').bottom, fig: x('.fig').right, end: x('#scroll').right,"
+                " name: getComputedStyle(document.querySelector('[data-k=title]'), '::before').content,"
+                " over: document.querySelector('#scroll').scrollHeight - document.querySelector('#scroll').clientHeight};"
+            )
+            self.assertAlmostEqual(at["title"], at["draw"], delta=2)
+            self.assertAlmostEqual(at["words"], at["draw"], delta=2)
+            self.assertLess(at["gap"], 30)
+            self.assertLessEqual(at["long"], 760)
+            self.assertLess(at["end"] - at["fig"], 60, "a drawing has the whole width")
+            self.assertIn("New note", at["name"], "a note without a title says so")
+            if at["fig"] < 1200:
+                self.assertLessEqual(at["over"], 0, "a short note does not scroll")
+
     def test_a_finger_draws_two_scroll(self):
         self.open("# Garden\n![](kami:d.svg)")
         self.assertFalse(

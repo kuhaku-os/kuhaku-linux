@@ -114,7 +114,7 @@ window.showNote = (n) => {
   const at = same ? where() : null, y = $('scroll').scrollTop;
   note = n; inks = n.inks || {}; dirtyInks.clear(); dirty = false;
   paper.contentEditable = n.deleted ? 'false' : 'true';
-  paper.classList.remove('new');
+ 
   draw(parse(n.md));
   past = [state()]; future = []; if (!same) hideCard();
   show('note');
@@ -126,7 +126,7 @@ function newNote(title = '') {
   flush();
   note = { id: newId(), folder: list.place.startsWith('folder:') ? list.place.slice(7) : '', title: '', fresh: true };
   inks = {}; dirtyInks.clear(); dirty = false;
-  paper.contentEditable = 'true'; paper.classList.add('new');
+  paper.contentEditable = 'true';
   draw([{ k: 'title', t: '' }]);
   if (title) paper.firstChild.textContent = title;
   past = [state()]; future = [];
@@ -333,7 +333,7 @@ paper.addEventListener('beforeinput', (e) => {
   if (t === 'insertText' && wide) { e.preventDefault(); cut(); type(e.data || ''); return did(true); }
 });
 paper.addEventListener('input', (e) => {
-  paper.classList.remove('new');
+ 
   if (!e.isComposing && e.inputType === 'insertText' && e.data === ' ') shortcut();
   did(false);
 });
@@ -423,7 +423,7 @@ paper.addEventListener('paste', (e) => {
 const asWritten = (t) => fromPlain(t.replace(/\r/g, '').replace(/\n+$/, ''));
 function bring(md) {
   const blocks = parse(md).map((b) => (b.k === 'title' ? { ...b, k: 'h' } : b));
-  insert(blocks); paper.classList.remove('new'); did(true);
+  insert(blocks); did(true);
 }
 function pictureFrom(data) {
   const files = [...(data?.files || [])].filter((f) => /^image\//.test(f.type));
@@ -483,7 +483,7 @@ function newInk(after, h = 320) {
   if (after) after.after(fig); else paper.append(fig);
   if (isText(after) && !after.textContent && after !== paper.firstChild) after.remove();
   if (!fig.nextSibling) fig.after(make({ k: 'p', t: '' }));
-  paper.classList.remove('new');
+ 
   tidy();
   const k = figs.get(fig); wake(k); return k;
 }

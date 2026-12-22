@@ -45,11 +45,14 @@ main { flex:1; min-width:0; display:flex; flex-direction:column; position:relati
 .words button { font-size:13.5px; color:var(--muted); min-height:44px; white-space:nowrap; }
 .words button:hover, .words button.on, .words button.first { color:var(--fg); }
 #scroll { flex:1; overflow-y:auto; overflow-x:hidden; scrollbar-width:thin; }
-#paper { max-width:720px; min-height:calc(100% - 200px); margin:0 auto; padding:36px 40px 200px; box-sizing:content-box; outline:none; caret-color:var(--accent);
+/* One left edge: the paper, the to-dos and the asking start under the bar's first word (10 + 44 + 14). Words keep a
+   width that reads well; drawings and pictures get all of it. */
+#paper { min-height:100%; padding:14px 40px 160px 68px; box-sizing:border-box; outline:none; caret-color:var(--accent);
   font-size:15px; line-height:1.62; overflow-wrap:anywhere; counter-reset:n; }
+#paper > div:not(.fig) { max-width:760px; }
 #paper > div { position:relative; min-height:1.62em; white-space:pre-wrap; }
 #paper > [data-k=title] { font-size:30px; font-weight:200; line-height:1.25; min-height:1.25em; margin-bottom:14px; letter-spacing:-.01em; }
-#paper > [data-k=title]:only-child:has(> br:only-child)::before, #paper.new > [data-k=title]:has(> br:only-child)::before { content:'New note'; color:var(--muted); opacity:.6; position:absolute; pointer-events:none; }
+#paper > [data-k=title]:has(> br:only-child)::before { content:'New note'; color:var(--muted); opacity:.6; position:absolute; pointer-events:none; }
 #paper > [data-k=h] { font-size:20px; margin-top:18px; line-height:1.4; min-height:1.4em; }
 #paper > [data-k=h2] { font-size:15px; font-weight:400; margin-top:12px; }
 #paper > [data-k=li], #paper > [data-k=num], #paper > [data-k=todo] { padding-left:calc(30px + var(--in, 0) * 26px); padding-top:3px; padding-bottom:3px; }
@@ -94,7 +97,7 @@ main { flex:1; min-width:0; display:flex; flex-direction:column; position:relati
 body.inking { user-select:none; -webkit-user-select:none; }
 
 /* to do, nothing */
-#todos { max-width:720px; margin:0 auto; padding:36px 40px 120px; }
+#todos { max-width:760px; padding:14px 40px 120px 68px; }
 #todos h1 { font-size:30px; font-weight:200; margin:0 0 22px; letter-spacing:-.01em; }
 #todos h2 { font-size:12.5px; font-weight:300; color:var(--muted); margin:26px 0 4px; cursor:pointer; }
 #todos h2:hover { color:var(--fg); }
@@ -102,11 +105,11 @@ body.inking { user-select:none; -webkit-user-select:none; }
 #todos button i { width:12px; height:12px; flex:none; margin-top:5px; box-shadow:inset 0 0 0 1px var(--fg); }
 #todos button.on { color:var(--muted); }
 #todos button.on i { background:var(--fg); }
-#nothing { height:100%; display:grid; place-items:center; color:var(--muted); font-size:15px; }
+#nothing { padding:22px 40px 0 68px; color:var(--muted); font-size:15px; }
 
 /* asking */
-#ask { flex:none; box-shadow:0 -1px 0 var(--faint); padding:8px 40px 18px; }
-#ask > div { max-width:720px; margin:0 auto; }
+#ask { flex:none; box-shadow:0 -1px 0 var(--faint); padding:8px 40px 18px 68px; }
+#ask > div { max-width:760px; }
 .quick { display:flex; gap:22px; flex-wrap:wrap; }
 .quick button { font-size:13px; color:var(--muted); min-height:40px; }
 .quick button:hover, .quick button.on { color:var(--fg); }
@@ -142,7 +145,9 @@ body.inking { user-select:none; -webkit-user-select:none; }
   :root, body.night { --bg:#fff; --fg:#111; --muted:#666; --line:rgba(17,17,17,.2); --faint:rgba(17,17,17,.08); --sheet:#fff; }
   html, body, main, #scroll { display:block; height:auto; overflow:visible; }
   #side, #bar, #ask, #menu, #toast, .pens, .take { display:none !important; }
-  #paper { padding:0; max-width:none; }
+  #paper { padding:0; min-height:0; }
+  #paper > div:not(.fig) { max-width:none; }
+  #paper > [data-k=title]:has(> br:only-child) { display:none; }
   #paper > .fig, #paper > [data-k=todo], #paper > [data-k=li] { break-inside:avoid; }
   .fig.live { box-shadow:none; }
 }

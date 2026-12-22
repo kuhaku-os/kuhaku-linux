@@ -343,3 +343,12 @@ one. Nothing was harmed, but four tests failed and could have done worse.
 Rule: a hook drops git's variables (`git rev-parse --local-env-vars`) before it runs anything else.
 
 Guard: `tests/test_guard.py`, `test_the_commit_hook_drops_gits_own_words`.
+
+## 26. A page is looked at on the size of screen it is used on (2026-12)
+
+Kami's notes sat in a narrow centred column. At 1280 wide, where the tests take their pictures, it
+looked right; on a real 1920 screen a note began in the middle of nowhere, its drawing a small box.
+
+Rule: one left edge, under the bar's first word. Check a new page at 1280 and at 1900 wide.
+
+Guard: `uitests/test_kami_ui.py`, `test_a_note_starts_top_left_however_wide_the_window`.

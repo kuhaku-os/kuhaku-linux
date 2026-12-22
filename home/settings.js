@@ -160,7 +160,7 @@ function noticesPlace(p) {
 
 // Privacy: the lock, the phone's camera, what the AI may do, and what is kept.
 function privacyPlace(p) {
-  const pv = p.privacy || { eye: 1, answers: 0, picture: false }, pw = p.power || {}, ul = p.unlock;
+  const pv = p.privacy || { eye: 1, netwatch: 1, netwatch_ai: 1, answers: 0, picture: false }, pw = p.power || {}, ul = p.unlock;
   const mode = p.permission_mode === 'bypassPermissions' ? 'Anything, and asks before what cannot be undone.' : 'Careful: it reads and edits files, but runs no commands.';
   const ask = (key, label, word, hint, sure) => settingsAsk === key
     ? { n: label, h: sure, c: WORD(word, `data-act2="do" data-v="${key}"`, true) }
@@ -193,6 +193,11 @@ function privacyPlace(p) {
     { n: 'The safety net', h: 'Whatever it may do, it never wipes disks, deletes whole folders outright, force-pushes over main, sends secrets over the network or adds login keys.', k: 'guard safety protection', c: '' },
     { n: 'Look through the phone', h: pv.eye ? 'When you ask, it takes one picture with your phone, if the camera page is open there. Nothing is streamed.' : 'Off. The AI cannot ask your phone for a picture.',
       k: 'camera phone eye picture', c: SWITCH(!!pv.eye, `data-switch="privacy_eye" data-v="${pv.eye ? 0 : 1}"`, 'Look through the phone') }] });
+  parts.push({ cap: 'Network watch', rows: [
+    { n: 'Watch the network', h: pv.netwatch ? 'Looks at each network you join, and again when the router or Bluetooth changes: a copy of the network, a router that changed, a weak lock. Something worth a look gets one quiet card. The result is under Wi‑Fi → Safety.' : 'Off. Nothing is checked by itself; Wi‑Fi → Safety can still check when you ask.',
+      k: 'network security wifi vpn bluetooth safety watch suspicious', c: SWITCH(!!pv.netwatch, `data-switch="privacy_netwatch" data-v="${pv.netwatch ? 0 : 1}"`, 'Watch the network') },
+    { n: 'Ask the AI what it means', h: pv.netwatch_ai ? 'Claude reads what was found (network names and addresses, never what you send) and says in a sentence whether all is well and what to do.' : 'Off. Only the plain checks, nothing leaves this computer.',
+      k: 'network security ai claude safety', c: SWITCH(!!pv.netwatch_ai, `data-switch="privacy_netwatch_ai" data-v="${pv.netwatch_ai ? 0 : 1}"`, 'Ask the AI what it means') }] });
   parts.push({ cap: 'Kept on this computer', rows: [
     ask('forget-answers', 'Answers', 'Forget', pv.answers ? `${pv.answers} answers, the last 300 at most. They come back with Alt + Left.` : 'None kept.', 'Press again to forget every answer. This cannot be undone.'),
     pv.picture && ask('forget-picture', 'The phone’s last picture', 'Forget', 'Only the last one is kept.', 'Press again to delete it.')] });

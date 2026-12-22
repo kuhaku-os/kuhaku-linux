@@ -19,7 +19,7 @@ function openPanel(name) {
   if (name === 'light') renderLight();
   if (name === 'account') renderAccounts();
   if (name === 'notices') { notices = null; renderNotices(); native({ type: 'panel', action: 'notices' }); }
-  if (name === 'wifi') { native({ type: 'panel', action: 'vpn' }); bt.note = ''; native({ type: 'panel', action: 'bt' }); wifi.open = null; renderWifi(); native({ type: 'panel', action: 'wifi' }); native({ type: 'panel', action: 'wifi', rescan: true }); }
+  if (name === 'wifi') { native({ type: 'panel', action: 'vpn' }); safety.asked = ''; native({ type: 'panel', action: 'safety' }); bt.note = ''; native({ type: 'panel', action: 'bt' }); wifi.open = null; renderWifi(); native({ type: 'panel', action: 'wifi' }); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (name === 'battery') {
     renderBattery(); native({ type: 'panel', action: 'battery' });
     panelTimer = setInterval(() => native({ type: 'panel', action: 'battery' }), 10000);
@@ -64,6 +64,7 @@ window.panelData = ({ action, data }) => {
     vpn.data = data.vpns; vpn.busy = null;
     if (action === 'vpn-switch') vpn.note = data.ok ? {} : { [data.id]: data.error };
   }
+  if (action === 'safety') gotSafety(data);
   if (panel === 'wifi' && action.startsWith('vpn')) renderWifi();
   if (action.startsWith('bt') && data) { bt.data = data; bt.busy = null; bt.scanning = false; bt.toggling = false; if (data.note !== undefined) bt.note = data.note; }
   if (panel === 'wifi' && action.startsWith('bt')) renderWifi();
@@ -105,7 +106,8 @@ $('panel').addEventListener('click', (e) => {
     native({ type: 'panel', action: 'vpn-switch', id: v, on: !x.on });
     if (x.kind === 'defguard') closePanel();
   }
-  if (a === 'ntab') { wifi.tab = v; wifi.open = null; renderWifi(); return; }
+  if (a === 'ntab') { wifi.tab = v; wifi.open = null; renderWifi(); if (v === 'safety') gotSafety(safety.data); return; }
+  if (a === 'safety-check') { checkSafety('check'); return; }
   if (a === 'wifi-off') { wifi.toggling = true; native({ type: 'panel', action: 'wifi-radio', on: !wifi.data?.enabled }); renderWifi(); }
   if (a === 'wifi-rescan') { wifi.scanning = true; renderWifi(); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (a === 'wifi-disconnect') native({ type: 'panel', action: 'wifi-disconnect', ssid: v });
@@ -299,12 +301,45 @@ $('panel').addEventListener('click', (e) => {
   }
 });
 
-// One card under the Wi‑Fi mark, three tabs on top: Wi‑Fi, VPN (when there are any) and Bluetooth.
+// Safety: kuhaku-netguard.py's last look at the network (Wi‑Fi, router, VPN, Bluetooth), and the AI's word on it.
+const safety = { data: null, busy: '', asked: '' };
+const SAFE_LEVELS = ['ok', 'note', 'warn', 'alert'];
+function checkSafety(how) { safety.busy = how; safety.asked = how; if (panel === 'wifi') renderWifi(); native({ type: 'panel', action: 'safety', how }); }
+function gotSafety(d) {
+  if (d !== safety.data) { safety.data = d; safety.busy = ''; }
+  if (panel !== 'wifi') return;
+  if (wifi.tab === 'safety' && !safety.busy) {
+    // Opened: look again if the last look is old; then the AI, when it is on and has not read this one.
+    if (!safety.asked && (!d || !d.at || Date.now() / 1000 - d.at > 300)) return checkSafety('check');
+    if (d && d.ai_on && !d.ai && safety.asked !== 'ai' && SAFE_LEVELS.indexOf(d.level) > 0) return checkSafety('ai');
+  }
+  renderWifi();
+}
+window.openSafety = () => { if (page) closePage(); if (panel !== 'wifi') openPanel('wifi'); wifi.tab = 'safety'; safety.asked = ''; renderWifi(); native({ type: 'panel', action: 'safety' }); };
+function safetySection() {
+  const d = safety.data;
+  let h = `<div class="p-head"><h2 class="p-title">Safety</h2>${safety.busy ? '' : '<button class="p-link" data-act="safety-check">Check now</button>'}</div>`;
+  if (safety.busy === 'check' || (!d || !d.at)) return h + `<div class="p-wait" style="margin-top:26px"><span class="dot"></span>${safety.busy ? 'Looking at the network…' : 'Not checked yet.'}</div>`;
+  const mins = Math.round((Date.now() / 1000 - d.at) / 60);
+  h += `<p class="p-sub">${esc(d.headline)}${d.network ? ' · ' + esc(d.network) : ''} · ${mins < 1 ? 'just now' : mins < 60 ? mins + ' min ago' : Math.round(mins / 60) + ' h ago'}</p>`;
+  if (safety.busy === 'ai') h += '<div class="p-wait" style="margin-top:18px"><span class="dot"></span>Asking the AI what it means…</div>';
+  else if (d.ai && d.ai.verdict) h += `<p class="safe-ai">${esc(d.ai.verdict)}</p>` + (d.ai.advice || []).map((x) => `<p class="safe-step">${esc(x)}</p>`).join('');
+  else if (d.ai && d.ai.error) h += `<p class="p-sub" style="margin-top:14px">${esc(d.ai.error)}</p>`;
+  const look = (d.findings || []).filter((x) => x.level !== 'ok'), fine = (d.findings || []).filter((x) => x.level === 'ok');
+  const row = (x) => `<li class="net fact"><div class="top"><span class="n">${esc(x.title)}</span>${x.level === 'warn' || x.level === 'alert' ? '<span class="cdot"></span>' : ''}</div>` +
+    (x.detail ? `<div class="note${x.level === 'alert' ? ' err' : ''}">${esc(x.detail)}</div>` : '') + '</li>';
+  if (look.length) h += `<div class="p-label"><span>To know</span></div><ul class="nets">${look.map(row).join('')}</ul>`;
+  if (fine.length) h += `<div class="p-label"><span>Fine</span></div><ul class="nets">${fine.map(row).join('')}</ul>`;
+  if (!d.watch) h += '<p class="p-sub" style="margin-top:22px">The watch is off: nothing is checked by itself. <button class="p-link inline" data-act="settings" data-v="privacy">Turn it on</button></p>';
+  return h;
+}
+
+// One card under the Wi‑Fi mark, four tabs on top: Wi‑Fi, VPN (when there are any), Bluetooth and Safety.
 function netTabs() {
-  const tabs = [['wifi', 'Wi‑Fi'], ...(vpn.data && vpn.data.length ? [['vpn', 'VPN']] : []), ['bt', 'Bluetooth']];
+  const tabs = [['wifi', 'Wi‑Fi'], ...(vpn.data && vpn.data.length ? [['vpn', 'VPN']] : []), ['bt', 'Bluetooth'], ['safety', 'Safety']];
   const cur = tabs.some(([k]) => k === wifi.tab) ? wifi.tab : 'wifi';
   return '<nav class="ntabs">' + tabs.map(([k, label]) => {
-    const live = k === 'vpn' ? vpn.data.some((x) => x.on) : k === 'bt' ? (bt.data?.devices || []).some((x) => x.connected) : false;
+    const live = k === 'vpn' ? vpn.data.some((x) => x.on) : k === 'bt' ? (bt.data?.devices || []).some((x) => x.connected) : k === 'safety' ? SAFE_LEVELS.indexOf(safety.data?.level) >= 2 : false;
     return `<button class="ntab${k === cur ? ' on' : ''}" data-act="ntab" data-v="${k}">${label}${live ? '<span class="cdot"></span>' : ''}</button>`;
   }).join('') + '</nav>';
 }
@@ -313,6 +348,7 @@ const showBtn = () => `<button class="p-link pw-show" data-act="wifi-show" onmou
 function renderWifi() {
   if (wifi.tab === 'vpn' && vpn.data && vpn.data.length) return showNet(netTabs() + vpnSection());
   if (wifi.tab === 'bt') return showNet(netTabs() + btSection());
+  if (wifi.tab === 'safety') return showNet(netTabs() + safetySection());
   const d = wifi.data, on = d ? d.enabled : true;
   let h = netTabs() + `<div class="p-head"><h2 class="p-title">Wi‑Fi</h2><button class="switch${on !== wifi.toggling ? ' on' : ''}" data-act="wifi-off" title="Turn Wi‑Fi ${on ? 'off' : 'on'}"></button></div>`;
   if (!d) h += '<div class="p-wait" style="margin-top:26px"><span class="dot"></span>Looking for networks…</div>';

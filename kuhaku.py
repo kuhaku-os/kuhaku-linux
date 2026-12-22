@@ -558,6 +558,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
                 report()
         elif parts == ["notices"]:  # F9
             GLib.idle_add(self.open_panel, "notices")
+        elif parts == ["safety"]:  # the network watch's card: Show
+            GLib.idle_add(self.key_js, "openSafety()")
         elif parts == ["display"]:  # F7
             GLib.idle_add(self.key_js, "openPage('settings', 'display')")
         elif parts == ["apps"]:  # Super+Space: find an app, like Spotlight; again to close

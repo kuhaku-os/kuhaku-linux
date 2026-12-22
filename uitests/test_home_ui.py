@@ -332,7 +332,7 @@ class NetworkCard(PageCase):
     def test_one_tab_at_a_time(self):
         self.assertEqual(
             self.page.js("return [...document.querySelectorAll('.ntab')].map(t => t.textContent);"),
-            ["Wi‑Fi", "VPN", "Bluetooth"],
+            ["Wi‑Fi", "VPN", "Bluetooth", "Safety"],
         )
         self.assertIn("Office", self.shown())
         self.assertNotIn("Headphones", self.shown())
@@ -341,6 +341,18 @@ class NetworkCard(PageCase):
         self.assertNotIn("Office", self.shown())
         self.page.click('.ntab[data-v="vpn"]')
         self.assertIn("Work", self.shown())
+
+    def test_safety_shows_what_to_know_and_the_ai(self):
+        rep = {"at": 9e9, "level": "warn", "headline": "Worth a look", "network": "Office", "watch": False, "ai_on": True,
+               "ai": {"verdict": "Mostly fine.", "advice": ["Hide Bluetooth."]},
+               "findings": [{"id": "bt-visible", "level": "warn", "title": "Visible to everyone nearby", "detail": "x"},
+                            {"id": "tls-ok", "level": "ok", "title": "Secure websites check out", "detail": ""}]}  # fmt: skip
+        self.page.js(f"panelData({{action: 'safety', data: {json.dumps(rep)}}}); return true;")
+        self.page.click('.ntab[data-v="safety"]')
+        shown = self.shown()
+        for words in ("Worth a look", "Mostly fine.", "Hide Bluetooth.", "Visible to everyone nearby", "Turn it on"):
+            self.assertIn(words, shown)
+        self.assertTrue(self.page.js("return !!document.querySelector('.ntab[data-v=\"safety\"] .cdot');"))
 
     def test_the_vpn_is_named_on_the_connections_mark(self):
         self.page.js("closePanel(); setStatus({wifi: 'on', signal: 80, vpn: {name: 'Work', app: ''}}); return true;")

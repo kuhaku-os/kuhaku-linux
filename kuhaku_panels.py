@@ -7,6 +7,7 @@ panelData under the same action), Reply(action, data) to answer under another ac
 QUIET when there is nothing to send. Part of the Kuhaku window class (kuhaku.py).
 """
 
+import json
 import os
 import pwd
 import re
@@ -43,6 +44,7 @@ from kuhaku_system import (
 
 Reply = namedtuple("Reply", "action data")
 QUIET = object()
+SAFETY = HOME / ".local/state/kuhaku/netguard.json"
 MAC = re.compile(r"[0-9A-F:]{17}")
 XID = re.compile(r"0x[0-9a-fA-F]+")
 
@@ -95,6 +97,20 @@ class Panels(Home):
     def _vpn_switch(self, msg):
         res = vpn_switch(str(msg.get("id", "")), bool(msg.get("on")))
         return {**res, "id": msg.get("id"), "vpns": vpn_list()}
+
+    # --- Network safety (kuhaku-netguard.py looks, in its own process) -------------------
+    def _safety(self, msg):
+        """The last report; "check" looks again first, "ai" also asks the AI (if it is switched on)."""
+        how = msg.get("how")
+        if how in ("check", "ai"):
+            run(["python3", str(HERE / "kuhaku-netguard.py"), how], timeout=240 if how == "ai" else 60)
+        try:
+            return json.loads(SAFETY.read_text())
+        except FileNotFoundError:
+            return {}  # never checked yet: the page asks for a check
+        except ValueError:
+            note("netguard.json unreadable")
+            return {}
 
     # --- Bluetooth ---------------------------------------------------------------------
     def _bt(self, msg):
@@ -277,6 +293,7 @@ PANEL = {
     "wifi-radio": Panels._wifi_radio,
     "vpn": Panels._vpn,
     "vpn-switch": Panels._vpn_switch,
+    "safety": Panels._safety,
     "bt": Panels._bt,
     "bt-power": Panels._bt_power,
     "bt-connect": Panels._bt_connect,

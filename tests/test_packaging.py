@@ -28,6 +28,15 @@ class UpdateSource(unittest.TestCase):
         self.assertIn("Release::Origin=Kuhaku", repo)
         self.assertIn("Release::Label=Kuhaku", repo)
 
+    def test_updates_catch_up_when_plugged_in(self):
+        rule = (PKG / "usr/lib/udev/rules.d/73-kuhaku-updates.rules").read_text()
+        self.assertIn('ATTR{online}=="1"', rule)
+        self.assertIn("--no-block start apt-daily.service apt-daily-upgrade.service", rule)
+
+    def test_apparmor_comes_with_kuhaku(self):
+        control = (PKG / "DEBIAN/control.in").read_text()
+        self.assertIn(" apparmor,", control)
+
     def test_flathub_apps_update_by_themselves(self):
         unit = (PKG / "usr/lib/systemd/user/kuhaku-flatpak-update.service").read_text()
         self.assertIn("flatpak update --user -y --noninteractive", unit)

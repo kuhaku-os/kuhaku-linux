@@ -54,3 +54,4 @@ tsukuru.py: GLib.timeout_add(900, lambda: self.read(os.environ["TSUKURU_OPEN"]) 
 tsukuru.py: self.inbox_monitor.connect("changed", lambda *_: GLib.timeout_add(150, lambda: self.take_tasks() or False))  # one-shot or bounded
 kuhaku_dots.py: self.timer = GLib.timeout_add(83, self.tick)  # animation frames, only while a dot breathes (12 a second)
 kami_window.py: self.told = GLib.timeout_add(400, self.look_again)  # one-shot after a file event: several changes, one look
+kuhaku-approve.py: GLib.timeout_add(150, self.grab)  # once, when the question comes up

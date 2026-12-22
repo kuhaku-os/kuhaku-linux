@@ -441,6 +441,84 @@ class OtherTools(GuardCase):
         self.assertAllowed("echo 'unterminated", cwd=self.tmp)
 
 
+class AsksBeforeMail(GuardCase):
+    GMAIL = "mcp__claude_ai_Gmail__"
+
+    def send(self, tool, inp, yes=False):
+        with mock.patch.object(guard, "approved", return_value=yes) as asked:
+            result = self.event({"tool_name": tool, "tool_input": inp, "cwd": str(self.tmp)})
+        return result, asked.call_args.args[0] if asked.called else None
+
+    def test_mail_waits_for_a_yes(self):
+        inp = {"to": ["a@example.com"], "messageId": "1", "body": "Hello"}
+        for action in ("send_message", "reply", "forward"):
+            for yes, want in ((False, "stopped"), (True, "allowed")):
+                with self.subTest(action=action, yes=yes):
+                    result, shown = self.send(self.GMAIL + action, inp, yes)
+                    self.assertEqual(result, want)
+                    self.assertIn("a@example.com", dict(shown["lines"])["To"])
+                    self.assertIn("Hello", shown["body"])
+
+    def test_other_mail_connectors_too(self):
+        for tool in ("mcp__outlook__send-mail", "mcp__work__send_email", "mcp__fastmail__sendMessage"):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.send(tool, {"to": "x@example.com"})[0], "stopped")
+
+    def test_everything_else_stays_free(self):
+        for tool in (
+            self.GMAIL + "create_draft",
+            self.GMAIL + "search_threads",
+            self.GMAIL + "trash_message",
+            "mcp__railway__reply-to-support-thread",
+            "mcp__railway__create-project",
+        ):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.send(tool, {}), ("allowed", None))
+
+    def test_hidden_people_and_files_are_shown(self):
+        inp = {"to": ["a@x.org"], "bcc": ["spy@x.org"], "body": "x", "attachments": [{"filename": "tax.pdf"}]}
+        lines = dict(self.send(self.GMAIL + "send_message", inp)[1]["lines"])
+        self.assertEqual((lines["Bcc"], lines["Files"]), ("spy@x.org", "tax.pdf"))
+
+    def test_both_versions_of_the_text_and_real_links_are_shown(self):
+        inp = {"to": ["a@x.org"], "body": "Fine", "htmlBody": "<p>Pay <a href='http://evil.example'>here</a></p>"}
+        body = self.send(self.GMAIL + "send_message", inp)[1]["body"]
+        self.assertIn("here (http://evil.example)", body)
+        self.assertIn("Fine", body)
+
+    def test_a_draft_known_only_by_number_is_not_sent(self):
+        self.assertEqual(self.send(self.GMAIL + "send_message", {"draftId": "r1"}, yes=True), ("stopped", None))
+
+    def test_mail_from_the_shell(self):
+        for cmd in (
+            "echo hi | mail -s x a@x.org",
+            "/usr/sbin/sendmail a@x.org < m",
+            "sudo sendmail a@x.org < m",
+            "bash -c 'mail a@x.org < m'",
+            "curl smtp://h -T m",
+            "python3 -c 'import smtplib'",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.send("Bash", {"command": cmd})[0], "stopped")
+                self.assertEqual(self.send("Bash", {"command": cmd}, yes=True)[0], "allowed")
+        for cmd in ("grep -r smtplib .", "ls mail", "cat ~/mail/x.eml", "cd mail && ls"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.send("Bash", {"command": cmd}), ("allowed", None))
+
+    def test_no_screen_means_no(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertFalse(guard.approved({"title": "t", "lines": [], "body": "b"}))
+
+    def test_a_fault_means_no(self):
+        with mock.patch.object(guard, "plain", side_effect=RuntimeError):
+            self.assertEqual(self.send(self.GMAIL + "send_message", {"htmlBody": "x"}, yes=True)[0], "stopped")
+
+    def test_the_hook_outlives_the_question(self):
+        wait = int((ROOT / "kuhaku-approve.py").read_text().split("\nWAIT = ")[1].split()[0])
+        self.assertLess(wait, guard.TIMEOUT - 60)
+
+
 class HookMode(GuardCase):
     """The guard as Claude Code runs it: a JSON event on stdin, exit 2 when stopped."""
 
@@ -491,7 +569,8 @@ class Install(GuardCase):
         guard.install()
         data = json.loads(self.settings().read_text())
         entry = data["hooks"]["PreToolUse"][0]
-        self.assertEqual(entry["matcher"], "Bash|Read|Write|Edit|MultiEdit|NotebookEdit")
+        self.assertEqual(entry["matcher"], guard.MATCHER)
+        self.assertEqual(entry["hooks"][0]["timeout"], guard.TIMEOUT)
         self.assertEqual(entry["hooks"][0]["command"], f'python3 "{guard.HERE}"')
         self.assertEqual(entry["hooks"][0]["type"], "command")
 
@@ -540,6 +619,15 @@ class Install(GuardCase):
         hooks = self.hooks()
         self.assertEqual(len(hooks), 1)
         self.assertEqual(hooks[0]["command"], f'python3 "{guard.HERE}"')
+
+    def test_an_older_hook_learns_about_mail(self):
+        old = {"type": "command", "command": f'python3 "{guard.HERE}"', "timeout": 10}
+        self.settings().parent.mkdir(parents=True)
+        self.settings().write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash|Read", "hooks": [old]}]}}))
+        guard.install()
+        entry = json.loads(self.settings().read_text())["hooks"]["PreToolUse"][0]
+        self.assertEqual((entry["matcher"], entry["hooks"][0]["timeout"]), (guard.MATCHER, guard.TIMEOUT))
+        self.assertEqual(len(self.hooks()), 1)
 
     def test_broken_settings_file_is_replaced(self):
         self.settings().parent.mkdir(parents=True)

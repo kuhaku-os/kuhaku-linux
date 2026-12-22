@@ -126,7 +126,9 @@ Claude runs with the permissions chosen in Settings ("Anything, without asking" 
 Underneath sits **`kuhaku-guard.py`**, a Claude Code `PreToolUse` hook installed into
 `~/.claude/settings.json` at every login. It stops only what cannot be undone: wiping disks,
 deleting whole folders outright (Claude is sent to the Trash instead), force-pushing over `main`,
-sending secrets over the network, adding login keys. It runs for every Claude session on the
+sending secrets over the network, adding login keys. Mail about to go out (a connector's send, reply or
+forward, or a mail command) it shows with `kuhaku-approve.py`, which takes only real key presses, not
+XTest ones; no screen, no answer or a fault means no. It cannot see a web page's own Send button. It runs for every Claude session on the
 computer, not only the home screen's.
 
 ## Never stuck

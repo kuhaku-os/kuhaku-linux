@@ -7,6 +7,8 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
+- **Mail waits for your key.** When Claude wants to send, answer or forward mail through a connector or a mail command, the message comes up on the screen: Enter sends it, Escape does not. Keys pressed by a program do not count. Drafts and everything else stay free.
+- **Updates when you plug in.** Security updates also install when the charger is connected, not only around six in the morning. AppArmor, which confines the programs it has rules for, now comes with Kūhaku.
 - **Kami (紙), notes.** Write, make lists and to-dos, add pictures, and draw with a finger, a pen or the mouse right in the note. Every note is a plain Markdown file in Documents/Notes. Ask it to tidy a note, sum it up, take out the to-dos, read your handwriting or answer from all your notes; it only proposes, you put it in. Take things out as text, Markdown, PDF or a picture. It sits on the bar beside Tegami. All open to-dos are on one page, and the home screen can read your notes and add to them.
 - **Draw to explain.** A pen beside the line on the home screen (or Ctrl+D) opens a sheet to draw on with a finger, a pen or the mouse. Add puts the drawing in your question as a picture; open it again before sending and it goes on.
 - **Up never replaces what you are writing.** On the home screen, Up brings back earlier questions only when the line is empty; text cleared with Escape comes back with Up.

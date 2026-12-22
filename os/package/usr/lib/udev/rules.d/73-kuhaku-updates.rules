@@ -1,0 +1,3 @@
+# Debian updates itself around six in the morning, and only on mains power: a laptop on battery then
+# skips the day. Plugging in the charger catches up (apt itself does it once a day at most).
+ACTION=="change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="1", RUN+="/usr/bin/systemctl --no-block start apt-daily.service apt-daily-upgrade.service"

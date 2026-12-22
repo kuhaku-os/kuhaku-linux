@@ -377,3 +377,22 @@ control's own style), and F6 moves between the top bar's two halves and the Ask 
 move along the bar, Enter presses, Escape goes back.
 
 Guard: `tests/test_lessons.py` (`test_the_home_screen_works_without_a_mouse`).
+
+## 29. A guard covers every way out, not only the shell (2026-12)
+
+The guard watched commands and files, but Claude also has connectors (MCP), and Gmail's could send
+mail in the user's name with nothing but its instructions in the way.
+
+Rule: what leaves in the user's name is shown to them first and needs a real key press; no screen,
+no answer or a fault means it is not sent. Everything else stays free.
+
+Guard: `tests/test_guard.py`, `AsksBeforeMail`; `uitests/test_approve_live.py`.
+
+## 30. Updates that wait for six in the morning may never come (2026-12)
+
+Debian installs updates around six, on mains power only. A laptop on battery then skips the day, and
+fixes for the browser, the kernel and sudo sat waiting.
+
+Rule: daily work on a laptop also has a moment that really happens, here plugging in the charger.
+
+Guard: `tests/test_packaging.py`, `test_updates_catch_up_when_plugged_in`.

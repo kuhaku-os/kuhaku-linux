@@ -13,12 +13,17 @@ in an email or web page that Claude was reading):
   sending keys, passwords, tokens or browser cookies over the network, or reading them;
   letting a new key into ~/.ssh/authorized_keys.
 
+One thing it asks about instead: mail going out in your name (a mail connector's send, reply or
+forward, or a mail command). The message comes up on the screen (kuhaku-approve.py) and one key
+sends it. Ask for anything you like; what leaves with your name on it, you have seen.
+
 It runs as a Claude Code PreToolUse hook (exit 2 = stopped, the reason goes to Claude).
 
     kuhaku-guard.py install     add the hook to ~/.claude/settings.json (kuhaku-session does this)
     kuhaku-guard.py test CMD    what the guard says about a shell command
 """
 
+import html
 import json
 import os
 import re
@@ -95,7 +100,14 @@ WRAPPERS = {
     "strace",
     "unbuffer",
 }
-WATCHED = {"rm", "find", "rsync", "git", "cd", "bash", "sh", "dash", "zsh", "eval"}
+# Programs that send mail from a shell, and a connector's tools that send it (drafts stay free).
+MAILERS = {"mail", "mailx", "s-nail", "sendmail", "mutt", "neomutt", "msmtp", "swaks", "ssmtp"}
+MAIL_CODE = re.compile(r"\b(python[\d.]*|node|perl|ruby)\b.*\b(smtplib|nodemailer|Net::SMTP)\b|\bsmtps?://", re.S)
+MAIL_SERVER = re.compile(r"mail|outlook|office|microsoft", re.I)
+MAIL_SENDS = re.compile(r"(^|[_-])(send|reply|forward)([_-]|$)|^(send|reply|forward)", re.I)
+MATCHER = "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*"
+TIMEOUT = 600  # longer than kuhaku-approve.py waits: a hook that runs out of time lets the tool go on
+WATCHED = {"rm", "find", "rsync", "git", "cd", "bash", "sh", "dash", "zsh", "eval"} | MAILERS
 DISK = re.compile(
     r"""(
     \bmkfs(\.\w+)?\b | \bwipefs\b | \bblkdiscard\b | \bsgdisk\b.*-(Z|o|-zap) |
@@ -118,6 +130,82 @@ def stop(why: str) -> NoReturn:
         "it themselves in the Terminal.\n"
     )
     sys.exit(2)
+
+
+def approved(what: dict[str, Any]) -> bool:
+    """Shows it on the screen and waits. Only a clear yes is a yes."""
+    try:
+        out = subprocess.run(
+            [sys.executable, str(HERE.with_name("kuhaku-approve.py"))],
+            input=json.dumps(what),
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT - 60,
+        )
+        return out.returncode == 0 and out.stdout.strip() == "yes"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def ask_to_send(title: str, lines: list[tuple[str, str]], body: str) -> None:
+    if not approved({"title": title, "lines": lines, "body": body}):
+        stop(
+            "the user did not approve sending this (or was not at the screen). Nothing was sent. "
+            "Leave it as a draft and say so; do not try to send it another way."
+        )
+
+
+def plain(markup: str) -> str:
+    """An HTML mail as readable text, every link with its real address."""
+    s = re.sub(r"(?is)<(style|script|head)\b.*?</\1\s*>", "", markup)
+    s = re.sub(r"""(?is)<a\b[^>]*?href\s*=\s*["']?([^"'\s>]+)[^>]*>(.*?)</a\s*>""", r"\2 (\1)", s)
+    s = re.sub(r"(?i)<(br|/p|/div|/li|/h\d|/tr)\b[^>]*>", "\n", s)
+    return re.sub(r"\n{3,}", "\n\n", html.unescape(re.sub(r"<[^>]+>", "", s))).strip()
+
+
+def check_mail(tool: str, inp: dict[str, Any]) -> None:
+    """A connector's tool (mcp__server__action) that sends mail: the user sees it first."""
+    server, _, action = tool.removeprefix("mcp__").rpartition("__")
+    if not (MAIL_SERVER.search(server + action) and MAIL_SENDS.search(action)):
+        return
+    if inp.get("draftId"):
+        # Only its number is known here, and nobody can approve what they cannot read.
+        stop(
+            "a saved draft cannot be shown for approval. Read the draft, then send it as a new message with "
+            "its full recipients, subject, text and attachments; the user approves that on the screen."
+        )
+
+    def people(key: str) -> str:
+        v = inp.get(key) or []
+        return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+
+    reply, forward = "reply" in action.lower(), "forward" in action.lower()
+    to = people("to")
+    if reply and not to:
+        to = "everyone in the conversation" if inp.get("replyAll") else "whoever wrote the message"
+    files = [
+        str(a.get("filename") or "a file with no name") if isinstance(a, dict) else str(a)
+        for a in inp.get("attachments") or []
+    ]
+    lines = [
+        ("To", to),
+        ("Cc", people("cc")),
+        ("Bcc", people("bcc")),
+        ("Subject", str(inp.get("subject") or "")),
+        ("Files", ", ".join(files)),
+    ]
+    # Another connector may name things its own way: whatever is not known is shown as it is.
+    known = {"to", "cc", "bcc", "subject", "attachments", "body", "htmlBody", "forwardText", "messageId"}
+    known |= {"replyAll", "replyThreadId", "replyToMessageId", "includeSignature"}
+    lines += [(k, str(v)) for k, v in inp.items() if k not in known and v]
+    text = str(inp.get("body") or inp.get("forwardText") or "")
+    if inp.get("htmlBody"):
+        rich = plain(str(inp["htmlBody"]))  # what people will see; the plain text is its stand-in
+        text = rich if not text or text.split() == rich.split() else f"{rich}\n\nPlain-text version:\n{text}"
+    if forward:
+        text = (text + "\n\n" if text else "") + "With the whole original message and its attachments."
+    title = "Forward this message?" if forward else "Send this reply?" if reply else "Send this message?"
+    ask_to_send(title, [(k, v) for k, v in lines if v], text or "(no text)")
 
 
 def expand(word: str, cwd: str | Path) -> Path:
@@ -194,6 +282,20 @@ def check_delete(words: list[str], cwd: str | Path) -> None:
             )
 
 
+def sends_mail(cmd: str) -> bool:
+    if MAIL_CODE.search(cmd):
+        return True
+    for words in segments(cmd):
+        tool = Path(words[0]).name
+        if tool in MAILERS:
+            return True
+        if tool in ("bash", "sh", "dash", "zsh") and "-c" in words[:-1] and sends_mail(words[words.index("-c") + 1]):
+            return True
+        if tool == "eval" and sends_mail(" ".join(words[1:])):
+            return True
+    return False
+
+
 def check_bash(cmd: str, cwd: str | Path) -> None:
     if DISK.search(cmd):
         stop("this would wipe or reformat a disk or the encryption keys.")
@@ -255,7 +357,15 @@ def check(event: dict[str, Any]) -> None:
     tool, inp = event.get("tool_name", ""), event.get("tool_input") or {}
     cwd = event.get("cwd") or os.getcwd()
     if tool == "Bash":
-        check_bash(inp.get("command", ""), cwd)
+        cmd = inp.get("command", "")
+        check_bash(cmd, cwd)
+        if sends_mail(cmd):
+            ask_to_send("Let this command send mail?", [], cmd)
+    elif tool.startswith("mcp__"):
+        try:
+            check_mail(tool, inp)
+        except Exception as e:  # a fault in here must not let the mail go
+            stop(f"this message could not be shown for approval ({type(e).__name__}).")
     elif tool in ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit"):
         path = str(inp.get("file_path") or inp.get("notebook_path") or "")
         if tool == "Read" and SECRETS.search(path):
@@ -276,9 +386,9 @@ def install() -> None:
     for entry in pre:
         for h in entry.get("hooks", []):
             if "kuhaku-guard.py" in h.get("command", ""):
-                if h["command"] == command:
+                if (h["command"], h.get("timeout"), entry.get("matcher")) == (command, TIMEOUT, MATCHER):
                     return
-                h["command"] = command
+                h["command"], h["timeout"], entry["matcher"] = command, TIMEOUT, MATCHER
                 break
         else:
             continue
@@ -286,8 +396,8 @@ def install() -> None:
     else:
         pre.append(
             {
-                "matcher": "Bash|Read|Write|Edit|MultiEdit|NotebookEdit",
-                "hooks": [{"type": "command", "command": command, "timeout": 10}],
+                "matcher": MATCHER,
+                "hooks": [{"type": "command", "command": command, "timeout": TIMEOUT}],
             }
         )
     f.parent.mkdir(parents=True, exist_ok=True)

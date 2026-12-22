@@ -1,4 +1,4 @@
-:root { --bg:#f7f4f1; --fg:#111111; --muted:#666666; --faint:rgba(17,17,17,.08); --line:rgba(17,17,17,.2); --accent:#e0301e; --sheet:#fcfaf8; }
+:root { --side:240px; --bg:#f7f4f1; --fg:#111111; --muted:#666666; --faint:rgba(17,17,17,.08); --line:rgba(17,17,17,.2); --accent:#e0301e; --sheet:#fcfaf8; }
 body.night { --bg:#121212; --fg:#ececec; --muted:#9a9a9a; --faint:rgba(236,236,236,.08); --line:rgba(236,236,236,.22); --accent:#f0705a; --sheet:#1a1a1a; }
 html, body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--fg);
   font-family:'Inter Variable','Inter',system-ui,sans-serif; font-weight:300; -webkit-font-smoothing:antialiased; }
@@ -12,24 +12,31 @@ input::placeholder { color:var(--muted); }
 .ico { width:44px; height:44px; display:grid; place-items:center; color:var(--muted); flex:none; }
 .ico:hover { color:var(--fg); }
 
-/* The list is a sheet that comes when it is called and goes when a note is chosen: at rest there is only paper.
-   One size, 13; a row is a title and nothing else. */
-#side { position:fixed; z-index:25; left:12px; top:54px; width:232px; max-height:min(560px, calc(100% - 78px)); box-sizing:border-box; padding:8px 0 4px;
-  display:flex; flex-direction:column; background:var(--sheet); border-radius:18px; box-shadow:0 0 0 1px var(--faint), 0 12px 40px rgba(0,0,0,.14);
-  font-size:13px; user-select:none; -webkit-user-select:none; animation:rise .25s cubic-bezier(.2,.7,.2,1); }
-#find { flex:none; margin:0 18px; padding:8px 0; }
+/* The list is a part of the page, not a thing on top of it: the same paper, no edge, no shadow. The first mark opens
+   and closes it, and the words move over to make room; at rest there is only paper. One size, 13; a row is a title. */
+#side { position:fixed; left:0; top:56px; bottom:0; width:var(--side); box-sizing:border-box; padding:8px 0 12px;
+  display:flex; flex-direction:column; font-size:13px; user-select:none; -webkit-user-select:none; animation:appear .25s ease-out; }
+@keyframes appear { from { opacity:0; } }
+#places { flex:none; display:flex; justify-content:space-between; gap:16px; margin:0 12px 0 28px; }
+#places button { color:var(--muted); line-height:34px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#places button:hover, #places button.on { color:var(--fg); }
+#places small { font-size:13px; margin-left:6px; font-variant-numeric:tabular-nums; }
+#places input { width:100%; height:34px; padding:0; }
+#find { flex:none; margin:0 12px 10px 28px; padding:0; height:34px; }
 #list { flex:1; min-height:0; overflow-y:auto; scrollbar-width:none; }
 #list::-webkit-scrollbar { display:none; }
-#list button { display:block; width:100%; text-align:left; padding:0 18px; line-height:34px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#list button:hover, #list button:focus-visible { background:var(--faint); outline:none; }
+#list button { display:block; width:100%; box-sizing:border-box; text-align:left; padding:0 12px 0 28px; line-height:34px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#list button:focus-visible { background:var(--faint); outline:none; }
 #list button:hover, #list button:focus-visible, #list button.on { color:var(--fg); }
-#list hr { border:0; height:1px; background:var(--faint); margin:6px 18px; }
-#list p { color:var(--muted); margin:0; padding:0 18px; line-height:34px; }
-#places { flex:none; display:flex; justify-content:space-between; gap:16px; margin:4px 18px 0; }
-#places button { color:var(--muted); line-height:38px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#places button:hover { color:var(--fg); }
-#places small { font-size:13px; margin-left:6px; font-variant-numeric:tabular-nums; }
-#places input { width:100%; height:38px; padding:0; }
+#list hr { border:0; height:1px; background:var(--faint); margin:6px 12px 6px 28px; }
+#list p { color:var(--muted); margin:0; padding:0 12px 0 28px; line-height:34px; }
+#scroll, #ask { transition:margin-left .25s cubic-bezier(.2,.7,.2,1); }
+body.listed #scroll, body.listed #ask { margin-left:var(--side); }
+body.listed #sideBtn { color:var(--fg); }
+@media (max-width:560px) {   /* no room for both: the list has the window until a note is chosen */
+  #side { width:100%; }
+  body.listed #scroll, body.listed #ask { visibility:hidden; margin-left:0; }
+}
 
 /* the paper */
 main { height:100%; display:flex; flex-direction:column; position:relative; }
@@ -138,7 +145,7 @@ body.inking { user-select:none; -webkit-user-select:none; }
 
 @media print {
   :root, body.night { --bg:#fff; --fg:#111; --muted:#666; --line:rgba(17,17,17,.2); --faint:rgba(17,17,17,.08); --sheet:#fff; }
-  html, body, main, #scroll { display:block; height:auto; overflow:visible; }
+  html, body, main, #scroll { display:block; height:auto; overflow:visible; margin:0 !important; visibility:visible !important; }
   #side, #bar, #ask, #menu, #toast, .pens, .take { display:none !important; }
   #paper { padding:0; min-height:0; }
   #paper > div:not(.fig) { max-width:none; }

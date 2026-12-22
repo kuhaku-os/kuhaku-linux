@@ -34,31 +34,37 @@ let openNext = '';                             // the note that just went: the f
 window.setList = (l) => {
   list = l;
   if (!$('places').querySelector('input')) {
-    $('places').innerHTML = `<button data-where title="Folders">${esc(placeName(l.place))}</button>` + (l.todo ? `<button data-todos>To do<small>${l.todo}</small></button>` : '');
+    $('places').innerHTML = `<button data-where title="Folders">${esc(placeName(l.place))}</button>` + (l.todo ? `<button data-todos class="${view === 'todos' ? 'on' : ''}">To do<small>${l.todo}</small></button>` : '');
   }
+  const held = document.activeElement.closest?.('#list [data-id]')?.dataset.id;   // the arrows keep their place
   $('list').innerHTML = l.notes.map((n, i) => {
     const line = i && l.notes[i - 1].pinned && !n.pinned ? '<hr>' : '';
     const more = [whenOf(n), n.snippet || (n.ink ? 'Drawing' : '')].filter(Boolean).join(' · ');
     return `${line}<button data-id="${n.id}" title="${esc(more)}" class="${note && note.id === n.id && view === 'note' ? 'on' : ''}">${esc(n.title || 'New note')}</button>`;
   }).join('') || `<p>${l.query ? 'Nothing found' : 'Nothing here'}</p>`;
+  if (held) $('list').querySelector(`[data-id="${held}"]`)?.focus();
   if (openNext && l.place !== 'deleted' && view === 'nothing') {
     const n = l.notes.find((x) => x.id !== openNext && !x.deleted);
     openNext = '';
     if (n) openNote(n.id); else newNote();
   } else if (view === 'nothing' && !note && l.notes.length === 0 && l.place === 'all' && !l.query) newNote();
 };
+const narrow = matchMedia('(max-width:560px)');   // as in kami.css
+function listed(on) { $('side').hidden = !on; document.body.classList.toggle('listed', on); $('sideBtn').setAttribute('aria-expanded', on); }
 function openSide(find) {
-  if ($('side').hidden) { $('side').hidden = false; $('list').querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+  if ($('side').hidden) { listed(true); $('list').querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
   if (find) { $('find').focus(); $('find').select(); }
 }
 function closeSide() {
   if ($('side').hidden) return;
   const typing = $('side').contains(document.activeElement);
-  $('side').hidden = true;
+  listed(false);
   if ($('find').value) { $('find').value = ''; ask4list(); }
-  if (typing && view === 'note' && note && !note.deleted) paper.focus();
+  if (typing) toPaper();
 }
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#side, #sideBtn, #menu')) closeSide(); }, true);
+function toPaper() { if (view === 'note' && note && !note.deleted) paper.focus(); }
+// The list stays while notes are chosen from it; only a window too narrow for both gives itself back to the note.
+function chose() { if (narrow.matches) closeSide(); else if ($('side').contains(document.activeElement)) toPaper(); }
 $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openNote(b.dataset.id); });
 $('list').addEventListener('contextmenu', (e) => {
   const b = e.target.closest('[data-id]'), n = b && list.notes.find((x) => x.id === b.dataset.id);
@@ -74,7 +80,7 @@ $('side').addEventListener('keydown', (e) => {   // the arrows walk from Find th
 $('places').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  if ('todos' in b.dataset) { flush(); show('todos'); send('todos'); closeSide(); return ask4list(); }
+  if ('todos' in b.dataset) { flush(); show('todos'); send('todos'); if (narrow.matches) closeSide(); return ask4list(); }
   const r = b.getBoundingClientRect(); openMenu(placeMenu(), r.left - 6, r.bottom);
 });
 function placeMenu() {                         // where one is, and what can be done with that folder
@@ -110,7 +116,7 @@ function show(v) {
   if (v !== 'note') $('nothing').textContent = '';
 }
 function openNote(id) {
-  flush(); closeSide();
+  flush(); chose();
   if (note && note.id === id && view === 'note') return;
   send('open', { id });
 }
@@ -131,7 +137,8 @@ window.showNote = (n) => {
   setList(list);
 };
 function newNote(title = '') {
-  flush(); closeSide();
+  flush(); chose();
+  if ($('find').value) { $('find').value = ''; ask4list(); }
   note = { id: newId(), folder: list.place.startsWith('folder:') ? list.place.slice(7) : '', title: '', fresh: true };
   inks = {}; dirtyInks.clear(); dirty = false;
   paper.contentEditable = 'true';
@@ -547,7 +554,7 @@ function noteMenu(n) {
     ...(moves.length > 2 ? [['Move', () => openMenu(moves, parseFloat($('menu').style.left), parseFloat($('menu').style.top)), '›']] : moves), ['Delete', () => remove(n)]];
 }
 // A note put back is the note one goes on with.
-function putBack(n) { send('putBack', { id: n.id }); ask4list('all', ''); send('open', { id: n.id }); closeSide(); toast('Put back'); }
+function putBack(n) { send('putBack', { id: n.id }); ask4list('all', ''); send('open', { id: n.id }); chose(); toast('Put back'); }
 function move(n, folder) { flush(); send('move', { id: n.id, folder }); if (note && note.id === n.id) note.folder = folder; toast(folder ? `Moved to ${folder}` : 'Moved'); }
 function closeNote() { openNext = note.id; note = null; dirty = false; clearTimeout(saveIn); draw([]); show('nothing'); }
 function remove(n) {
@@ -590,7 +597,7 @@ function openMenu(items, x, y, from = null) {
 }
 function closeMenu() { $('menu').hidden = true; menuFor = null; }
 document.addEventListener('pointerdown', (e) => { if (!$('menu').hidden && !e.target.closest('#menu') && !(menuFor && menuFor.contains(e.target))) closeMenu(); }, true);
-$('bar').addEventListener('mousedown', (e) => { if (e.target.closest('.words')) e.preventDefault(); });    // the caret stays in the note
+$('bar').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });   // the caret stays in the note, and no ring is left on what was clicked
 const DO = {
   draw: startDrawing, ask: () => openAsk(),
   putBack: () => putBack(note),
@@ -687,7 +694,7 @@ document.addEventListener('keydown', (e) => {
   const on = (f) => { e.preventDefault(); f(); };
   if (e.key === 'Escape') {
     if (!$('menu').hidden) return on(closeMenu);
-    if (!$('side').hidden) return on(closeSide);
+    if (!$('side').hidden && $('side').contains(document.activeElement)) return on(closeSide);
     if (live) return on(() => (live.big ? live.size(false) : sleep(live)));
     if (!$('ask').hidden) return on(closeAsk);
     return;

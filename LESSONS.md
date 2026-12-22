@@ -408,3 +408,14 @@ with its real program. A rule about commands reads commands: text handed to anot
 (`<<EOF`) with a line starting "mail" is not mail.
 
 Guard: `tests/test_guard.py`, `OtherAIs` and `test_a_program_that_only_says_mail_is_no_mail`.
+
+## 32. What belongs to a page is not laid over it (2026-12)
+
+Kami's list was a column always there, too big; then a sheet floating over the very words one was
+reading, with a square ring left around the mark that opened it.
+
+Rule: a list that belongs to the page opens in the page: same paper, no edge or shadow, the words make
+room, and the mark that opened it closes it from the same spot. A click leaves no focus ring behind.
+
+Guard: `uitests/test_kami_ui.py`, `test_the_list_is_part_of_the_page_and_one_mark_opens_and_closes_it`
+and `test_a_click_on_the_bar_leaves_no_ring`.

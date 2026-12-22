@@ -80,18 +80,26 @@ class KamiPage(PageCase):
         self.page.click("#menu button")
         self.assertIn("- [ ] ", self.page.js("return markdown();"))
 
-    def test_the_list_is_a_small_sheet_that_goes_away(self):
-        """It was a column that held a sixth of the window, always there, for a handful of titles."""
+    def test_the_list_is_part_of_the_page_and_one_mark_opens_and_closes_it(self):
+        """It was a column always there, then a sheet floating over the words. It is neither."""
         other = {**NOTE, "id": "b" * 16, "title": "Trip"}
         two = {"place": "all", "query": "", "folders": ["Home"], "notes": [NOTE, other], "todo": 1, "deleted": 0}
         self.open("# Garden\nwords")
         self.page.js(f"setList({json.dumps(two)}); return 1;")
         hidden = "return document.querySelector('#side').hidden;"
+        left = "return document.querySelector('[data-k=title]').getBoundingClientRect().left;"
+        mark = "return document.querySelector('#sideBtn').getBoundingClientRect().left;"
         self.assertTrue(self.page.js(hidden), "at rest there is only paper")
-        self.assertEqual(self.page.js("return document.querySelector('#main').offsetWidth === innerWidth;"), True)
+        rest, at = self.page.js(left), self.page.js(mark)
         self.page.click("#sideBtn")
         self.assertFalse(self.page.js(hidden))
-        self.assertLess(self.page.js("return document.querySelector('#side').offsetWidth;"), 250)
+        side = self.page.js(
+            "const s = document.querySelector('#side'), c = getComputedStyle(s);"
+            "return {right: s.getBoundingClientRect().right, shadow: c.boxShadow, ground: c.backgroundColor};"
+        )
+        self.assertGreaterEqual(self.page.js(left), side["right"], "the words make room, nothing covers them")
+        self.assertEqual((side["shadow"], side["ground"]), ("none", "rgba(0, 0, 0, 0)"), "the same paper")
+        self.assertEqual(self.page.js(mark), at, "the mark that closes it is where it was")
         self.assertEqual(
             self.page.js("return [...document.querySelectorAll('#list button')].map(b => b.innerText);"),
             ["Garden", "Trip"],
@@ -103,17 +111,44 @@ class KamiPage(PageCase):
             ["Home", "New folder"],
         )
         self.page.key("Escape")
-        self.assertFalse(self.page.js(hidden), "Escape closes one thing at a time")
+        self.page.click("#paper", kind="pointerdown")
+        self.page.click(f"[data-id='{other['id']}']")
+        self.assertEqual(self.page.messages[-1], {"type": "open", "id": other["id"]})
+        self.page.click("#newBtn")
         self.page.key("Escape")
-        self.assertTrue(self.page.js(hidden))
+        self.assertFalse(self.page.js(hidden), "writing and choosing leave it open")
+        self.page.click("#sideBtn")
+        self.assertTrue(self.page.js(hidden), "the same mark closes it")
+        self.assertEqual(self.page.js(left), rest)
         self.page.key("f", ctrlKey=True)
         self.assertEqual(self.page.js("return document.activeElement.id;"), "find")
-        self.page.click("#paper", kind="pointerdown")
-        self.assertTrue(self.page.js(hidden), "the paper sends it away")
+        self.page.key("Escape")
+        self.assertTrue(self.page.js(hidden), "Escape in the list closes it")
+
+    def test_a_click_on_the_bar_leaves_no_ring(self):
+        self.open("# Garden\nwords")
+        self.assertTrue(
+            self.page.js(
+                "return [...document.querySelectorAll('#bar button')].every(b =>"
+                " !b.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true})));"
+            )
+        )
+
+    def test_a_narrow_window_shows_the_list_or_the_note(self):
+        self.page.close()
+        self.page = Page("kami/kami.html", "kami")
+        self.page.win.set_default_size(480, 800)
+        self.page.win.resize(480, 800)
+        self.page.wait(300)
+        self.open("# Garden\nwords")
+        if self.page.js("return innerWidth;") > 560:
+            self.skipTest("the off-screen window did not get narrow")
         self.page.click("#sideBtn")
-        self.page.click(f"[data-id='{other['id']}']")
-        self.assertTrue(self.page.js(hidden), "so does choosing a note")
-        self.assertEqual(self.page.messages[-1], {"type": "open", "id": other["id"]})
+        self.assertEqual(
+            self.page.js("return getComputedStyle(document.querySelector('#scroll')).visibility;"), "hidden"
+        )
+        self.page.click("#list [data-id]")
+        self.assertTrue(self.page.js("return document.querySelector('#side').hidden;"))
 
     def test_after_a_note_goes_the_next_one_is_there(self):
         other = {**NOTE, "id": "b" * 16, "title": "Trip"}

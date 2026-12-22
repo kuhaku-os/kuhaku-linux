@@ -179,6 +179,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         GLib.timeout_add_seconds(15, self.schedule)
         GLib.timeout_add_seconds(20, lambda: (self.check_sign_ins(), False)[1])
         GLib.timeout_add_seconds(3600, self.check_sign_ins)  # a sign-in's last day is never a surprise
+        GLib.timeout_add_seconds(600, lambda: (self.update_claude(), False)[1])
+        GLib.timeout_add_seconds(3600, self.update_claude)  # new Claude models come with new Claude Code
         GLib.timeout_add(1500, lambda: (self.schedule(), False)[1])
         GLib.timeout_add_seconds(45, self.warm_up)  # after the start's own rush
         GLib.timeout_add_seconds(300, self.spares.tidy)
@@ -216,6 +218,23 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
             )
         except Exception as e:
             print("Kūhaku: no bar over apps:", e)
+
+    def update_claude(self):
+        """Claude Code updates itself only when run by hand; Kūhaku runs it for you, so once a day it
+        asks for the latest itself (new models such as a newer Opus arrive this way)."""
+        if time.time() - self.state.get("claude_updated", 0) < 86400:
+            return True
+        self.state["claude_updated"] = time.time()
+        self.save_state()
+
+        def work():
+            try:
+                subprocess.run([self.claude, "update"], capture_output=True, timeout=600, env=accounts.env())
+            except Exception:
+                report()
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
 
     def heartbeat(self):
         try:

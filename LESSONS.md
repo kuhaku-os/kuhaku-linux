@@ -301,3 +301,16 @@ reach the page beneath is tested with a real click, not assumed from a flag.
 
 Guard: `tests/test_dots.py` (`test_the_layer_lets_clicks_through`) clicks through the layer with
 XTest and fails without the fix.
+
+## 23. Claude Code updates itself only when someone runs it by hand (2026-12)
+
+A newer Opus came out and Kūhaku still offered the old one. Claude Code's own updater runs only in
+its interactive terminal; Kūhaku, Tsukuru, Tegami and Eiga all run it headless, so the installed
+version stayed put for ten days and its "opus" still meant the older model. Model names in Kūhaku
+come from what Claude Code reports, so they were right about the wrong version.
+
+Rule: whatever Kūhaku runs for you, Kūhaku keeps up to date itself. `kuhaku.py` runs
+`claude update` once a day (ten minutes after start, then checked hourly), on a thread, never on
+the main loop.
+
+Guard: `tests/test_lessons.py` (`test_claude_code_is_kept_up_to_date`).

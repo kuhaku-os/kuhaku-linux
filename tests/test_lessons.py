@@ -199,3 +199,10 @@ class OverviewDrawKeepsItsNames(unittest.TestCase):
         self.assertIn("kill -USR2", restart)
         self.assertIn("kuhaku-gestures.py", restart)
         self.assertIn("signal.SIGUSR2, deck.unstick", (ROOT / "kuhaku-gestures.py").read_text())
+
+
+class ClaudeCodeUpdates(unittest.TestCase):
+    def test_claude_code_is_kept_up_to_date(self):
+        src = (ROOT / "kuhaku.py").read_text()
+        self.assertIn('"update"]', src)
+        self.assertRegex(src, r"timeout_add_seconds\(\d+, self\.update_claude\)")

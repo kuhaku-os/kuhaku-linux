@@ -40,6 +40,13 @@ class Asking(PageCase):
         self.assertEqual(self.page.js("return document.getElementById('ask').placeholder.startsWith('Ask');"), True)
         self.assertLooksLike("home-day", tolerance=0.004)
 
+    def test_kami_is_on_the_bar(self):
+        self.page.click('#quick [data-launch="kami.desktop"]')
+        self.assertIn({"type": "panel", "action": "launch", "id": "kami.desktop"}, self.page.messages)
+        self.page.js("setWindows([{xid: '0x1', app: 'kami.desktop', name: 'Kami'}]); return 1;")
+        lit = self.page.js("return [...document.querySelectorAll('#quick .on')].map((b) => b.title);")
+        self.assertEqual(lit, ["Kami"], "open: its own button lights, no second one")
+
     def test_enter_asks_claude(self):
         self.page.type_into("#ask", "What is the weather tomorrow?")
         ask_key(self.page, "Enter")

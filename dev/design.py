@@ -24,6 +24,7 @@ SOURCES = [
     ("Mado", "browser/comments.html"),
     ("Tsukuru", "ide/tsukuru.html"),
     ("Kansei", "kansei/kansei.html"),
+    ("Kami", "kami/kami.html"),
     ("Tegami", "mail/tegami.html"),
     ("Miru", "miru/miru.html"),
     ("Miru", "miru/miru.js"),

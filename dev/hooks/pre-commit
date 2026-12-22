@@ -1,3 +1,8 @@
 #!/bin/sh
 # Turned on with: git config core.hooksPath dev/hooks
-exec "$(git rev-parse --show-toplevel)/dev/check" quick
+# In a worktree git tells its hooks which repository this is (GIT_DIR), and tests that make throwaway
+# repositories would then work on the real one: the check runs without those words.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+# shellcheck disable=SC2046  # one name per word is the point
+unset $(git rev-parse --local-env-vars)
+exec dev/check quick

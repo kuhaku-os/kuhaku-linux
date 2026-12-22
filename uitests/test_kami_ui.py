@@ -1,0 +1,88 @@
+"""Kami's page: Markdown there and back, and drawing with a finger."""
+
+import json
+
+from uitests.harness import Page, PageCase
+
+NOTE = {
+    "id": "a" * 16, "folder": "", "deleted": False, "title": "Garden", "pinned": False, "rev": "1", "changed": 1794472000,
+    "snippet": "", "ink": False, "todos": 1, "inks": {"d.svg": {"w": 1000, "h": 200, "strokes": [{"c": "ink", "w": 4, "p": [[100, 40, 0.5], [300, 150, 0.6], [500, 60, 0.5]]}]}},
+}  # fmt: skip
+MD = [
+    "# Garden", "words **bold** and *slanted* and ~~gone~~ and `a*b`", "", "**a *b***", "- one", "  - deeper", "1. first", "2. second",
+    "- [ ] call Petr", "- [x] done", "> said", "## Money", "### Small", "---", "```py", "x = 1", "", "  y = 2", "```",
+    "see https://kuhaku.space, or [here](https://a.b/c)", r"\# not a heading", r"2\. not a number", r"5 \* 3 \* 2", "![](kami:d.svg)", "a_b_c [x] end",
+]  # fmt: skip
+
+FINGER = """
+const c = document.querySelector('canvas'), r = c.getBoundingClientRect();
+const ev = (type, pts) => { const e = new Event(type, {bubbles: true, cancelable: true});
+  e.targetTouches = pts.map(([x, y]) => ({clientX: r.left + x, clientY: r.top + y})); c.dispatchEvent(e); return e.defaultPrevented; };
+"""
+
+
+class KamiPage(PageCase):
+    def setUp(self):
+        self.page = Page("kami/kami.html", "kami")
+
+    def open(self, md):
+        self.page.js(
+            f"setList({json.dumps({'place': 'all', 'query': '', 'folders': ['Home'], 'notes': [NOTE], 'todo': 1, 'deleted': 0})});"
+            f"showNote({json.dumps({**NOTE, 'md': md})}); return true;"
+        )
+        self.page.wait(150)
+
+    def test_markdown_there_and_back(self):
+        self.open("\n".join(MD))
+        self.assertEqual(self.page.js("return markdown();").split("\n"), MD)
+        self.assertFalse(self.page.js("return dirty;"), "opening a note changes nothing")
+        self.assertLooksLike("kami-note")
+
+    def test_a_finger_draws_two_scroll(self):
+        self.open("# Garden\n![](kami:d.svg)")
+        self.assertFalse(
+            self.page.js(FINGER + "return ev('touchstart', [[50, 50]]);"), "a closed drawing lets a finger scroll"
+        )
+        self.page.click("canvas")
+        self.assertTrue(self.page.js("return !!document.querySelector('.fig.live');"))
+        self.assertTrue(self.page.js(FINGER + "return ev('touchstart', [[50, 50]]);"))
+        self.page.js(
+            FINGER + "ev('touchmove', [[80, 70]]); ev('touchmove', [[120, 60]]); ev('touchend', []); return 1;"
+        )
+        self.assertEqual(self.page.js("return inks['d.svg'].strokes.length;"), 2)
+        self.page.js(
+            FINGER
+            + "ev('touchstart', [[50, 50]]); ev('touchstart', [[50, 50], [90, 50]]); ev('touchmove', [[50, 30], [90, 30]]); ev('touchend', []); return 1;"
+        )
+        self.assertEqual(self.page.js("return inks['d.svg'].strokes.length;"), 2, "two fingers never draw")
+        self.page.js("undo(); return 1;")
+        self.assertEqual(self.page.js("return inks['d.svg'].strokes.length;"), 1)
+        self.page.js("redo(); return 1;")
+        self.page.js(
+            "document.querySelector('[data-rub]').click(); "
+            + FINGER
+            + "ev('touchstart', [[80, 70]]); ev('touchend', []); document.querySelector('[data-rub]').click(); return 1;"
+        )
+        self.assertEqual(self.page.js("return inks['d.svg'].strokes.length;"), 1)
+        self.page.wait(700)
+        saves = [m for m in self.page.messages if m["type"] == "save"]
+        self.assertEqual(len(saves[-1]["inks"]["d.svg"]["strokes"]), 1)
+
+    def test_the_card_never_loses_a_drawing(self):
+        self.open("# Garden\nsome wrds\n![](kami:d.svg)")
+        self.page.js("openAsk(); ask('tidy'); return 1;")
+        self.assertEqual(self.page.messages[-1]["request"], "tidy")
+        self.page.js("answer({n: 1, kind: 'replace', text: '# Garden\\nsome words', sources: []}); return 1;")
+        self.assertLooksLike("kami-card")
+        self.page.click("#cardDo button")
+        self.assertEqual(self.page.js("return markdown();"), "# Garden\nsome words\n![](kami:d.svg)")
+        self.page.js("undo(); return 1;")
+        self.assertEqual(self.page.js("return markdown();"), "# Garden\nsome wrds\n![](kami:d.svg)")
+
+    def test_one_save_at_a_time(self):
+        self.open("# Garden")
+        self.page.js("dirty = true; flush(); dirty = true; flush(); return 1;")
+        self.assertEqual(len([m for m in self.page.messages if m["type"] == "save"]), 1)
+        self.page.js(f"saved({json.dumps(NOTE)}); return 1;")
+        self.page.wait(300)
+        self.assertEqual(len([m for m in self.page.messages if m["type"] == "save"]), 2)

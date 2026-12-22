@@ -22,6 +22,7 @@ PAGES = [
     "kansei/kansei.html",
     "kiroku/kiroku.html",
     "eiga/eiga.html",
+    "kami/kami.html",
     "mail/tegami.html",
     "ide/tsukuru.html",
     "browser.html",

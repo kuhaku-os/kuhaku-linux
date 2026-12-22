@@ -1124,7 +1124,7 @@ def helper_times(helpers, past, now=None):
 
 
 # Commands that put something on screen: the words after them are what was opened.
-OPENERS = {"mado", "miru", "tegami", "tsukuru", "kansei", "kiroku", "eiga", "xdg-open"}
+OPENERS = {"mado", "miru", "tegami", "tsukuru", "kansei", "kiroku", "eiga", "kami", "xdg-open"}
 
 
 def _target(w):

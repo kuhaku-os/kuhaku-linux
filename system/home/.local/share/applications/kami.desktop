@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kami
+GenericName=Notes
+Comment=紙: write, draw, tick, ask. Kūhaku's notes.
+Exec=$HOME/.local/bin/kami
+Icon=kami
+Terminal=false
+Categories=Utility;Office;
+Keywords=notes;memo;draw;sketch;handwriting;todo;poznámky;kreslení;
+StartupWMClass=kami.py

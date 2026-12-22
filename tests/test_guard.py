@@ -548,5 +548,12 @@ class Install(GuardCase):
         self.assertEqual(len(self.hooks()), 1)
 
 
+class HooksLeaveTheRepositoryAlone(unittest.TestCase):
+    def test_the_commit_hook_drops_gits_own_words(self):
+        """Committing in a worktree sets GIT_DIR; tests run with it would use the real repository."""
+        hook = (ROOT / "dev/hooks/pre-commit").read_text()
+        self.assertLess(hook.index("unset $(git rev-parse --local-env-vars)"), hook.index("exec dev/check"))
+
+
 if __name__ == "__main__":
     unittest.main()

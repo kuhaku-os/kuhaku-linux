@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Kami</title>
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="kami.css">
+</head>
+<body>
+<aside id="side">
+  <header>
+    <span class="sign"></span><span class="name">Kami</span><span class="grow"></span>
+    <button class="ico" id="newBtn" title="New note (Ctrl+N)" aria-label="New note"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M11 5H5v14h14v-6M10 14L20 4"/></svg></button>
+  </header>
+  <div class="findrow"><input id="find" placeholder="Find" spellcheck="false" autocomplete="off" title="Ctrl+F"><span id="count"></span></div>
+  <nav id="places"></nav>
+  <div id="list"></div>
+</aside>
+<main id="main">
+  <header id="bar">
+    <button class="ico" id="sideBtn" title="Show or hide the list (Ctrl+\)" aria-label="The list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.33"><path d="M4 5h16v14H4zM9.5 5v14"/></svg></button>
+    <div class="words" id="tools">
+      <button data-do="draw" title="Draw with a finger, a pen or the mouse (Ctrl+D)">Draw</button>
+      <button data-do="todo" title="A line to tick (Ctrl+Shift+L)">To do</button>
+      <button data-menu="style">Style</button>
+      <button data-do="picture">Picture</button>
+    </div>
+    <span class="grow"></span>
+    <div class="words" id="tools2">
+      <button data-do="ask" title="Ask about this note, or all of them (Ctrl+J)">Ask</button>
+      <button data-menu="take">Take out</button>
+      <button data-menu="more">More</button>
+    </div>
+    <div class="words" id="gone" hidden>
+      <button data-do="putBack">Put back</button>
+      <button data-do="throwAway">Move to Trash</button>
+    </div>
+  </header>
+  <div id="scroll">
+    <article id="paper" contenteditable="true" spellcheck="true" hidden></article>
+    <section id="todos" hidden></section>
+    <div id="nothing" hidden></div>
+  </div>
+  <section id="ask" hidden>
+    <div id="card" hidden>
+      <div id="cardText"></div>
+      <div id="cardFrom"></div>
+      <div class="words" id="cardDo"></div>
+    </div>
+    <div class="quick" id="quick">
+      <button data-ask="tidy">Tidy up</button><button data-ask="short">Sum up</button>
+      <button data-ask="todos">Take out to-dos</button><button data-ask="read">Read my handwriting</button>
+      <span class="grow"></span>
+      <button data-scope="note">This note</button><button data-scope="all">All notes</button>
+    </div>
+    <div class="line"><i></i><input id="askText" placeholder="Ask about this note" autocomplete="off"><button class="ico" id="askClose" title="Close (Esc)" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  </section>
+</main>
+<div id="menu" hidden></div>
+<div id="toast"></div>
+<script src="ink.js"></script>
+<script src="words.js"></script>
+<script src="kami.js"></script>
+</body></html>

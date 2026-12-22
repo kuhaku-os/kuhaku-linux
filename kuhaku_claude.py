@@ -21,6 +21,7 @@ gi.require_version("WebKit2", "4.1")
 from gi.repository import GLib
 
 import claude_accounts as accounts
+import claude_models
 import home_ai
 import jobs
 import keepawake
@@ -196,8 +197,23 @@ class ClaudeJobs(Home):
     def agent_choices(self):
         """Who can do a tab's job: Claude, its quicker models, your own Claude agents, other accounts."""
         # Which version each choice really is: what Claude Code said it started, else today's latest.
-        seen = self.state.get("models") or {}
-        default = self.config.get("model") or seen.get("") or "claude-opus-5-5"
+        # Which version each choice is: what Claude Code says it offers today, else what it last
+        # started, else the latest we knew of.
+        now = claude_models.resolved()
+        seen = {
+            **(self.state.get("models") or {}),
+            **{
+                k: now[a]
+                for k, a in (
+                    ("", "default"),
+                    ("model:fable", "fable"),
+                    ("model:sonnet", "sonnet"),
+                    ("model:haiku", "haiku"),
+                )
+                if now.get(a)
+            },
+        }
+        default = self.config.get("model") or seen.get("") or "claude-opus-5-6"
         out = [
             {
                 "id": "",

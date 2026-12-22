@@ -206,3 +206,13 @@ class ClaudeCodeUpdates(unittest.TestCase):
         src = (ROOT / "kuhaku.py").read_text()
         self.assertIn('"update"]', src)
         self.assertRegex(src, r"timeout_add_seconds\(\d+, self\.update_claude\)")
+
+    def test_menus_show_the_models_claude_code_offers(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT))
+        import claude_models
+
+        line = '{"type":"control_response","response":{"subtype":"success","response":{"claude_code_version":"9","models":[{"value":"opus","resolvedModel":"claude-opus-9-9"},{"value":"claude-opus-5-5","resolvedModel":"claude-opus-5-5","overflow":true}]}}}'
+        self.assertEqual(claude_models.parse(["noise", line]), {"version": "9", "models": {"opus": "claude-opus-9-9"}})
+        self.assertIn("claude_models.resolved()", (ROOT / "kuhaku_claude.py").read_text())

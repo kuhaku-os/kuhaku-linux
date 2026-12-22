@@ -30,6 +30,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_accounts as accounts
+import claude_models
 import jobs
 import kuhaku_dots  # the breathing dots, drawn over the page
 import kuhaku_gtk
@@ -180,6 +181,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
         GLib.timeout_add_seconds(20, lambda: (self.check_sign_ins(), False)[1])
         GLib.timeout_add_seconds(3600, self.check_sign_ins)  # a sign-in's last day is never a surprise
         GLib.timeout_add_seconds(600, lambda: (self.update_claude(), False)[1])
+        threading.Thread(target=claude_models.refresh, args=(self.claude, accounts.env()), daemon=True).start()
         GLib.timeout_add_seconds(3600, self.update_claude)  # new Claude models come with new Claude Code
         GLib.timeout_add(1500, lambda: (self.schedule(), False)[1])
         GLib.timeout_add_seconds(45, self.warm_up)  # after the start's own rush
@@ -229,9 +231,14 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs):
 
         def work():
             try:
-                subprocess.run([self.claude, "update"], capture_output=True, timeout=600, env=accounts.env())
+                r = subprocess.run(
+                    [self.claude, "update"], capture_output=True, text=True, timeout=600, env=accounts.env()
+                )
+                if "Successfully updated" in r.stdout:
+                    self.spares.stop()  # copies kept ready are the old version: let them go
             except Exception:
                 report()
+            claude_models.refresh(self.claude, accounts.env())  # menus show what it offers now
 
         threading.Thread(target=work, daemon=True).start()
         return True

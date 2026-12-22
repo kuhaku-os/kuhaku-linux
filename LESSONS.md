@@ -313,7 +313,14 @@ Rule: whatever Kūhaku runs for you, Kūhaku keeps up to date itself. `kuhaku.py
 `claude update` once a day (ten minutes after start, then checked hourly), on a thread, never on
 the main loop.
 
-Guard: `tests/test_lessons.py` (`test_claude_code_is_kept_up_to_date`).
+Then the menu still said Opus 5.5: it named each choice after the model Claude Code had last
+started, and copies kept ready (`kuhaku_warm`) were still the old version. A menu should not guess
+from the past: Claude Code answers an "initialize" request with its model list, for free.
+`claude_models.py` asks at start and after each update, and the menu names choices from that; an
+update also lets the ready copies go.
+
+Guard: `tests/test_lessons.py` (`test_claude_code_is_kept_up_to_date`,
+`test_menus_show_the_models_claude_code_offers`).
 
 ## 24. A key never replaces what someone is writing (2026-12)
 
@@ -326,3 +333,13 @@ text (Escape) leaves a way to bring it back.
 
 Guard: `uitests/test_home_ui.py`, `test_up_never_replaces_what_is_being_written` and
 `test_up_brings_back_what_escape_cleared`.
+
+## 25. A commit hook does not pass git's own variables on (2026-12)
+
+Committing in a worktree, git tells its hooks which repository this is (`GIT_DIR`). The tests run by
+the hook make throwaway repositories, and with that variable set their git commands went to the real
+one. Nothing was harmed, but four tests failed and could have done worse.
+
+Rule: a hook drops git's variables (`git rev-parse --local-env-vars`) before it runs anything else.
+
+Guard: `tests/test_guard.py`, `test_the_commit_hook_drops_gits_own_words`.

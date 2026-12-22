@@ -167,13 +167,19 @@ document.addEventListener('keydown', (e) => {
 window.resetConversation = () => { setAsk(''); show('home'); };
 window.focusInput = () => { if (!renaming && phase !== 'working' && $('sheet').hidden && $('picks').hidden && !panel && !page) ask.focus(); };
 
+// Escape empties the line, and Up brings what was there back.
+function clearAsk() {
+  if (ask.value.trim() && !history.includes(ask.value)) history.push(ask.value);
+  historyAt = history.length; setAsk('');
+}
+
 ask.addEventListener('keydown', (e) => {
   const firstLine = !ask.value.slice(0, ask.selectionStart).includes('\n');
   const lastLine = !ask.value.slice(ask.selectionEnd).includes('\n');
-  // Earlier questions come back with Up, but never at the cost of what is being written: the text
-  // typed so far is kept and returns with Down past the newest question.
+  // Earlier questions come back with Up only in an empty line (or while looking through them):
+  // Up never replaces what is being written, wherever the cursor is.
   const browsing = historyAt < history.length && ask.value === history[historyAt];
-  if (e.key === 'ArrowUp' && history.length && firstLine && (browsing || !ask.value.trim() || ask.selectionStart === 0)) {
+  if (e.key === 'ArrowUp' && history.length && firstLine && (browsing || !ask.value.trim())) {
     if (!browsing) pendingDraft = ask.value;
     historyAt = Math.max(0, historyAt - 1); setAsk(history[historyAt]); e.preventDefault(); return;
   }
@@ -182,7 +188,7 @@ ask.addEventListener('keydown', (e) => {
     setAsk(historyAt < history.length ? history[historyAt] : pendingDraft); e.preventDefault(); return;
   }
   // Escape closes what is open first (a panel, a page, the menu); only then does it clear the line.
-  if (e.key === 'Escape') { if (panel || page || !$('sheet').hidden) return; if (voice !== 'off') native({ type: 'voice', on: false }); else if (dictation === 'rec') toggleDictation(); else if (!ask.value && phase === 'answer') closeAnswer(); else setAsk(''); return; }
+  if (e.key === 'Escape') { if (panel || page || !$('sheet').hidden) return; if (voice !== 'off') native({ type: 'voice', on: false }); else if (dictation === 'rec') toggleDictation(); else if (!ask.value && phase === 'answer') closeAnswer(); else clearAsk(); return; }
   if (e.key !== 'Enter' || e.shiftKey) return;
   e.preventDefault();
   if (!ask.value.trim() || dictation !== 'off') return;

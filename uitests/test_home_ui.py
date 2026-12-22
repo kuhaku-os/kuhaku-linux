@@ -62,6 +62,23 @@ class Asking(PageCase):
         ask_key(self.page, "ArrowUp")
         self.assertEqual(self.page.js("return document.getElementById('ask').value;"), "Open Mado")
 
+    def test_up_never_replaces_what_is_being_written(self):
+        self.page.type_into("#ask", "Open Mado")
+        ask_key(self.page, "Enter")
+        self.page.type_into("#ask", "A long letter,\nthis took me an hour")
+        self.page.js("document.getElementById('ask').setSelectionRange(0, 0); return true;")
+        ask_key(self.page, "ArrowUp")
+        self.assertEqual(
+            self.page.js("return document.getElementById('ask').value;"), "A long letter,\nthis took me an hour"
+        )
+
+    def test_up_brings_back_what_escape_cleared(self):
+        self.page.type_into("#ask", "A long letter")
+        ask_key(self.page, "Escape")
+        self.assertEqual(self.page.js("return document.getElementById('ask').value;"), "")
+        ask_key(self.page, "ArrowUp")
+        self.assertEqual(self.page.js("return document.getElementById('ask').value;"), "A long letter")
+
     def test_a_long_message_leaves_the_answer_room_to_read(self):
         answer = " ".join(["A long answer that needs room to be read on the screen."] * 40)
         self.page.js(

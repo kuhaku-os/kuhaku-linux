@@ -314,3 +314,15 @@ Rule: whatever Kūhaku runs for you, Kūhaku keeps up to date itself. `kuhaku.py
 the main loop.
 
 Guard: `tests/test_lessons.py` (`test_claude_code_is_kept_up_to_date`).
+
+## 24. A key never replaces what someone is writing (2026-12)
+
+Up at the very start of the home line swapped a long unsent message for an earlier question. The
+text was kept only in the page's memory, and the saved draft was overwritten 0.4 s later, so the
+message was lost once the line changed again.
+
+Rule: a shortcut may fill an empty line, never one with unsent text in it. Whatever clears written
+text (Escape) leaves a way to bring it back.
+
+Guard: `uitests/test_home_ui.py`, `test_up_never_replaces_what_is_being_written` and
+`test_up_brings_back_what_escape_cleared`.

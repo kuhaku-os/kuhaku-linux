@@ -303,7 +303,8 @@ Rule: a layer drawn over the page is a no-window widget (`set_has_window(False)`
 reach the page beneath is tested with a real click, not assumed from a flag.
 
 Guard: `tests/test_dots.py` (`test_the_layer_lets_clicks_through`) clicks through the layer with
-XTest and fails without the fix.
+XTest and fails without the fix. It clicks on a hidden screen (Xvfb): on the real one it failed now
+and then, whenever the mouse moved or another window lay on top.
 
 ## 23. Claude Code updates itself only when someone runs it by hand (2026-12)
 

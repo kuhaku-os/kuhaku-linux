@@ -365,10 +365,12 @@ function show(it) {
       <pre>${it.names.map((n) => `<span class="l">${esc(n)}</span>`).join('')}</pre>${many}</div>`;
     if ($('unpack')) $('unpack').onclick = () => send({ type: 'unpack' });
     meta = [it.type, it.size, it.when];
+  } else if (it.kind === 'app') {
+    program(it);
   } else {
     other(it);
   }
-  $('meta').innerHTML = it.kind === 'text' || it.kind === 'other' ? '' : `<span>${esc(meta.join('  ·  '))}</span>`;
+  $('meta').innerHTML = ['text', 'other', 'app'].includes(it.kind) ? '' : `<span>${esc(meta.join('  ·  '))}</span>`;
   if (it.kind === 'text' && !$('findbar').hidden) runFind(); else closeFind();
 }
 
@@ -518,9 +520,23 @@ function other(it, why) {
     <div class="big">${esc(it.name)}</div><div class="sub">${esc(why || [it.type, it.size, it.when].filter(Boolean).join('  ·  '))}</div>
     <button onclick="send({type:'open'})">${esc(it.app ? 'Open in ' + it.app : 'Open')}</button></div></div>`;
 }
+// A program in one file (an AppImage): its own picture, name and words. Space shows it, and Space again opens it.
+function program(it) {
+  $('stage').innerHTML = `<div class="center"><div class="other app">${it.icon ? `<img src="${esc(it.icon)}" alt="">` : ''}
+    <div class="big">${esc(it.title || it.name)}</div><div class="sub">${it.about ? esc(it.about) + '<br>' : ''}${esc(['App', it.size, it.when].filter(Boolean).join('  ·  '))}</div>
+    <button onclick="start()">${it.ready ? 'Open' : 'Allow and open'}</button><div class="sub" id="said">${it.ready ? '' : 'This file has never been allowed to run. Allow it only if you know where it is from.'}</div></div></div>`;
+}
+let starting = 0;
+function start() {                               // a second press while it starts does not open it twice
+  if (Date.now() - starting < 4000) return;
+  starting = Date.now(); item.ready = true;
+  $('said').textContent = 'Opening…'; setTimeout(() => { if ($('said') && $('said').textContent === 'Opening…') $('said').textContent = ''; }, 4000);
+  send({ type: 'open' });
+}
+window.notStarted = (m) => { if (item && item.kind === 'app' && item.name === m.name && $('said')) $('said').textContent = 'It stopped with an error.'; };
 $('close').onclick = () => send({ type: 'close' });
 $('min').onclick = () => send({ type: 'minimize' });
-$('open').onclick = () => send({ type: 'open' });
+$('open').onclick = () => (item && item.kind === 'app' && mode === 'file' ? start() : send({ type: 'open' }));
 $('folder').onclick = () => send({ type: 'folder' });
 $('prev').onclick = () => send({ type: 'prev' });
 $('next').onclick = () => send({ type: 'next' });
@@ -567,6 +583,9 @@ document.addEventListener('keydown', (e) => {
   if (!$('findbar').hidden) {
     if (e.key === 'Escape') { e.preventDefault(); return closeFind(); }
     if (e.key === 'F3' || (e.key === 'Enter' && hits.length)) { e.preventDefault(); return goHit(hit + (e.shiftKey ? -1 : 1)); }
+  }
+  if (item && item.kind === 'app' && (e.key === ' ' || e.key === 'Enter')) {   // one never allowed needs a click
+    e.preventDefault(); if (item.ready && !e.repeat) start(); return;
   }
   if (item && item.inFolder && (e.key === 'Escape' || ((e.key === ' ' || e.key === 'Backspace') && !document.querySelector('video, audio')))) {
     e.preventDefault(); return send({ type: 'folder' });

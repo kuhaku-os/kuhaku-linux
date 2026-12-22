@@ -2,7 +2,9 @@
 file operations of the Miru class (run on a bare instance: no window is ever made)."""
 
 import json
+import shutil
 import struct
+import subprocess
 import threading
 import unittest
 import zipfile
@@ -471,6 +473,60 @@ class Archives(TempDirCase):
         with self.assertRaises((zipfile.BadZipFile, OSError, EOFError)):
             miru_files.unpack(z, self.tmp, self.unique)
         self.assertEqual(set(self.tmp.iterdir()), before)
+
+
+@unittest.skipUnless(shutil.which("mksquashfs") and shutil.which("unsquashfs"), "needs squashfs-tools")
+class AppImages(TempDirCase):
+    """A program in one file is shown by its own name and picture, never run for it, and Open starts it."""
+
+    PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+
+    def make(self, icon=None):
+        tree = self.tmp / "tree"
+        tree.mkdir()
+        (tree / "game.desktop").write_text("[Desktop Entry]\nName=A Game\nComment=Played\nIcon=game\n")
+        if icon:
+            (tree / "game.png").symlink_to(icon)
+        else:
+            (tree / "game.png").write_bytes(self.PNG)
+        fs = self.tmp / "fs"
+        subprocess.run(["mksquashfs", tree, fs, "-quiet", "-no-progress"], check=True, capture_output=True)
+        head = bytearray(64)
+        head[:11] = b"\x7fELF\x02\x01\x01\x00AI\x02"
+        head[40:48] = (64).to_bytes(8, "little")
+        path = self.tmp / "Game.AppImage"
+        path.write_bytes(bytes(head) + fs.read_bytes())
+        return path
+
+    def test_its_card(self):
+        card = miru_files.appimage_card(self.make())
+        self.assertEqual((card["title"], card["about"]), ("A Game", "Played"))
+        self.assertTrue(card["icon"].startswith("data:image/png;base64,"))
+
+    def test_a_link_out_of_it_is_not_followed(self):
+        secret = self.tmp / "secret.png"
+        secret.write_bytes(self.PNG)
+        self.assertEqual(miru_files.appimage_card(self.make(icon=secret))["icon"], "")
+
+    def test_open_starts_it_and_asks_first_when_never_allowed(self):
+        path = self.make()
+        m = object.__new__(miru.Miru)
+        m.js, m.show = mock.Mock(), mock.Mock()
+        with mock.patch.object(miru.subprocess, "Popen") as popen:
+            popen.return_value.wait.return_value = 0
+            path.chmod(0o644)
+            m.open_in_app(path)
+            popen.assert_not_called()
+            m.show.assert_called_once_with(path)
+            m.shown = path  # the person is looking at it, and presses its button
+            m.open_in_app()
+            self.assertEqual(popen.call_args[0][0], [str(path)])
+            self.assertTrue(path.stat().st_mode & 0o100)
+
+    def test_other_files_are_not_apps(self):
+        f = self.tmp / "x.AppImage"
+        f.write_bytes(b"\x7fELF")
+        self.assertIsNone(miru_files.appimage_offset(f))
 
 
 class MediaServing(TempDirCase):

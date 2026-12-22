@@ -46,6 +46,8 @@ from miru_files import (
     WEB_IMAGES,
     Copier,
     MediaServer,
+    appimage_card,
+    appimage_offset,
     archive_list,
     human_size,
     is_archive,
@@ -64,6 +66,7 @@ TEXT_LIMIT = 1_000_000
 
 class Miru:
     held: tuple[str, list[str]] | None = None  # copied or cut paths waiting to be pasted
+    shown: Path | None = None  # the file on the page
     copying: Copier | None = None  # the copy under way, if any
 
     def __init__(self, path):
@@ -561,6 +564,13 @@ class Miru:
         if path.suffix.lower() in MESH_TYPES:
             kind = item["kind"] = "model"
             self.load_model(path)
+        elif appimage_offset(path) is not None:
+            kind = item["kind"] = "app"
+            item["ready"] = os.access(path, os.X_OK)
+            try:
+                item.update(appimage_card(path))
+            except Exception:
+                report()  # shown by its file name alone
         elif is_archive(path):
             kind = item["kind"] = "archive"
             try:
@@ -592,6 +602,7 @@ class Miru:
         app = Gio.AppInfo.get_default_for_type(Gio.content_type_from_mime_type(mime) or mime, False)
         item["app"] = app.get_name() if app and app.get_id() != "miru.desktop" else ""
         self.app.set_title(f"{path.name} — Miru")
+        self.shown = path
         self.app.js("show", item)
 
     def step(self, d):
@@ -602,12 +613,44 @@ class Miru:
     def open_in_app(self, path=None):
         if path:
             self.path = Path(path)
+        if appimage_offset(self.path) is not None:
+            return self.start_app(self.path)
         mime, _ = mime_of(self.path)
         for app in Gio.AppInfo.get_all_for_type(Gio.content_type_from_mime_type(mime) or mime):
             if app.get_id() != "miru.desktop":
                 app.launch([Gio.File.new_for_path(str(self.path))], None)
                 return
         Gio.AppInfo.launch_default_for_uri(self.path.as_uri(), None)
+
+    def start_app(self, path):
+        """An AppImage is the program itself: no other app opens it, it is started. One that may not run yet
+        is shown first; its button there allows it."""
+        if not os.access(path, os.X_OK):
+            if self.shown != path:
+                return self.show(path)
+            path.chmod(path.stat().st_mode | 0o100)
+
+        def run(**more):
+            return subprocess.Popen(
+                [str(path)],
+                cwd=HOME,
+                env={**os.environ, **more},
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+        p = run()
+
+        def ended():
+            code = p.wait()
+            if code == 127:  # an older one, that needs FUSE 2 to look into itself: it can unpack itself instead
+                code = run(APPIMAGE_EXTRACT_AND_RUN="1").wait()
+            if code:
+                GLib.idle_add(lambda: self.js("notStarted", {"name": path.name}) and False)
+
+        threading.Thread(target=ended, daemon=True).start()
 
     # --- the page ------------------------------------------------------------
     def on_message(self, msg):

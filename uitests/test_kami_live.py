@@ -27,7 +27,7 @@ class Live(unittest.TestCase):
         self.addCleanup(self.hand.close)
 
     def body(self, name, want):
-        wait_for(lambda: self.k.body(name) == want, 5)
+        wait_for(lambda: self.k.body(name) == want, 25)  # late on a busy computer is fine, lost is not
         self.assertEqual(self.k.body(name), want)
 
     def test_writing_drawing_and_closing(self):

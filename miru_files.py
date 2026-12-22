@@ -2,12 +2,14 @@
 
 Plain functions with no window code, used by miru.py and tested on their own."""
 
+import base64
 import json
 import mimetypes
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -484,6 +486,63 @@ def archive_stem(path):
         if low.endswith(ext) and len(name) > len(ext):
             return name[: -len(ext)]
     return Path(name).stem or name
+
+
+def appimage_offset(path):
+    """Where an AppImage's own files begin: right after the ELF program in front of them. None if it is not one."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+            if len(head) < 64 or head[:4] != b"\x7fELF" or head[4:6] != b"\x02\x01" or head[8:11] != b"AI\x02":
+                return None
+            table = int.from_bytes(head[40:48], "little")
+            at = table + int.from_bytes(head[58:60], "little") * int.from_bytes(head[60:62], "little")
+            f.seek(at)
+            return at if f.read(4) == b"hsqs" else None
+    except OSError:
+        return None
+
+
+def appimage_card(path):
+    """What an AppImage says about itself: {"title", "about", "icon" (a data: address)}, each maybe empty.
+    It is only read, never run; what is taken out is small, and a link in it cannot lead anywhere else."""
+    card = {"title": "", "about": "", "icon": ""}
+    at = appimage_offset(path)
+    if at is None or not shutil.which("unsquashfs"):
+        return card
+    with tempfile.TemporaryDirectory(prefix="miru-app-") as tmp:
+        out = Path(tmp) / "x"
+        subprocess.run(
+            ["prlimit", "--fsize=8000000", "unsquashfs", "-q", "-n", "-no-xattrs", "-o", str(at), "-d", str(out)]
+            + [str(path), "*.desktop", ".DirIcon", "*.png", "*.svg"],
+            capture_output=True,
+            timeout=5,
+        )
+        inside = out.resolve()
+
+        def own(p):
+            real = p.resolve()
+            return real if real.is_file() and real.is_relative_to(inside) else None
+
+        wanted = ""
+        for f in filter(None, map(own, sorted(out.glob("*.desktop")))):
+            entry = dict(
+                ln.split("=", 1)
+                for ln in f.read_text(encoding="utf-8", errors="replace").split("\n[Desktop Action")[0].splitlines()
+                if "=" in ln
+            )
+            card["title"] = entry.get("Name", "").strip()[:80]
+            card["about"] = (entry.get("Comment") or entry.get("GenericName") or "").strip()[:160]
+            wanted = Path(entry.get("Icon", "").strip()).name
+            break
+        names = [f"{wanted}.svg", f"{wanted}.png"] if wanted else []
+        for icon in filter(None, map(own, [*(out / n for n in names), out / ".DirIcon"])):
+            data = icon.read_bytes()
+            kind = "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "svg+xml" if b"<svg" in data[:4000] else ""
+            if kind:
+                card["icon"] = f"data:image/{kind};base64," + base64.b64encode(data).decode()
+                break
+    return card
 
 
 def is_archive(path):

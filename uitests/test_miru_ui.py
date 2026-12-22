@@ -124,6 +124,35 @@ class Folder(PageCase):
         self.assertEqual(self.page.messages[-1], {"type": "nav", "path": "/h/Downloads"})
 
 
+class Program(PageCase):
+    def look(self, ready):
+        self.page = miru_page()
+        it = {"name": "G.AppImage", "kind": "app", "title": "A Game", "about": "Played", "icon": "", "ready": ready}
+        self.page.js(f"show({json.dumps({**it, 'size': '4 MB', 'when': 'today', 'inFolder': True})}); return 1;")
+        self.page.wait(100)
+
+    def opens(self):
+        return [m for m in self.page.messages if m["type"] == "open"]
+
+    def test_space_opens_it_once_and_escape_goes_back(self):
+        self.look(True)
+        self.assertIn("A Game", self.page.js("return document.querySelector('#stage').innerText;"))
+        self.page.key(" ", repeat=True)  # still held from the list
+        self.assertEqual(self.opens(), [])
+        self.page.key(" ")
+        self.page.key(" ")
+        self.assertEqual(len(self.opens()), 1)
+        self.page.key("Escape")
+        self.assertEqual(self.page.messages[-1], {"type": "folder"})
+
+    def test_one_never_allowed_needs_a_click(self):
+        self.look(False)
+        self.page.key(" ")
+        self.assertEqual(self.opens(), [])
+        self.page.click(".app button")
+        self.assertEqual(len(self.opens()), 1)
+
+
 class CloudChooser(PageCase):
     def setUp(self):
         self.page = miru_page()

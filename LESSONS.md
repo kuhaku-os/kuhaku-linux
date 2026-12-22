@@ -352,3 +352,12 @@ looked right; on a real 1920 screen a note began in the middle of nowhere, its d
 Rule: one left edge, under the bar's first word. Check a new page at 1280 and at 1900 wide.
 
 Guard: `uitests/test_kami_ui.py`, `test_a_note_starts_top_left_however_wide_the_window`.
+
+## 27. A button that did nothing said nothing (2026-12)
+
+Miru's Open on an AppImage asked for the program that opens such files. There is none, since the file
+is the program, and the click ended in silence.
+
+Rule: an action that cannot work is not offered, and one that fails says so where it was pressed.
+
+Guard: `tests/test_miru.py`, `AppImages`; `uitests/test_miru_ui.py`, `Program`.

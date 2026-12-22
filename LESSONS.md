@@ -245,3 +245,15 @@ output, never to loop on `pgrep -f` or `ps | grep`, and to run builds once in th
 long enough timeout.
 
 Guard: `tests/test_lessons.py` (`test_tsukuru_sessions_know_how_to_wait`).
+
+## 19. A check that leans on a missing tool says something false (2026-12)
+
+Kansei's Secure Boot check asked `mokutil`, which Kūhaku does not install, so every computer was
+told it was "a Mac that starts without UEFI". The failed-login check read a journal the user may not
+read and said "None"; the firewall button ran `ufw`, which was not installed either, so it could
+never work.
+
+Rule: a security check reads the fact itself (the firmware's own variable, group membership) and,
+when it cannot know, says "not visible" instead of a reassuring answer; a fix installs what it needs.
+
+Guard: `tests/test_lessons.py` (`test_security_checks_need_no_missing_tools`).

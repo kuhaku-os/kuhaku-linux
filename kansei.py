@@ -8,6 +8,8 @@ stopped from here. Lives under the Terminal (its bar has a Kansei button) and
 as `kansei`.
 """
 
+import grp
+import ipaddress
 import json
 import os
 import pwd
@@ -460,7 +462,7 @@ class Collector:
             checks.append({"name": name, "ok": ok, "detail": detail, "level": "ok" if ok else level})
 
         ufw = sh(["systemctl", "is-active", "ufw"]).strip()
-        ufw_conf = read("/etc/ufw/ufw.conf")
+        ufw_conf = read("/etc/ufw/ufw.conf") if Path("/etc/ufw/ufw.conf").exists() else ""
         fw_on = ufw == "active" and "ENABLED=yes" in ufw_conf
         checks.append(
             {
@@ -474,20 +476,22 @@ class Collector:
             }
         )
         listening = [c for c in self.connections() if c["listen"]]
-        exposed = sorted(
-            {
-                (c["local"].rsplit(":", 1)[-1], c["name"] or "?")
-                for c in listening
-                if not c["local"].startswith(("127.", "::1", "[::1]")) and not c["local"].startswith("::ffff:127")
-            }
-        )
-        add(
-            "Open ports",
-            not exposed,
-            "None open to the network"
-            if not exposed
-            else "Listening to the network: " + ", ".join(f"{p} ({n})" for p, n in exposed[:8]),
-        )
+        ports: dict[str, set[tuple[str, str]]] = {"tailnet": set(), "network": set()}
+        for c in listening:
+            ip, _, port = c["local"].rpartition(":")
+            where = reach(ip.strip("[]"))
+            if where != "local":
+                ports[where].add((port, c["name"] or "?"))
+        exposed, tail = sorted(ports["network"]), sorted(ports["tailnet"])
+        if exposed:
+            detail = "Listening to the network: " + ", ".join(f"{p} ({n})" for p, n in exposed[:8])
+            if fw_on:
+                detail += ". The firewall keeps them closed to others"
+        else:
+            detail = "None open to the network"
+        if tail:
+            detail += f". {len(tail)} open only to your own devices (Tailscale)"
+        add("Open ports", not exposed or fw_on, detail)
         auto = Path("/etc/apt/apt.conf.d/52kuhaku-unattended").exists() or "Unattended-Upgrade \"1\"" in read(
             "/etc/apt/apt.conf.d/20auto-upgrades"
         )
@@ -510,13 +514,17 @@ class Collector:
             ["lsblk", "-o", "TYPE"]
         )
         add(
-            "Home folder encrypted",
+            "Disk encrypted",
             enc,
-            "Your files are encrypted on disk" if enc else "Files are stored unencrypted",
+            "Everything on the disk is encrypted: a lost or stolen computer gives nothing away"
+            if enc
+            else "Files are stored unencrypted",
             "bad",
         )
-        sb = sh(["mokutil", "--sb-state"]).strip()
-        add("Secure Boot", "enabled" in sb.lower(), sb or "Unknown (this Mac starts without UEFI Secure Boot)", "info")
+        sb_on, sb_words = secure_boot()
+        add("Secure Boot", sb_on, sb_words, "info")
+        aa = read("/sys/module/apparmor/parameters/enabled").strip() == "Y"
+        add("AppArmor", aa, "On: programs are kept inside their own limits" if aa else "Off", "warn")
         sshd = (
             sh(["systemctl", "is-active", "ssh"]).strip() == "active"
             or sh(["systemctl", "is-active", "sshd"]).strip() == "active"
@@ -530,17 +538,84 @@ class Collector:
             ", ".join(filter(None, (sudo.group(1) if sudo else "").split(","))) or "none",
             "info",
         )
-        fails = sh(
-            ["journalctl", "-q", "--since", "-7d", "--no-pager", "-g", "authentication failure|Failed password"],
-            timeout=20,
+        if can_read_system_log():
+            fails = sh(
+                ["journalctl", "-q", "--since", "-7d", "--no-pager", "-g", "authentication failure|Failed password"],
+                timeout=20,
+            )
+            nf = len(fails.splitlines())
+            add("Failed logins (7 days)", nf < 5, f"{nf} failed password attempts" if nf else "None")
+        else:
+            add(
+                "Failed logins (7 days)", False, "Not visible: the system log is readable only by the adm group", "info"
+            )
+        cfg = {}
+        try:
+            cfg = json.loads((HOME / ".config/kuhaku/desktop.json").read_text())
+        except FileNotFoundError:
+            pass
+        except Exception:
+            report()
+        lock = bool(int(cfg.get("lock_off") or 0))
+        add(
+            "Lock when idle",
+            lock,
+            "The screen locks when it goes off by itself"
+            if lock
+            else "Locks on sleep only. Turn on Settings, Privacy, Lock when the screen goes off",
+            "info",
         )
-        nf = len(fails.splitlines())
-        add("Failed logins (7 days)", nf < 5, f"{nf} failed password attempts" if nf else "None")
         guest = Path("/etc/lightdm/lightdm.conf.d").exists() and "allow-guest=true" in sh(
             ["sh", "-c", "cat /etc/lightdm/lightdm.conf.d/* 2>/dev/null"]
         )
         add("Guest account", not guest, "Off" if not guest else "On: anyone can log in as a guest")
         return checks
+
+
+def secure_boot():
+    """(on, words): read from the firmware directly, so no extra tool is needed."""
+    if not Path("/sys/firmware/efi").exists():
+        return False, "Not available: this computer starts the old way (BIOS), without UEFI"
+    var = next(Path("/sys/firmware/efi/efivars").glob("SecureBoot-*"), None)
+    try:
+        on = var is not None and var.read_bytes()[4:5] == b"\x01"
+    except Exception:
+        report()
+        return False, "Unknown: the firmware did not say"
+    if on:
+        return True, "On: the computer only starts signed boot loaders"
+    return False, "Off in the firmware settings. Kūhaku's boot loader is not signed yet, so it has to stay off for now"
+
+
+TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def reach(ip):
+    """Who can reach a listening address: 'local', 'tailnet' (only your own devices) or 'network'."""
+    try:
+        a = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return "network"
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.is_loopback:
+        return "local"
+    if any(a in n for n in TAILNET):
+        return "tailnet"
+    return "network"
+
+
+def can_read_system_log():
+    """Failed logins live in the system journal, which only admins' log groups can read."""
+    if os.geteuid() == 0:
+        return True
+    names = set()
+    for g in os.getgroups():
+        try:
+            names.add(grp.getgrgid(g).gr_name)
+        except KeyError:
+            pass
+    return bool(names & {"adm", "systemd-journal", "wheel"})
 
 
 class Kansei:
@@ -636,7 +711,11 @@ class Kansei:
                         "pkexec",
                         "sh",
                         "-c",
-                        "ufw default deny incoming && ufw default allow outgoing && ufw --force enable",
+                        "{ command -v ufw >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw; }"
+                        " && ufw default deny incoming && ufw default allow outgoing"
+                        # your own devices over Tailscale stay welcome
+                        " && { ! ip link show tailscale0 >/dev/null 2>&1 || ufw allow in on tailscale0; }"
+                        " && ufw --force enable",
                     ],
                     capture_output=True,
                     text=True,

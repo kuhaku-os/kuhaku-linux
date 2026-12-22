@@ -108,3 +108,13 @@ class SessionsKnowHowToWait(unittest.TestCase):
         src = (ROOT / "tsukuru_chat.py").read_text()
         self.assertIn("pgrep -f", src.split("WAIT_NOTE = (", 1)[1].split("\n)", 1)[0])
         self.assertEqual(src.count("WAIT_NOTE, rules)"), 3)
+
+
+class SecurityChecks(unittest.TestCase):
+    def test_security_checks_need_no_missing_tools(self):
+        """Lesson 19: Kansei's security page reads facts itself instead of guessing."""
+        src = (ROOT / "kansei.py").read_text()
+        self.assertNotIn("mokutil", src)
+        self.assertNotIn("this Mac", src)
+        self.assertIn("apt-get install -y -q ufw", src)  # the firewall button brings its own firewall
+        self.assertIn("can_read_system_log()", src)  # an unreadable journal is not "no failed logins"

@@ -123,13 +123,16 @@ How it fits together:
 - **Fallbacks.** Without Chromium, or when it does not start, `browser.py` hands over to `browser_qt.py` (Qt WebEngine, pinned to trixie-backports by `os/package/etc/apt/preferences.d/kuhaku-mado`); without Qt WebEngine, `mado` starts `browser_webkit.py`.
 
 Claude runs with the permissions chosen in Settings ("Anything, without asking" by default).
-Underneath sits **`kuhaku-guard.py`**, a Claude Code `PreToolUse` hook installed into
-`~/.claude/settings.json` at every login. It stops only what cannot be undone: wiping disks,
-deleting whole folders outright (Claude is sent to the Trash instead), force-pushing over `main`,
-sending secrets over the network, adding login keys. Mail about to go out (a connector's send, reply or
-forward, or a mail command) it shows with `kuhaku-approve.py`, which takes only real key presses, not
-XTest ones; no screen, no answer or a fault means no. It cannot see a web page's own Send button. It runs for every Claude session on the
-computer, not only the home screen's.
+Underneath sits **`kuhaku-guard.py`**, a hook that runs before an AI's tools, installed into every
+Claude and Gemini account's settings and Antigravity's at every login (Codex has it from
+`/etc/codex/hooks.json`, in the package; Grok and Copilot do not have it yet). It stops only what
+cannot be undone: wiping disks, deleting whole folders outright (Claude is sent to the Trash
+instead), force-pushing over `main`, sending secrets over the network, adding login keys. Mail about
+to go out (a connector's send, reply or forward, or a mail command) it shows with
+`kuhaku-approve.py`, which takes only real key presses, not XTest ones; no screen, no answer or a
+fault means no. A command that drives Mado (or its scripts) while a mail page is open, without
+naming another page, is shown the same way. It runs for every session on the computer, not only the
+home screen's.
 
 ## Never stuck
 

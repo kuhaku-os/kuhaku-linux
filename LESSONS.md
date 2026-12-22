@@ -396,3 +396,15 @@ fixes for the browser, the kernel and sudo sat waiting.
 Rule: daily work on a laptop also has a moment that really happens, here plugging in the charger.
 
 Guard: `tests/test_packaging.py`, `test_updates_catch_up_when_plugged_in`.
+
+## 31. A protection is counted where it runs, not where it was put (2026-12)
+
+The guard was in `~/.claude/settings.json`, and every other account has a settings folder of its own:
+a second Claude account, Gemini, Antigravity and Codex worked without it, and nothing said so. Codex
+even skips a guard in its own folder silently, until someone trusts it by hand.
+
+Rule: every AI and every account gets the guard, a new one the moment it is added, and each is tried
+with its real program. A rule about commands reads commands: text handed to another program
+(`<<EOF`) with a line starting "mail" is not mail.
+
+Guard: `tests/test_guard.py`, `OtherAIs` and `test_a_program_that_only_says_mail_is_no_mail`.

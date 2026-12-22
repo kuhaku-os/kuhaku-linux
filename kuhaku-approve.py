@@ -101,7 +101,8 @@ class Ask:
         box.pack_start(self.scroll, True, True, 0)
 
         answers = Gtk.Box(spacing=48)
-        for text, name, value in (("Enter to send", "yes", True), ("Esc to not send", "no", False)):
+        yes = what.get("yes") or "send"
+        for text, name, value in ((f"Enter to {yes}", "yes", True), (f"Esc to not {yes}", "no", False)):
             b = Gtk.Button(label=text, name=name)
             b.set_can_focus(False)
             b.connect("clicked", self.clicked, value)

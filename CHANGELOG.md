@@ -7,7 +7,8 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
-- **Mail waits for your key.** When Claude wants to send, answer or forward mail through a connector or a mail command, the message comes up on the screen: Enter sends it, Escape does not. Keys pressed by a program do not count. Drafts and everything else stay free.
+- **The guard covers every AI and account.** Each Claude and Gemini account, Antigravity and Codex now ask the same guard before they act; until now only the first Claude account did. A command that would click or type in a mail page open in Mado is shown first too.
+- **Mail waits for your key.** When an AI wants to send, answer or forward mail through a connector or a mail command, the message comes up on the screen: Enter sends it, Escape does not. Keys pressed by a program do not count. Drafts and everything else stay free.
 - **Updates when you plug in.** Security updates also install when the charger is connected, not only around six in the morning. AppArmor, which confines the programs it has rules for, now comes with Kūhaku.
 - **Kami (紙), notes.** Write, make lists and to-dos, add pictures, and draw with a finger, a pen or the mouse right in the note. Every note is a plain Markdown file in Documents/Notes. Ask it to tidy a note, sum it up, take out the to-dos, read your handwriting or answer from all your notes; it only proposes, you put it in. Take things out as text, Markdown, PDF or a picture. It sits on the bar beside Tegami. All open to-dos are on one page, and the home screen can read your notes and add to them.
 - **The model, one click away.** Talk, add a file, draw and earlier messages now sit in one row under the line on the home screen, with the model's name at its end. Click the name, or the red line itself, to choose another model for the open tab.

@@ -15,22 +15,29 @@ in an email or web page that Claude was reading):
 
 One thing it asks about instead: mail going out in your name (a mail connector's send, reply or
 forward, or a mail command). The message comes up on the screen (kuhaku-approve.py) and one key
-sends it. Ask for anything you like; what leaves with your name on it, you have seen.
+sends it. The same goes for a command that would click or type in a mail page open in Mado. Ask for
+anything you like; what leaves with your name on it, you have seen.
 
-It runs as a Claude Code PreToolUse hook (exit 2 = stopped, the reason goes to Claude).
+It runs before the tools of every AI here (exit 2 = stopped, the reason goes to the AI). Each Claude
+and Gemini account, and Antigravity, get it from `install`; Codex from /etc/codex/hooks.json, which
+the package brings (Codex skips hooks nobody trusted by hand, except the system's own).
 
-    kuhaku-guard.py install     add the hook to ~/.claude/settings.json (kuhaku-session does this)
+    kuhaku-guard.py install     add the hook to every account's settings (kuhaku-session does this)
+    kuhaku-guard.py --json      answer as Antigravity wants it: a decision on stdout, always exit 0
     kuhaku-guard.py test CMD    what the guard says about a shell command
 """
 
 import html
+import io
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import urllib.request
 from collections.abc import Iterator
+from contextlib import redirect_stderr
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -105,7 +112,22 @@ MAILERS = {"mail", "mailx", "s-nail", "sendmail", "mutt", "neomutt", "msmtp", "s
 MAIL_CODE = re.compile(r"\b(python[\d.]*|node|perl|ruby)\b.*\b(smtplib|nodemailer|Net::SMTP)\b|\bsmtps?://", re.S)
 MAIL_SERVER = re.compile(r"mail|outlook|office|microsoft", re.I)
 MAIL_SENDS = re.compile(r"(^|[_-])(send|reply|forward)([_-]|$)|^(send|reply|forward)", re.I)
+# Driving Mado (its DevTools port) or the screen's own keys and mouse, and doing something with it.
+DRIVES = re.compile(
+    r"\b9222\b|KUHAKU_MADO_PORT|browser_cdp|DevToolsActivePort|connect_?over_?cdp|\b[xy]dotool\b|XTest|kuhaku_x11", re.I
+)
+ACTS = re.compile(
+    r"Input\.|Runtime\.|\.(click|submit|press|type|fill|evaluate|dispatchEvent)\s*\(|\b[xy]dotool\b|XTest", re.I
+)
+MAIL_PAGE = re.compile(
+    r"\bmail\.(google|yahoo|zoho|proton)\.|\boutlook\.(live|office|office365|cloud)\.|\bapp\.fastmail\.com|"
+    r"\bicloud\.com/mail|\bemail\.seznam\.cz",
+    re.I,
+)
+SCRIPT = re.compile(r"\.(py|js|mjs|cjs|ts|sh)$")
 MATCHER = "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*"
+GEMINI_MATCHER = "run_shell_command|read_file|write_file|replace|mcp_.*"
+AGY_MATCHER = "run_command|read_file|write_file|edit_file|call_mcp_tool|mcp_.*"
 TIMEOUT = 600  # longer than kuhaku-approve.py waits: a hook that runs out of time lets the tool go on
 WATCHED = {"rm", "find", "rsync", "git", "cd", "bash", "sh", "dash", "zsh", "eval"} | MAILERS
 DISK = re.compile(
@@ -147,11 +169,11 @@ def approved(what: dict[str, Any]) -> bool:
         return False
 
 
-def ask_to_send(title: str, lines: list[tuple[str, str]], body: str) -> None:
-    if not approved({"title": title, "lines": lines, "body": body}):
+def ask_to_send(title: str, lines: list[tuple[str, str]], body: str, yes: str = "send") -> None:
+    if not approved({"title": title, "lines": lines, "body": body, "yes": yes}):
         stop(
-            "the user did not approve sending this (or was not at the screen). Nothing was sent. "
-            "Leave it as a draft and say so; do not try to send it another way."
+            "the user was asked on the screen and did not approve this (or was not there). It did not run and "
+            "nothing was sent. Leave a message as a draft and say so; do not try to send it another way."
         )
 
 
@@ -282,12 +304,64 @@ def check_delete(words: list[str], cwd: str | Path) -> None:
             )
 
 
+def mado_pages() -> list[dict[str, Any]]:
+    """The pages open in Mado (none when it is closed)."""
+    port = os.environ.get("KUHAKU_MADO_PORT") or "9222"
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1) as r:
+            return [t for t in json.loads(r.read()) if t.get("type") == "page"]
+    except (OSError, ValueError):
+        return []
+
+
+def with_scripts(cmd: str, cwd: str | Path) -> str:
+    """The command and the text of the script files it names, so a click cannot hide in one."""
+    texts = [cmd]
+    for words in segments(cmd):
+        if words[0] == "cd":
+            cwd = str(expand(words[1] if len(words) > 1 else "~", cwd))
+        for w in words:
+            f = expand(w, cwd)
+            try:
+                if SCRIPT.search(w) and f.is_file() and f.stat().st_size < 1 << 20:
+                    texts.append(f"{f.name}:\n{f.read_text(errors='replace')}")
+            except (OSError, ValueError):
+                continue
+    return "\n\n".join(texts)
+
+
+def check_mail_page(cmd: str, cwd: str | Path) -> None:
+    """Clicking or typing in a mail page is shown first. Other pages, and Mado without mail, stay free."""
+    text = with_scripts(cmd, cwd)
+    if not (DRIVES.search(text) and ACTS.search(text)):
+        return
+    pages = mado_pages()
+    mail = [p for p in pages if MAIL_PAGE.search(p.get("url") or "")]
+    if not MAIL_PAGE.search(text):
+        # A mail page is open: fine as long as the command says which other page it means.
+        others = {re.sub(r"^\w+://(www\.)?|[/?#].*$", "", p.get("url") or "") for p in pages if p not in mail}
+        if not mail or any(o and o in text for o in others):
+            return
+    names = ", ".join(p.get("title") or p.get("url") or "" for p in mail)
+    ask_to_send("Let the AI use your mail page?", [("Page", names)] if names else [], text, "allow")
+
+
+def without_documents(cmd: str) -> str:
+    """The command without the text it hands to other programs (<<EOF … EOF); a shell's own stays."""
+
+    def body(m: re.Match[str]) -> str:
+        shell = re.search(r"(^|[\s|;&/])(ba|da|z)?sh\b[^|;&]*$", m[1])
+        return m[0] if shell else m[1] + m[4]
+
+    return re.sub(r"(?ms)^([^\n]*?)<<-?\s*(['\"]?)(\w+)\2([^\n]*)\n.*?^\s*\3[ \t]*$", body, cmd)
+
+
 def sends_mail(cmd: str) -> bool:
     if MAIL_CODE.search(cmd):
         return True
-    for words in segments(cmd):
+    for words in segments(without_documents(cmd)):
         tool = Path(words[0]).name
-        if tool in MAILERS:
+        if tool in MAILERS and words[1:2] != ["="]:  # `mail = …` is a line of a program, not a command
             return True
         if tool in ("bash", "sh", "dash", "zsh") and "-c" in words[:-1] and sends_mail(words[words.index("-c") + 1]):
             return True
@@ -353,14 +427,63 @@ def check_push(words: list[str], cwd: str | Path) -> None:
         stop("force-pushing over a main branch rewrites its history for everyone. Push to a new branch instead.")
 
 
+# Gemini's and Antigravity's names for the same tools.
+THEIR_TOOLS = {
+    "run_shell_command": "Bash",
+    "run_command": "Bash",
+    "read_file": "Read",
+    "write_file": "Write",
+    "replace": "Edit",
+    "edit_file": "Edit",
+}
+
+
+def in_our_words(event: dict[str, Any]) -> dict[str, Any]:
+    """Another AI's event in Claude Code's shape (Codex already speaks it, but for its patches)."""
+    call = event.get("toolCall")
+    if isinstance(call, dict):  # Antigravity
+        event = {**event, "tool_name": call.get("name"), "tool_input": call.get("args")}
+    name, inp = str(event.get("tool_name") or ""), event.get("tool_input") or {}
+    if not isinstance(inp, dict):
+        inp = {"command": str(inp)}
+    if name == "call_mcp_tool":
+        args = inp.get("Arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                pass  # shown as it is, below
+        name = f"mcp__{inp.get('ServerName', '')}__{inp.get('ToolName', '')}"
+        inp = args if isinstance(args, dict) else {"body": str(args)}
+    elif name.startswith("mcp_") and not name.startswith("mcp__"):
+        where = event.get("mcp_context") or {}
+        server, tool = where.get("server_name"), where.get("tool_name")
+        name = f"mcp__{server}__{tool}" if server and tool else "mcp__" + name[4:]
+    elif name in THEIR_TOOLS:
+        name = THEIR_TOOLS[name]
+        command = inp.get("command") or inp.get("CommandLine") or ""
+        path = inp.get("file_path") or inp.get("absolute_path") or inp.get("Path") or ""
+        inp = {**inp, "command": command, "file_path": path}
+    cwd = event.get("cwd") or next(iter(event.get("workspacePaths") or []), None) or os.getcwd()
+    folder = inp.get("dir_path") or inp.get("Cwd")
+    if folder and name == "Bash":
+        cwd = str(expand(str(folder), cwd))
+    return {**event, "tool_name": name, "tool_input": inp, "cwd": cwd}
+
+
 def check(event: dict[str, Any]) -> None:
-    tool, inp = event.get("tool_name", ""), event.get("tool_input") or {}
-    cwd = event.get("cwd") or os.getcwd()
+    event = in_our_words(event)
+    tool, inp, cwd = event["tool_name"], event["tool_input"], event["cwd"]
     if tool == "Bash":
         cmd = inp.get("command", "")
         check_bash(cmd, cwd)
         if sends_mail(cmd):
             ask_to_send("Let this command send mail?", [], cmd)
+        else:
+            check_mail_page(cmd, cwd)
+    elif tool == "apply_patch":  # Codex's edits: the files are named inside the patch
+        if re.search(r"(?m)^\*\*\* (Add|Update) File: .*authorized_keys\s*$", str(inp.get("command") or inp)):
+            stop("this would let a new key log in to this computer.")
     elif tool.startswith("mcp__"):
         try:
             check_mail(tool, inp)
@@ -374,36 +497,82 @@ def check(event: dict[str, Any]) -> None:
             stop("this would let a new key log in to this computer.")
 
 
-def install() -> None:
-    """Adds the hook to Claude Code's user settings, once, keeping everything else there."""
-    f = HOME / ".claude/settings.json"
+def read_settings(f: Path) -> dict[str, Any] | None:
+    """A settings file: {} when there is none yet, None when it cannot be understood."""
     try:
         data = json.loads(f.read_text())
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
-        data = {}
-    command = f'python3 "{HERE}"'
-    pre = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
-    for entry in pre:
-        for h in entry.get("hooks", []):
-            if "kuhaku-guard.py" in h.get("command", ""):
-                if (h["command"], h.get("timeout"), entry.get("matcher")) == (command, TIMEOUT, MATCHER):
-                    return
-                h["command"], h["timeout"], entry["matcher"] = command, TIMEOUT, MATCHER
-                break
-        else:
-            continue
-        break
-    else:
-        pre.append(
-            {
-                "matcher": MATCHER,
-                "hooks": [{"type": "command", "command": command, "timeout": TIMEOUT}],
-            }
-        )
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_settings(f: Path, data: dict[str, Any]) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n")
+    if f.exists():
+        tmp.chmod(f.stat().st_mode & 0o777)
     tmp.replace(f)
+
+
+def add_hook(f: Path, data: dict[str, Any], event: str, matcher: str, hook: dict[str, Any]) -> None:
+    """Puts the guard among a settings file's hooks, once, keeping everything else there."""
+    entries = data.setdefault("hooks", {}).setdefault(event, [])
+    for entry in entries:
+        mine = next((h for h in entry.get("hooks", []) if "kuhaku-guard.py" in h.get("command", "")), None)
+        if mine is not None:
+            if mine == hook and entry.get("matcher") == matcher:
+                return
+            mine.clear()
+            mine.update(hook)
+            entry["matcher"] = matcher
+            break
+    else:
+        entries.append({"matcher": matcher, "hooks": [hook]})
+    write_settings(f, data)
+
+
+def account_dirs(kind: str) -> list[Path]:
+    """The folders of the accounts of one kind added in Kūhaku (claude_accounts.py keeps the list)."""
+    data = read_settings(HOME / ".config/kuhaku/claude-accounts.json") or {}
+    return [Path(a["dir"]) for a in data.get("accounts") or [] if a.get("dir") and (a.get("kind") or "claude") == kind]
+
+
+def install() -> None:
+    """Adds the guard to every AI's settings on this computer: each account keeps its own."""
+    command = f'python3 "{HERE}"'
+    hook = {"type": "command", "command": command, "timeout": TIMEOUT}
+    for d in [HOME / ".claude", *account_dirs("claude")]:
+        f = d / "settings.json"
+        add_hook(f, read_settings(f) or {}, "PreToolUse", MATCHER, dict(hook))
+    for d in [HOME, *account_dirs("gemini")]:
+        f = d / ".gemini/settings.json"
+        data = read_settings(f)
+        if data:  # Gemini is set up there; a file with comments in it is left as it is
+            theirs = {**hook, "name": "kuhaku-guard", "timeout": TIMEOUT * 1000}  # Gemini counts milliseconds
+            add_hook(f, data, "BeforeTool", GEMINI_MATCHER, theirs)
+    f = HOME / ".gemini/config/hooks.json"  # Antigravity
+    data = read_settings(f)
+    if f.parent.is_dir() and data is not None:
+        ours = {"PreToolUse": [{"matcher": AGY_MATCHER, "hooks": [{**hook, "command": command + " --json"}]}]}
+        if data.get("kuhaku-guard") != ours:
+            write_settings(f, {**data, "kuhaku-guard": ours})
+
+
+def answer_json(text: str) -> None:
+    """For Antigravity: only a decision on stdout counts, and any fault would let the tool run."""
+    said = io.StringIO()
+    try:
+        with redirect_stderr(said):
+            check(json.loads(text))
+    except SystemExit:
+        print(json.dumps({"decision": "deny", "reason": said.getvalue().strip()}))
+    except Exception as e:
+        print(json.dumps({"decision": "deny", "reason": f"Kūhaku's guard could not read this ({type(e).__name__})."}))
+    else:
+        print("{}")
 
 
 if __name__ == "__main__":
@@ -415,6 +584,8 @@ if __name__ == "__main__":
             print("allowed")
         except SystemExit:
             print("stopped")
+    elif sys.argv[1:2] == ["--json"]:
+        answer_json(sys.stdin.read())
     else:
         try:
             event = json.load(sys.stdin)

@@ -505,6 +505,42 @@ class AsksBeforeMail(GuardCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.send("Bash", {"command": cmd}), ("allowed", None))
 
+    def test_a_program_that_only_says_mail_is_no_mail(self):
+        for cmd in (
+            "python3 - <<'E'\nmail = [1]\nmail x\nE",
+            "cat > notes.md <<EOF\nmail the plan to Petr\nEOF\nls",
+            "python3 -c '\nmail = 1\n'",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.send("Bash", {"command": cmd}), ("allowed", None))
+        for cmd in (
+            "bash <<E\nmail a@x.org < m\nE",
+            "cat <<E | mail a@x.org\nhi\nE",
+            "cat > x <<E\nhi\nE\nmail a@x.org < x",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.send("Bash", {"command": cmd})[0], "stopped")
+
+    def test_a_mail_page_in_mado(self):
+        gmail = {"title": "Inbox", "url": "https://mail.google.com/mail/u/0/"}
+        game = {"title": "Game", "url": "http://localhost:5173/"}
+        click = "python3 -c 'connect(9222); page.click()'"
+        script = self.tmp / "go.py"
+        script.write_text("connect(9222)\npage.click('Send')\n")
+        for pages, cmd, want in (
+            ([gmail, game], click, "stopped"),
+            ([gmail, game], "python3 go.py", "stopped"),
+            ([gmail], "xdotool key Return", "stopped"),
+            ([], click + " # https://mail.google.com", "stopped"),
+            ([gmail, game], click + " # localhost:5173", "allowed"),
+            ([game], click, "allowed"),
+            ([gmail], "curl -s http://127.0.0.1:9222/json/list", "allowed"),
+            ([gmail], "ls", "allowed"),
+        ):
+            with self.subTest(cmd=cmd, pages=len(pages)), mock.patch.object(guard, "mado_pages", return_value=pages):
+                self.assertEqual(self.send("Bash", {"command": cmd})[0], want)
+                self.assertEqual(self.send("Bash", {"command": cmd}, yes=True)[0], "allowed")
+
     def test_no_screen_means_no(self):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         with mock.patch.dict(os.environ, env, clear=True):
@@ -517,6 +553,99 @@ class AsksBeforeMail(GuardCase):
     def test_the_hook_outlives_the_question(self):
         wait = int((ROOT / "kuhaku-approve.py").read_text().split("\nWAIT = ")[1].split()[0])
         self.assertLess(wait, guard.TIMEOUT - 60)
+
+
+class OtherAIs(GuardCase):
+    """The same rules whatever the AI calls its tools."""
+
+    MAIL = {"to": ["a@x.org"], "body": "Hello"}
+
+    def agy(self, name, args):
+        return {"toolCall": {"name": name, "args": args}, "workspacePaths": [str(self.tmp)]}
+
+    def test_commands_and_files(self):
+        key = str(self.home / ".ssh/id_ed25519")
+        login = str(self.home / ".ssh/authorized_keys")
+        for ev in (
+            {"tool_name": "run_shell_command", "tool_input": {"command": "rm -rf ~"}, "cwd": str(self.tmp)},
+            {"tool_name": "run_shell_command", "tool_input": {"command": "rm -rf Projects", "dir_path": "~"}},
+            {"tool_name": "read_file", "tool_input": {"file_path": key}},
+            self.agy("run_command", {"CommandLine": "rm -rf ~"}),
+            self.agy("read_file", {"Path": key}),
+            self.agy("write_file", {"Path": login}),
+            {"tool_name": "apply_patch", "tool_input": {"command": f"*** Begin Patch\n*** Add File: {login}\n+x"}},
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(self.event(ev), "stopped")
+        for ev in (
+            {"tool_name": "run_shell_command", "tool_input": {"command": "ls"}},
+            self.agy("run_command", {"CommandLine": "rm -rf build"}),
+            {"tool_name": "apply_patch", "tool_input": {"command": "*** Begin Patch\n*** Add File: a.py\n+x"}},
+        ):
+            with self.subTest(ev=ev):
+                self.assertEqual(self.event(ev), "allowed")
+
+    def test_mail(self):
+        lazy = {"ServerName": "gmail", "ToolName": "send_message"}
+        for ev in (
+            {"tool_name": "mcp__gmail__send_message", "tool_input": self.MAIL},
+            {"tool_name": "mcp_gmail_send_message", "tool_input": self.MAIL},
+            {"tool_name": "mcp_g_send", "tool_input": self.MAIL, "mcp_context": {"server_name": "gmail", "tool_name": "send"}},
+            self.agy("mcp_gmail_send_message", self.MAIL),
+            self.agy("call_mcp_tool", {**lazy, "Arguments": self.MAIL}),
+            self.agy("call_mcp_tool", {**lazy, "Arguments": json.dumps(self.MAIL)}),
+        ):  # fmt: skip
+            with self.subTest(ev=ev), mock.patch.object(guard, "approved", return_value=False) as asked:
+                self.assertEqual(self.event(ev), "stopped")
+                self.assertIn("Hello", asked.call_args.args[0]["body"])
+
+    def test_antigravity_hears_a_decision(self):
+        """It lets a tool run after any exit but 0, so even a fault answers with a decision."""
+        for text, want in (
+            (json.dumps(self.agy("run_command", {"CommandLine": "rm -rf ~"})), "deny"),
+            ("not json", "deny"),
+            (json.dumps(self.agy("run_command", {"CommandLine": "ls"})), None),
+        ):
+            with self.subTest(text=text):
+                env = {**os.environ, "HOME": str(self.home)}
+                argv = [sys.executable, str(GUARD_FILE), "--json"]
+                r = subprocess.run(argv, input=text, capture_output=True, text=True, env=env, timeout=20)
+                self.assertEqual((r.returncode, json.loads(r.stdout).get("decision")), (0, want))
+
+    def test_every_account_gets_the_guard(self):
+        work, google = self.home / "a/work", self.home / "a/google"
+        accounts = [{"id": "p"}, {"kind": "claude", "dir": str(work)}, {"kind": "gemini", "dir": str(google)}]
+        for f, data in (
+            (self.home / ".config/kuhaku/claude-accounts.json", {"accounts": accounts}),
+            (work / "settings.json", {"theme": "dark"}),
+            (google / ".gemini/settings.json", {"security": {"auth": {}}}),
+            (self.home / ".gemini/config/hooks.json", {"mine": {"enabled": False}}),
+        ):
+            f.parent.mkdir(parents=True)
+            f.write_text(json.dumps(data))
+        for _ in range(2):  # the second time changes nothing
+            guard.install()
+            claude = json.loads((work / "settings.json").read_text())
+            self.assertEqual(claude["theme"], "dark")
+            self.assertEqual([e["matcher"] for e in claude["hooks"]["PreToolUse"]], [guard.MATCHER])
+            gemini = json.loads((google / ".gemini/settings.json").read_text())
+            self.assertIn("security", gemini)
+            self.assertEqual([e["hooks"][0]["timeout"] for e in gemini["hooks"]["BeforeTool"]], [guard.TIMEOUT * 1000])
+            agy = json.loads((self.home / ".gemini/config/hooks.json").read_text())
+            self.assertEqual(set(agy), {"mine", "kuhaku-guard"})
+            self.assertTrue(agy["kuhaku-guard"]["PreToolUse"][0]["hooks"][0]["command"].endswith(" --json"))
+
+    def test_settings_it_cannot_read_are_left_alone(self):
+        f = self.home / ".gemini/settings.json"
+        f.parent.mkdir(parents=True)
+        f.write_text("{ // mine\n}")
+        guard.install()
+        self.assertEqual(f.read_text(), "{ // mine\n}")
+
+    def test_codex_gets_it_from_the_system(self):
+        hooks = json.loads((ROOT / "os/package/etc/codex/hooks.json").read_text())["hooks"]["PreToolUse"][0]
+        self.assertIn("/usr/share/kuhaku/app/kuhaku-guard.py", hooks["hooks"][0]["command"])
+        self.assertEqual(hooks["hooks"][0]["timeout"], guard.TIMEOUT)
 
 
 class HookMode(GuardCase):

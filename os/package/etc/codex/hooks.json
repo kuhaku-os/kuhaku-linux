@@ -1,0 +1,17 @@
+{
+  "description": "Kūhaku's guard, for every Codex account on this computer.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e /usr/share/kuhaku/app/kuhaku-guard.py ] || /usr/bin/python3 /usr/share/kuhaku/app/kuhaku-guard.py",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -47,7 +47,7 @@ Kūhaku is made for Claude to simply do things: by default it edits files, runs 
 
 The installer asks which you want. **Careful** lets Claude read, search and edit files but not run commands. You can switch any time in Settings, under "May do".
 
-Under that freedom sits a safety net, `kuhaku-guard.py`, a Claude Code hook that stops only what cannot be undone, whoever asked for it (you, or words hidden in an email or web page): wiping a disk or the encryption keys, deleting your home folder, its main folders or a whole project outright (Claude moves them to the Trash instead), force-pushing over a main branch, sending keys, passwords, tokens or browser data over the network, and adding a login key. Mail Claude wants to send in your name, through a connector or a mail command, comes up on the screen first, and one key sends it. Everything else stays free.
+Under that freedom sits a safety net, `kuhaku-guard.py`, a Claude Code hook that stops only what cannot be undone, whoever asked for it (you, or words hidden in an email or web page): wiping a disk or the encryption keys, deleting your home folder, its main folders or a whole project outright (Claude moves them to the Trash instead), force-pushing over a main branch, sending keys, passwords, tokens or browser data over the network, and adding a login key. Mail an AI wants to send in your name, through a connector, a mail command or a mail page open in Mado, comes up on the screen first, and one key allows it. The guard covers each Claude and Gemini account, Antigravity and Codex; Grok and Copilot do not have it yet. Everything else stays free.
 
 ## Developing
 

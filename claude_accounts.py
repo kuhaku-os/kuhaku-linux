@@ -12,6 +12,8 @@ import json
 import os
 import re
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -271,6 +273,14 @@ def listing():
     ]
 
 
+def guard():
+    """A new account gets Kūhaku's guard at once, not at the next login (kuhaku-guard.py)."""
+    try:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("kuhaku-guard.py")), "install"], timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        report()
+
+
 def login_command(acct):
     """The shell line that signs an account in, in its own folder."""
     k = kind(acct)
@@ -283,6 +293,7 @@ def login_command(acct):
         settings.parent.mkdir(parents=True, exist_ok=True)
         if not settings.exists():
             settings.write_text(json.dumps({"security": {"auth": {"selectedType": "oauth-personal"}}}, indent=2))
+        guard()
         return f"{prefix}{shlex.quote(exe(k))} -p 'Reply only with: signed in'"
     return prefix + shlex.quote(exe(k)) + (" auth login" if k == "claude" else " login")  # grok login, codex login
 
@@ -290,7 +301,6 @@ def login_command(acct):
 def ask(prompt, system, purpose=None, cwd=None, timeout=300, schema=None):
     """One answer from an OpenAI, Gemini, Grok or Copilot account, read-only (no edits, no commands that change
     anything). With a schema the answer is parsed JSON. Claude callers keep their own richer call."""
-    import subprocess
     import tempfile
 
     a = pick(purpose=purpose)
@@ -496,6 +506,7 @@ def add(name, k="claude"):
     if name not in data["sets"]:
         data["sets"].append(name)
     save(data)
+    guard()
     return ident
 
 

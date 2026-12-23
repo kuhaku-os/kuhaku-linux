@@ -10,10 +10,13 @@ copy since then is noticed and never overwritten:
                            (review them with git diff, commit, then install)
     dev/install --status   only say what differs
 
+The version being replaced is kept first; kuhaku-undo.py goes back to it.
+
 Files the project does not track (the dictation venv, browser profile, models)
 are never touched.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -38,6 +41,14 @@ def sha(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+def keep_current():
+    """Keep the version about to be replaced (kuhaku-undo.py goes back to it)."""
+    spec = importlib.util.spec_from_file_location("kuhaku_undo", PROJECT / "kuhaku-undo.py")
+    undo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(undo)
+    undo.keep(TARGET)
 
 
 def tracked():
@@ -95,6 +106,8 @@ def main():
         print("Bring them into the project with: dev/install --adopt   (or overwrite with --force)")
         return 1
     TARGET.mkdir(parents=True, exist_ok=True)
+    if any(sha(PROJECT / f) != sha(TARGET / f) for f in files):
+        keep_current()
     written = {}
     for f in files:
         src, dst = PROJECT / f, TARGET / f

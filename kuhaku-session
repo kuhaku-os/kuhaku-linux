@@ -120,8 +120,18 @@ python3 "$DIR/kuhaku-display" apply
 fails=0
 while [ $fails -lt 5 ]; do
   start=$(date +%s)
+  # A version that stays up for a minute is remembered as good (kuhaku-undo.py).
+  version=$(sha256sum < "$DIR/.installed.json" 2>/dev/null | cut -d' ' -f1)
+  ( sleep 60; pgrep -P $$ -f '/kuhaku\.py$' >/dev/null && mkdir -p "$DIR/.versions" \
+      && echo "$version" > "$DIR/.versions/ran-well" ) >/dev/null 2>&1 &
   python3 "$DIR/kuhaku.py" && exit 0
   [ $(( $(date +%s) - start )) -lt 10 ] && fails=$((fails + 1)) || fails=0
+  # It cannot start, and this version never has: go back to the one before it, and try that.
+  if [ $fails -ge 5 ] && python3 "$DIR/kuhaku-undo.py" auto; then
+    fails=0
+    logger -t kuhaku "The newest version could not start; went back to the one before it"
+    ( sleep 15; notify-send "Kūhaku" "The newest version could not start, so the one before it is back." ) >/dev/null 2>&1 &
+  fi
   sleep 1
 done
 # Kūhaku keeps failing: a terminal, so the computer can still be put right.

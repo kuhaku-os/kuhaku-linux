@@ -1,7 +1,9 @@
 """The package's own update source: it points at Kūhaku's key, and its updates install by themselves."""
 
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from tests.util import ROOT
 
@@ -32,6 +34,21 @@ class UpdateSource(unittest.TestCase):
         rule = (PKG / "usr/lib/udev/rules.d/73-kuhaku-updates.rules").read_text()
         self.assertIn('ATTR{online}=="1"', rule)
         self.assertIn("--no-block start apt-daily.service apt-daily-upgrade.service", rule)
+
+    def test_antigravity_is_found_by_either_name(self):
+        script = (PKG / "usr/sbin/kuhaku-fetch-ai-apps").read_text()
+        pick = next(line.strip() for line in script.splitlines() if line.strip().startswith("app=$(find"))
+        for name in ("antigravity", "antigravity-app"):
+            with tempfile.TemporaryDirectory() as d:
+                top = Path(d) / "ag" / "Antigravity-x64"
+                top.mkdir(parents=True)
+                for n, size in ((name, 100), ("antigravity-helper", 10), ("chrome-sandbox", 200)):
+                    (top / n).write_bytes(b"x" * size)
+                    (top / n).chmod(0o755)
+                out = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", f'D="{d}"; {pick}; echo "$app"'], capture_output=True, text=True
+                )
+                self.assertEqual(out.stdout.strip(), str(top / name))
 
     def test_apparmor_comes_with_kuhaku(self):
         control = (PKG / "DEBIAN/control.in").read_text()

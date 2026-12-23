@@ -419,3 +419,22 @@ room, and the mark that opened it closes it from the same spot. A click leaves n
 
 Guard: `uitests/test_kami_ui.py`, `test_the_list_is_part_of_the_page_and_one_mark_opens_and_closes_it`
 and `test_a_click_on_the_bar_leaves_no_ring`.
+
+## 33. Every change has a way back (2026-12)
+
+An install replaced the running copy and kept nothing: a version that could not start ended, after
+five tries, in a bare terminal, with nothing to return to.
+
+Rule: what is replaced is kept first. A version that has never run well and cannot start gives way
+to the one before it by itself; one that has run well is not blamed for a fault from elsewhere.
+
+Guard: `tests/test_undo.py`.
+
+## 34. Someone else's file names change (2026-12)
+
+Antigravity's archive renamed its program from `antigravity` to `antigravity-app`, and the weekly
+update failed on the exact name.
+
+Rule: what is read from another maker's download is recognised by what it is, not by one exact name.
+
+Guard: `tests/test_packaging.py`, `test_antigravity_is_found_by_either_name`.

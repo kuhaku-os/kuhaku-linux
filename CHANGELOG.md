@@ -8,6 +8,8 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
 - **Which account is signed in.** Settings → AI shows the email address (or GitHub name) under each AI you are signed in to.
+- **Updates reach you.** Until now a newer package did not change the copy of Kūhaku a person already had. Now it does, at the next login; what you or Claude changed is kept.
+- **An online backup never takes the browser along.** On computers installed from the package, a backup of Kūhaku to GitHub would have included Mado's profile with its cookies, in the person's own private repository.
 - **A way back.** The last five versions installed from the project are kept, and `kuhaku-undo.py` returns to the one before (`redo` undoes that). If a new version cannot start, Kūhaku goes back by itself and says so.
 - **Kami keeps your last words on a busy computer.** Closing a note right after typing could lose them when the computer was very slow.
 - **Antigravity updates again.** Its download had renamed the program inside.

@@ -33,6 +33,8 @@ fi
 
 # First login: give this person their own copy of Kūhaku (Claude may change it).
 [ -x "$HOME/.local/share/kuhaku/kuhaku-session" ] || /usr/bin/kuhaku-setup-user
+# A newer package since the last login: that copy takes its files (their own changes are kept).
+python3 /usr/share/kuhaku/app/kuhaku-update.py 2>&1 | logger -t kuhaku-update
 
 # The keyboard chosen in the installer (/etc/default/keyboard). On a Mac, Cmd works as Ctrl;
 # other computers keep Ctrl and the Windows key where they are printed.

@@ -16,7 +16,7 @@ sed "s/@VERSION@/$VERSION/" package/DEBIAN/control.in > "$STAGE/DEBIAN/control"
 # The app, without what belongs to one person (browser data, dictation venv, old archives).
 mkdir -p "$STAGE/usr/share/kuhaku/app"
 rsync -a --exclude .git --exclude /os --exclude venv --exclude browser-data --exclude archive --exclude backup \
-  --exclude __pycache__ --exclude /models --exclude /face --exclude 'system/home' --exclude 'system/packages' --exclude mado-chromium --exclude VISION-jobs.md --exclude mac \
+  --exclude __pycache__ --exclude .mypy_cache --exclude .ruff_cache --exclude /models --exclude /face --exclude 'system/home' --exclude 'system/packages' --exclude mado-chromium --exclude VISION-jobs.md --exclude mac \
   --exclude '/eiga' --exclude '/eiga*.py' --exclude '/tests/test_eiga.py' "$SRC/" "$STAGE/usr/share/kuhaku/app/"
 # Eiga (the film app) is not released yet: it stays in the repository but out of the package.
 # Home pieces every user gets: launchers, app entries, icons, theme, file defaults.
@@ -45,8 +45,19 @@ fi
 awk '/^Depends:/ {d = 1; printf "%s", $0; next} d && /^ / {sub(/^ +/, " "); printf "%s", $0; next}
      d {d = 0; print ""} {print}' "$STAGE/DEBIAN/control" > "$STAGE/DEBIAN/control.one" && mv "$STAGE/DEBIAN/control.one" "$STAGE/DEBIAN/control"
 (cd "$STAGE" && find etc -type f | sort | sed 's|^|/|') > "$STAGE/DEBIAN/conffiles"
-# No version-control files in the package.
-find "$STAGE" -name .gitignore -delete
+# No version-control files in the package, but the app's own list of what never leaves the computer:
+# each person's copy keeps a history and may be backed up online (kuhaku-backup).
+find "$STAGE" -name .gitignore ! -path "$STAGE/usr/share/kuhaku/app/.gitignore" -delete
+# What the app is made of, so each person's copy can follow the package (kuhaku-update.py).
+python3 - "$STAGE/usr/share/kuhaku/app" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+app = Path(sys.argv[1])
+files = {p.relative_to(app).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+         for p in sorted(app.rglob("*")) if p.is_file()}
+(app / ".installed.json").write_text(json.dumps(files, indent=0, sort_keys=True))
+(app / ".installed.json").chmod(0o644)
+PY
 # The changelog, in Debian's form, pointing at the full notes shipped beside it.
 DOC="$STAGE/usr/share/doc/kuhaku"
 mkdir -p "$DOC"

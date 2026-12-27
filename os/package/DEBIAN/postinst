@@ -22,7 +22,7 @@ if [ "$1" = configure ]; then
   cp "$A"/login/kuhaku-background.png /usr/local/share/kuhaku-login/
   cp "$A"/login/lightdm-gtk-greeter.conf /etc/lightdm/lightdm-gtk-greeter.conf
   cp "$A"/login/user-gtk.css /var/lib/lightdm/.config/gtk-3.0/gtk.css
-  cp -r "$A"/login/Kuhaku/. /usr/share/themes/Kuhaku/
+  cp -R "$A"/login/Kuhaku/. /usr/share/themes/Kuhaku/
   cp "$A"/login/KuhakuName.ttf "$A"/login/KuhakuText.ttf /usr/local/share/fonts/kuhaku/
   [ -f "$A"/login/fonts.conf ] && cp "$A"/login/fonts.conf /etc/fonts/conf.d/90-kuhaku-login.conf
   chown -R lightdm:lightdm /var/lib/lightdm/.config 2>/dev/null || true

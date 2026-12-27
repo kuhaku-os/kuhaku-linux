@@ -1,0 +1,5 @@
+# What dev/check checks with, here and on GitHub. Raise a version on purpose, then:
+#   ~/.local/share/kuhaku/venv/bin/pip install -r dev/tools.txt
+ruff==0.17.8
+mypy==2.5.0
+shellcheck-py==0.12.0.1

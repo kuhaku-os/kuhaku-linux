@@ -40,3 +40,7 @@ uitests/shots/*.now.png
 
 # pip leaves this behind when lib/ is refreshed
 lib/.lock
+
+# The running copy's own: versions kept to go back to, and what it took from the package
+.versions/
+.from-package

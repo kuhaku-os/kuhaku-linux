@@ -50,6 +50,11 @@ class UpdateSource(unittest.TestCase):
                 )
                 self.assertEqual(out.stdout.strip(), str(top / name))
 
+    def test_github_checks_with_our_versions(self):
+        lines = [x for x in (ROOT / "dev/tools.txt").read_text().splitlines() if x and not x.startswith("#")]
+        self.assertEqual({x.split("==")[0] for x in lines if "==" in x}, {"ruff", "mypy", "shellcheck-py"})
+        self.assertIn("-r dev/tools.txt", (ROOT / ".github/workflows/check.yml").read_text())
+
     def test_apparmor_comes_with_kuhaku(self):
         control = (PKG / "DEBIAN/control.in").read_text()
         self.assertIn(" apparmor,", control)

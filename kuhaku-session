@@ -49,7 +49,7 @@ fi
 
 # No window frames: every app's minimise, close and clock are in Kūhaku's bar.
 # Copied every start, so a Kūhaku update brings its theme along too.
-mkdir -p "$HOME/.themes/Kuhaku" && cp -r "$DIR/system/themes/Kuhaku/." "$HOME/.themes/Kuhaku/"
+mkdir -p "$HOME/.themes/Kuhaku" && cp -R "$DIR/system/themes/Kuhaku/." "$HOME/.themes/Kuhaku/"
 xfconf-query -c xfwm4 -p /general/theme -s Kuhaku 2>/dev/null
 xfconf-query -c xfwm4 -p /general/button_layout -s "|" 2>/dev/null
 xfconf-query -c xfwm4 -p /general/show_dock_shadow -s false 2>/dev/null

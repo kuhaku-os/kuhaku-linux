@@ -6,7 +6,7 @@ K="$(cd "$(dirname "$0")" && pwd)"
 rm -rf /usr/local/share/pure-login /usr/share/themes/Pure /usr/local/share/fonts/PureLogin
 mkdir -p /usr/local/share/kuhaku-login /usr/share/themes/Kuhaku /usr/local/share/fonts/KuhakuLogin
 cp "$K/login/kuhaku-background.png" /usr/local/share/kuhaku-login/
-cp -r "$K/login/Kuhaku/gtk-3.0" /usr/share/themes/Kuhaku/
+cp -R "$K/login/Kuhaku/gtk-3.0" /usr/share/themes/Kuhaku/
 cp "$K/login/KuhakuName.ttf" "$K/login/KuhakuText.ttf" /usr/local/share/fonts/KuhakuLogin/
 fc-cache -f /usr/local/share/fonts >/dev/null
 cp "$K/login/lightdm-gtk-greeter.conf" /etc/lightdm/lightdm-gtk-greeter.conf

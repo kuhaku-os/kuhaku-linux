@@ -13,8 +13,8 @@ DEV=""
 for d in /sys/block/sd*; do
   n=/dev/$(basename "$d")
   [ "$(cat "$d/removable")" = 1 ] || continue
-  udevadm info -q property -n "$n" | grep -q ID_BUS=usb || continue
-  blkid -p "${n}1" 2>/dev/null | grep -qi 'LABEL="Kuhaku"' && DEV=$n
+  grep -q ID_BUS=usb <<<"$(udevadm info -q property -n "$n")" || continue
+  grep -qi 'LABEL="Kuhaku"' <<<"$(blkid -p "${n}1" 2>/dev/null)" && DEV=$n
 done
 [ -n "$DEV" ] || { echo "Plug in the Kūhaku stick first."; exit 1; }
 

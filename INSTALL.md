@@ -50,7 +50,7 @@ To go back, choose your old session on the login screen. To remove it: `sudo apt
 
 ## Updates
 
-The system (Debian) updates itself quietly. Kūhaku updates come as new releases; install the new `.deb` the same way, or ask Claude in Kūhaku to do it.
+The system (Debian) updates itself quietly. Kūhaku's own updates come with them and are in use from your next login. The version before is kept, along with anything you or Claude changed in it; ask Kūhaku to go back if a new one is worse.
 
 ## Something wrong?
 

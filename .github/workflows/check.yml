@@ -20,7 +20,7 @@ jobs:
             libx11-6 libxi6 libxss1 libxtst6 \
             xvfb xauth dbus-x11 fonts-dejavu-core git
       - name: ruff, mypy and ShellCheck
-        run: python3 -m pip install --user --break-system-packages -q ruff mypy shellcheck-py
+        run: python3 -m pip install --user --break-system-packages -q -r dev/tools.txt
       - name: dev/check
         env:
           KUHAKU_SHOTS: skip

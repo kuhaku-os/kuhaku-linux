@@ -459,3 +459,31 @@ Rule: what is kept from a command is kept filled in; what cannot be filled in is
 offered broken.
 
 Guard: `tests/test_system.py`, `test_the_shells_words_are_filled_in`.
+
+## 37. An update has arrived when it is in use (2026-12)
+
+The package updated `/usr/share/kuhaku`, but each person runs a copy made at their first login, and
+nothing ever brought that copy along: other computers installed every release and ran the first one.
+On the maintainer's computer `dev/install` hid it.
+
+Rule: a way of delivering is tested from where people receive it: an old home, a new package, a login.
+
+Guard: `tests/test_update.py`.
+
+## 38. What must stay private is said where the files are (2026-12)
+
+The package left out `.gitignore`, so an online backup of a person's own copy would have taken
+Mado's profile, cookies and all, into their private repository.
+
+Rule: the list of private things ships with the thing that can be backed up.
+
+Guard: `tests/test_update.py`, `test_a_backup_never_holds_the_browser_profile`.
+
+## 39. The same tools here and on GitHub (2026-12)
+
+GitHub took each day's newest ShellCheck, this computer kept an older one, and every push failed
+there for rules nobody saw here, so a red mark stopped meaning anything.
+
+Rule: the checking tools have exact versions (`dev/tools.txt`), raised on purpose, for both.
+
+Guard: `tests/test_packaging.py`, `test_github_checks_with_our_versions`.

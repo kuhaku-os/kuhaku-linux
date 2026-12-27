@@ -8,6 +8,7 @@ account is Claude's usual ~/.claude, so nothing changes until a second one is ad
 Switching is instant; no signing out.
 """
 
+import base64
 import json
 import os
 import re
@@ -252,6 +253,61 @@ def copilot_signed_in(home):
     return isinstance(c, dict) and any(c.get(k) for k in keys)
 
 
+_who: dict = {}  # file -> ((time, size), name): these files are read again only when they change
+
+
+def who(acct):
+    """Who an account is signed in as (its email address, or GitHub name), read from what the tool
+    itself keeps on this computer; '' when it does not say. Tokens are never passed on."""
+    k = kind(acct)
+    if k == "local" or not signed_in(acct):
+        return ""
+    d = Path(acct["dir"]) if acct.get("dir") else None
+    f = {
+        "claude": (d or HOME) / ".claude.json",  # the first account's is beside ~/.claude, not in it
+        "codex": (d or HOME / ".codex") / "auth.json",
+        "gemini": (d or HOME) / ".gemini" / "google_accounts.json",
+        "grok": (d or HOME / ".grok") / "auth.json",
+        "copilot": (d or HOME / ".copilot") / "config.json",
+    }[k]
+    try:
+        st = f.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        if _who.get(f, (None,))[0] != stamp:
+            _who[f] = (stamp, _read_who(k, f.read_text()))
+        return _who[f][1]
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, TypeError, AttributeError, IndexError):
+        report()
+        return ""
+
+
+def _read_who(k, text):
+    if k == "copilot":  # JSON with // comment lines
+        text = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("//"))
+    c = json.loads(text)
+    if k == "claude":
+        name = (c.get("oauthAccount") or {}).get("emailAddress")
+    elif k == "codex":
+        token = (c.get("tokens") or {}).get("id_token")
+        name = _token_email(token) if token else ""
+    elif k == "gemini":
+        name = c.get("active")
+    elif k == "copilot":
+        u = c.get("last_logged_in_user") or c.get("lastLoggedInUser") or {}
+        name = u.get("login") if isinstance(u, dict) else u
+    else:  # Grok: the address is at the top or one level in
+        name = next((x["email"] for x in [c, *c.values()] if isinstance(x, dict) and x.get("email")), "")
+    return name if isinstance(name, str) else ""
+
+
+def _token_email(token):
+    """The address inside an OpenAI identity token (its middle part is plain JSON)."""
+    part = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("email")
+
+
 def ready(k=None):
     """The accounts that can be used now: signed in (and of one kind, if named)."""
     return [a for a in load()["accounts"] if signed_in(a) and (k is None or kind(a) == k)]
@@ -462,7 +518,7 @@ def sets_listing():
         slots = {}
         for k in CLOUD:
             a = find(name, k)
-            slots[k] = {"id": a["id"], "signedIn": signed_in(a)} if a else None
+            slots[k] = {"id": a["id"], "signedIn": signed_in(a), "who": who(a)} if a else None
         out.append({"name": name, "slots": slots, "removable": name != data["accounts"][0]["set"]})
     return out
 

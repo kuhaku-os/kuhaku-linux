@@ -1,6 +1,7 @@
 """claude_accounts.py: sets of accounts, the active one, per-purpose choices, env and commands.
 Ollama is never asked (ollama_models is mocked): no network."""
 
+import base64
 import json
 import unittest
 from pathlib import Path
@@ -174,9 +175,42 @@ class AddAndRemove(AccountsCase):
         out = {s["name"]: s for s in acc.sets_listing()}
         self.assertFalse(out["Personal"]["removable"])
         self.assertTrue(out["Work"]["removable"])
-        self.assertEqual(out["Personal"]["slots"]["claude"], {"id": "private", "signedIn": False})
+        self.assertEqual(out["Personal"]["slots"]["claude"], {"id": "private", "signedIn": False, "who": ""})
         self.assertIsNone(out["Personal"]["slots"]["codex"])
         self.assertTrue(out["Work"]["slots"]["gemini"]["signedIn"])
+
+
+class Who(AccountsCase):
+    def write(self, k, name, text):
+        ident = acc.ensure("Work", k)
+        a = next(a for a in acc.load()["accounts"] if a["id"] == ident)
+        self.sign_in(a["id"])
+        f = Path(a["dir"]) / name
+        f.write_text(text)
+        return a
+
+    def test_each_says_who(self):
+        body = base64.urlsafe_b64encode(b'{"email": "me@example.com"}').decode().rstrip("=")
+        for k, name, data in (
+            ("claude", ".claude.json", {"oauthAccount": {"emailAddress": "me@example.com"}}),
+            ("codex", "auth.json", {"tokens": {"id_token": f"x.{body}.y"}}),
+            ("gemini", ".gemini/google_accounts.json", {"active": "me@example.com", "old": []}),
+        ):
+            self.assertEqual(acc.who(self.write(k, name, json.dumps(data))), "me@example.com", k)
+        slots = next(s for s in acc.sets_listing() if s["name"] == "Work")["slots"]
+        self.assertEqual(slots["codex"]["who"], "me@example.com")
+
+    def test_first_account_is_beside_its_folder(self):
+        self.sign_in("private")
+        (self.home / ".claude.json").write_text('{"oauthAccount": {"emailAddress": "a@example.com"}}')
+        self.assertEqual(acc.who(acc.active()), "a@example.com")
+
+    def test_silent_when_it_does_not_say(self):
+        self.assertEqual(acc.who(acc.active()), "")  # not signed in
+        self.assertEqual(acc.who(self.write("codex", "auth.json", "{}")), "")
+        with mock.patch.object(acc, "report") as report:
+            self.assertEqual(acc.who(self.write("claude", ".claude.json", "not json")), "")
+        report.assert_called()
 
 
 class UseAndPick(AccountsCase):

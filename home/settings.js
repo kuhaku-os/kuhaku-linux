@@ -240,7 +240,7 @@ function aiPlace(p) {
   ];
   sets.forEach((set) => parts.push({ cap: esc(set.name) + ' accounts',
     act: set.removable ? WORD('Remove', `data-act2="ai-set-remove" data-v="${esc(set.name)}"`) : '',
-    rows: KIND.map(([k, n, h]) => ({ n, h, k: 'account sign in subscription', c: slot(set, k) })) }));
+    rows: KIND.map(([k, n, h]) => ({ n, h: esc((set.slots[k] || {}).who || '') || h, k: 'account sign in subscription email', c: slot(set, k) })) }));
   parts.push({ cap: 'More', rows: [
     { n: 'On this computer', k: 'local ollama offline model',
       h: L.running && L.models.length ? 'A model that runs here, through Ollama.' : L.running ? 'Ollama runs, without a model yet.'

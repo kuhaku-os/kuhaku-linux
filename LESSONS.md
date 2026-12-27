@@ -438,3 +438,14 @@ update failed on the exact name.
 Rule: what is read from another maker's download is recognised by what it is, not by one exact name.
 
 Guard: `tests/test_packaging.py`, `test_antigravity_is_found_by_either_name`.
+
+## 35. A deadline never throws words away (2026-12)
+
+Kami gave its page 1.5 seconds to save when closed, then quit whether it had or not. On a very busy
+computer the last words typed were lost, and only a test that failed "sometimes" said so. Keys
+still on their way to the page were overtaken by the word to close, too.
+
+Rule: a deadline may hide a window, never end work that is still being saved. A test that fails only
+on a busy computer is a fault until its cause is known.
+
+Guard: `uitests/test_kami_live.py`, `test_a_page_slow_to_answer_still_saves_when_closed`.

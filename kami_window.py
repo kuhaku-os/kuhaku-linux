@@ -31,6 +31,7 @@ class Kami:
         self.monitors, self.told = [], 0
         self.asking = 0
         self.closing = False
+        self.gone = False  # no longer the Kami that others reach
         self.app = WebApp(
             "space.kuhaku.Kami",
             "Kami",
@@ -313,12 +314,28 @@ class Kami:
             return False
         self.closing = True
         self.app.eval("bye()")
-        GLib.timeout_add(1500, self.leave)  # a page that does not answer cannot keep the window
+        GLib.timeout_add(1500, self.out_of_sight)  # a page that does not answer cannot keep the window
+        GLib.timeout_add_seconds(20, self.leave)  # nor stay forever; until then it may still save
         return True
 
+    def on_still(self, _m):
+        """Closing: the page waits for the keys still on their way to it (kami.js, bye)."""
+        self.app.js("still")
+
+    def out_of_sight(self):
+        """Closed for the eye; a slow page still gets its time to save. Kami opened now is a new one."""
+        self.let_go()
+        self.app.win.set_visible(False)
+        return False
+
+    def let_go(self):
+        if not self.gone:
+            self.gone = True
+            NOTES_FRONT.unlink(missing_ok=True)
+            SOCKET.unlink(missing_ok=True)
+
     def leave(self, *_):
-        NOTES_FRONT.unlink(missing_ok=True)
-        SOCKET.unlink(missing_ok=True)
+        self.let_go()
         self.app.quit()
         return False
 
@@ -401,5 +418,6 @@ class Kami:
         "link": on_link,
         "ask": on_ask,
         "askStop": on_ask_stop,
+        "still": on_still,
         "bye": leave,
     }

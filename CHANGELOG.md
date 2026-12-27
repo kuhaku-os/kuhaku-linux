@@ -8,6 +8,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
 - **A way back.** The last five versions installed from the project are kept, and `kuhaku-undo.py` returns to the one before (`redo` undoes that). If a new version cannot start, Kūhaku goes back by itself and says so.
+- **Kami keeps your last words on a busy computer.** Closing a note right after typing could lose them when the computer was very slow.
 - **Antigravity updates again.** Its download had renamed the program inside.
 - **The guard covers every AI and account.** Each Claude and Gemini account, Antigravity and Codex now ask the same guard before they act; until now only the first Claude account did. A command that would click or type in a mail page open in Mado is shown first too.
 - **Mail waits for your key.** When an AI wants to send, answer or forward mail through a connector or a mail command, the message comes up on the screen: Enter sends it, Escape does not. Keys pressed by a program do not count. Drafts and everything else stay free.

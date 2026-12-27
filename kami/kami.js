@@ -7,7 +7,7 @@ const paper = $('paper');
 let base = '', list = { place: 'all', query: '', folders: [], notes: [] };
 let note = null;                               // the open note: {id, folder, title, deleted, …}
 let inks = {}, dirtyInks = new Set(), figs = new Map();   // drawings: data by name, unsaved ones, their Ink
-let dirty = false, busy = false, saveIn = 0, saveN = 0, leaving = false, view = 'nothing';
+let dirty = false, busy = false, saveIn = 0, saveN = 0, leaving = false, shutting = false, view = 'nothing';
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 // ---------------------------------------------------------------- a word at the bottom
@@ -164,10 +164,20 @@ function flush() {
 window.saved = (e) => {
   busy = false;
   if (note && note.id === e.id) note = { ...note, ...e };
-  if (leaving) bye();
+  if (leaving) goodbye();
 };
 window.outside = (ids) => { if (note && !dirty && !busy && ids.includes(note.id) && !paper.querySelector('.live')) send('open', { id: note.id }); };
-window.bye = () => { leaving = true; flush(); if (!busy) send('bye'); };
+// Closing. On a busy computer keys already pressed may still be on their way here, one at a time, each
+// sent only when the one before is done; the word to close overtakes them. So the page asks the window
+// back and forth: a key that waits arrives before the answer. Two answers with no key between: all are here.
+let keysSeen = 0, quiet = 0, keysThen = 0;
+for (const e of ['keydown', 'input']) window.addEventListener(e, () => { keysSeen++; }, true);
+window.bye = () => { if (shutting) return; shutting = true; quiet = 0; keysThen = keysSeen; send('still'); };
+window.still = () => {
+  quiet = keysSeen === keysThen ? quiet + 1 : 0; keysThen = keysSeen;
+  if (quiet < 2) send('still'); else { leaving = true; goodbye(); }
+};
+function goodbye() { flush(); if (!busy) send('bye'); }
 window.begin = (m) => {
   if (m.open) openNote(m.open); else if ('new' in m) newNote(m.new); else if (!note && list.notes[0]) openNote(list.notes[0].id);
 };

@@ -134,6 +134,18 @@ class Kami:
             time.sleep(0.1)
         time.sleep(1.2)
 
+    def page_process(self):
+        """The process that runs this window's page (WebKit's own, somewhere below ours)."""
+        rows = subprocess.run(["ps", "-eo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines()
+        ours, found = {self.proc.pid}, []
+        for _ in range(5):
+            for pid, ppid, comm in (r.split(None, 2) for r in rows):
+                if int(ppid) in ours and int(pid) not in ours:
+                    ours.add(int(pid))
+                    if comm.startswith("WebKitWebProces"):
+                        found.append(int(pid))
+        return found[0]
+
     def cli(self, *args, text=""):
         r = subprocess.run(
             [sys.executable, str(ROOT / "kami.py"), *args],

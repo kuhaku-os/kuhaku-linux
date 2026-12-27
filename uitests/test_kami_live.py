@@ -1,5 +1,7 @@
 """The real Kami on a hidden screen: written in, drawn in, closed, with real keys and a real mouse."""
 
+import os
+import signal
 import unittest
 
 from uitests import kami_run
@@ -70,6 +72,22 @@ class Live(unittest.TestCase):
         self.assertIn("last words", body)
         self.assertEqual(len(k.files()), 1, "no other versions")
         self.assertFalse((k.run_dir / "kuhaku-notes-front").exists())
+
+    def test_a_page_slow_to_answer_still_saves_when_closed(self):
+        h, k = self.hand, self.k
+        k.start()
+        h.type("Slow day\nfirst")
+        self.body("Slow day.md", "# Slow day\nfirst")
+        page = k.page_process()
+        h.type(" last words")
+        os.kill(page, signal.SIGSTOP)  # a busy computer: the page gets no turn for a while
+        try:
+            h.key("Alt_L", "F4")
+            kami_run.time.sleep(2.5)
+        finally:
+            os.kill(page, signal.SIGCONT)
+        self.assertIsNotNone(wait_for(lambda: k.proc.poll() is not None, 10), "the window closed")
+        self.assertEqual(k.body("Slow day.md"), "# Slow day\nfirst last words")
 
 
 class LiveGtk3(Live):

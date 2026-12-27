@@ -711,6 +711,34 @@ class OpenedTest(unittest.TestCase):
         self.assertEqual(self.bash("xdg-open /srv/a.pdf"), [{"app": "", "url": "file:///srv/a.pdf"}])
         self.assertEqual(self.bash("gio open /srv/b.png"), [{"app": "", "url": "file:///srv/b.png"}])
 
+    def test_the_shells_words_are_filled_in(self):
+        home = str(ks.HOME)
+        page = lambda path: [{"app": "mado", "url": "file://" + path}]
+        self.assertEqual(
+            self.bash('cd ~/Projects/game; git add .; setsid -f mado "file://$PWD/docs/all.html#b" >/dev/null 2>&1'),
+            page(home + "/Projects/game/docs/all.html#b"),
+        )
+        self.assertEqual(self.bash('mado "file://$HOME/a b.html"'), page(home + "/a%20b.html"))
+        self.assertEqual(self.bash('cd /srv && mado "file://$(pwd)/a.html"'), page("/srv/a.html"))
+        self.assertEqual(self.bash('D="$HOME/x"\nmado "${D}/a.html"'), page(home + "/x/a.html"))
+        # What cannot be known is left out, not offered broken.
+        for c in ('mado "file://${D// /%20}/a.html"', 'mado "$URL"', 'D=$(mktemp -d); mado "file://$D/a.html"'):
+            self.assertEqual(self.bash(c), [], c)
+        # Text written into a file is not a command.
+        self.assertEqual(
+            self.bash("cat > a.txt <<'E'\ncd /srv\nmado don't\nE\nmado file://$PWD/a.html"), page(home + "/a.html")
+        )
+
+    def test_the_folder_lasts_between_commands(self):
+        home, shell = str(ks.HOME), {"PWD": str(ks.HOME)}
+        ks.opened(self.use("Bash", command="cd ~/Projects/game && ls"), shell)
+        self.assertEqual(
+            ks.opened(self.use("Bash", command='mado "file://$PWD/a.html"'), shell),
+            [{"app": "mado", "url": "file://" + home + "/Projects/game/a.html"}],
+        )
+        ks.opened(self.use("Bash", command="cd /tmp && ls"), shell)
+        self.assertEqual(shell["PWD"], home)
+
     def test_apps_on_their_own(self):
         self.assertEqual(self.bash("setsid -f tegami >/dev/null 2>&1"), [{"app": "tegami", "url": ""}])
         self.assertEqual(self.bash("nohup python3 x.py &"), [])

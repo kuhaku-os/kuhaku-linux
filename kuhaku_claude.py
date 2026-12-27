@@ -627,7 +627,7 @@ class ClaudeJobs(Home):
             run["first"] = round(time.time() - run["start"], 2)  # seconds to the first words (dev/speed)
             if ev.get("model") and not run["agent"].startswith(("agent:", "acct:")):
                 self.state.setdefault("models", {})[run["agent"]] = ev["model"]
-        for thing in opened(ev):
+        for thing in opened(ev, run.setdefault("shell", {"PWD": run.get("cwd") or str(HOME)})):
             if thing not in live.setdefault("opened", []):
                 live["opened"] = (live["opened"] + [thing])[-4:]
         helpers = live.setdefault("helpers", {})

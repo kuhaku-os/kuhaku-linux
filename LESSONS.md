@@ -449,3 +449,13 @@ Rule: a deadline may hide a window, never end work that is still being saved. A 
 on a busy computer is a fault until its cause is known.
 
 Guard: `uitests/test_kami_live.py`, `test_a_page_slow_to_answer_still_saves_when_closed`.
+
+## 36. A link is kept as what it meant (2026-12)
+
+The links under an answer are read from the commands Claude ran. A page opened as `file://$PWD/...`
+was kept with the `$PWD` in it, which only that shell understood, so clicking it later failed.
+
+Rule: what is kept from a command is kept filled in; what cannot be filled in is left out, never
+offered broken.
+
+Guard: `tests/test_system.py`, `test_the_shells_words_are_filled_in`.

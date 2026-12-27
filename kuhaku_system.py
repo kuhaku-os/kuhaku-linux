@@ -1138,14 +1138,42 @@ def _target(w):
     return None
 
 
-def opened(ev):
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2(?=\n|$)", re.S)
+
+
+def _filled(w, shell) -> str | None:
+    """A word with the shell's variables put in ("file://$PWD/a.html"), or None if one is not known."""
+    from urllib.parse import quote
+
+    known = True
+
+    def value(m):
+        nonlocal known
+        v = shell.get(m[1] or m[2] or "PWD")
+        known = known and v is not None
+        return v or ""
+
+    full = re.sub(r"\$(?:(\w+)|\{(\w+)\}|\(pwd\))", value, w)
+    if not known or re.search(r"\$[{(]|`", full):
+        return None
+    if full != w and full.startswith("file://"):
+        full = "file://" + quote(full[7:], safe="/%#?=&")
+    return full
+
+
+def opened(ev, shell=None):
     """What Claude put on screen in one stream-json event, to offer again under its answer.
 
     Each is {"app", "url"}: a page or file opened in Mado, Miru or another app (`mado <url>`,
     `xdg-open <file>`, `gio open`, anything started with setsid or nohup), an app started on its
     own (url ""), or a file made with Write in the home folder (app "", opened as the system opens it).
+
+    `shell` is {"PWD": folder}, kept from one event to the next: a command's `cd` lasts, as in
+    Claude's own shell. A target whose variables cannot be filled in is left out, never offered broken.
     """
     import shlex
+
+    shell = {"PWD": str(HOME)} if shell is None else shell
 
     found: list[dict] = []
     # Helper agents' own steps (their notes, the pages they read) were not put on screen for you.
@@ -1168,9 +1196,13 @@ def opened(ev):
         if block.get("name") != "Bash":
             continue
         try:
-            words = list(shlex.shlex(i.get("command") or "", posix=True, punctuation_chars=True))
+            command = HEREDOC.sub(r"\3", i.get("command") or "")  # what is written into a file is not run
+            lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+            lex.whitespace_split = True  # file://$PWD/a.html is one word, quoted or not
+            words = list(lex)
         except ValueError:
             continue
+        env = {"HOME": str(HOME), "PWD": shell.get("PWD")}
         app, launch, got = None, False, False
         for k, w in enumerate(words + [";"]):
             name = Path(w).name
@@ -1180,15 +1212,32 @@ def opened(ev):
                 app, launch, got = None, False, False  # a redirect's file is no target either
                 continue
             if app:
-                if not w.startswith("-") and (t := _target(w)):
+                full = _filled(w, env)
+                if full is None:
+                    got = True  # something was opened, but not known what: no link rather than a broken one
+                elif not full.startswith("-") and (t := _target(full)):
                     found.append({"app": "" if app == "xdg-open" else app, "url": t})
                     got = True
+            elif w == "cd":
+                arg = (words[k + 1 : k + 2] or [""])[0]
+                to = _filled(arg, env) if arg and arg != "-" and not set(arg) <= set("();&|<>") else None
+                if to is not None and (env["PWD"] or to.startswith(("/", "~"))):
+                    env["PWD"] = os.path.normpath(os.path.join(env["PWD"] or "/", os.path.expanduser(to)))
+                else:
+                    env["PWD"] = None
+            elif m := re.fullmatch(r"(\w+)=(.*)", w, re.S):
+                env[m[1]] = None if m[2].endswith("$") else _filled(os.path.expanduser(m[2]), env)
             elif name in ("setsid", "nohup"):
                 launch = True
             elif name == "gio" or (name == "open" and words[k - 1 : k] == ["gio"]):
                 app = "xdg-open" if name == "open" else None
             elif name in OPENERS or (launch and not w.startswith("-") and "=" not in w):
                 app = name
+        if not i.get("run_in_background"):
+            # Outside the home folder Claude's shell goes back to where it started.
+            pwd = env["PWD"]
+            inside = pwd is None or pwd == str(HOME) or pwd.startswith(str(HOME) + "/")
+            shell["PWD"] = pwd if inside else str(HOME)
     seen, out = set(), []
     for o in found:
         key = (o["app"], o["url"])

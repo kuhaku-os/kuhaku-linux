@@ -133,6 +133,8 @@ function settingsPlaces(p) {
     { rows: [['Computer', a.computer], ['System', a.system && a.system + ' · Kūhaku'], ['Processor', a.processor], ['Memory', a.memory && a.memory + ' GB'],
       ['Storage', a.disk && `${a.disk[0]} GB free of ${a.disk[1]} GB`], ['Kernel', a.kernel]]
       .filter(([, v]) => v).map(([n, v]) => ({ n, k: 'about version hardware', c: VAL(esc(v)) })) },
+    { rows: [{ n: 'Something does not work', h: 'Opens a report in Mado with your versions, computer model and where the faults were. You read it, and you send it.',
+      k: 'bug fault problem report feedback help', c: WORD('Report', 'data-pref-btn="report"') }] },
     tools.length && { cap: 'System tools', k: 'tools apps', raw: '<div class="tools">' + tools.map((t) => WORD(esc(t.name), `data-act2="tool" data-v="${esc(t.id)}"`)).join('') + '</div>' }] };
   return out;
 }

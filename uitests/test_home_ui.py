@@ -550,3 +550,15 @@ class DrawingForClaude(PageCase):
         self.assertEqual(ink[0], 255)
         self.assertGreater(ink[1], 1000)
         self.assertGreater(ink[2], 1.5, "cut to what was drawn")
+
+
+class About(PageCase):
+    def test_a_fault_is_reported_from_about(self):
+        self.page = home()
+        self.page.js(
+            "openPage('settings', 'about'); panelData({ action: 'prefs', data: { about: { system: 'Debian' } } }); return true;"
+        )
+        self.page.wait(100)
+        self.page.click("[data-pref-btn=report]")
+        self.assertIn({"type": "panel", "action": "pref", "key": "report", "value": 1}, self.page.messages)
+        self.assertEqual(self.page.js("return document.querySelector('[data-pref-btn=report]').textContent;"), "Report")

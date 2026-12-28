@@ -21,9 +21,14 @@ body:
     attributes:
       label: Version
       description: Settings shows it, or `cat ~/.local/share/kuhaku/VERSION`.
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+      description: Its model, and the Debian and kernel versions.
   - type: textarea
     id: log
     attributes:
       label: Log
-      description: The matching lines from `~/.local/state/kuhaku/logs/`, if any. Remove anything personal first.
+      description: Settings → About → Report fills this in, without what the errors said. Otherwise the matching lines from `~/.local/state/kuhaku/logs/`; remove anything personal first.
       render: text

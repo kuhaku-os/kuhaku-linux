@@ -222,7 +222,7 @@ $('page').addEventListener('click', (e) => {
     return native({ type: 'panel', action: 'pref', key: o.dataset.pref, value: o.dataset.v });
   }
   const ub = e.target.closest('[data-pref-btn]');
-  if (ub) { ub.textContent = ub.dataset.prefBtn === 'add-codecs' ? 'Adding…' : 'Updating…'; return native({ type: 'panel', action: 'pref', key: ub.dataset.prefBtn, value: 1 }); }
+  if (ub) { ub.textContent = { 'add-codecs': 'Adding…', 'update-now': 'Updating…' }[ub.dataset.prefBtn] || ub.textContent; return native({ type: 'panel', action: 'pref', key: ub.dataset.prefBtn, value: 1 }); }
   const t = e.target.closest('[data-act2]'); if (!t) return;
   if (t.dataset.act2 === 'tool') launch(t.dataset.v);
   if (t.dataset.act2 === 'welcome') openPage('welcome');

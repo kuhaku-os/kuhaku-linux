@@ -273,6 +273,8 @@ class Settings(Home):
             GLib.idle_add(self.push_theme)
         elif key == "update-now":
             self.update_now()
+        elif key == "report":
+            subprocess.Popen(["python3", str(HERE / "kuhaku-report.py")], start_new_session=True)
         elif key == "add-codecs":
             self.add_codecs()
         elif key == "welcome-ai" and value in ("claude", *AI_TOOLS):

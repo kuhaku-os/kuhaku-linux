@@ -124,6 +124,8 @@ function settingsPlaces(p) {
   out.updates = { title: 'Updates', sub: u.auto ? 'Security fixes install by themselves.' : 'Updates are not automatic.', parts: [{ rows: [
     { n: 'Everything up to date', h: u.checked ? 'Last checked ' + when(u.checked) + '.' : 'Not checked yet.', k: 'upgrade security apt software',
       c: WORD(u.running ? 'Updating…' : 'Update now', 'data-pref-btn="update-now"', true) },
+    u.early != null && { n: 'Early versions of Kūhaku', h: u.early ? 'You get new versions first. Switched off, the one you have stays until a newer one is finished.' : 'Get new versions before everyone else, and tell us what does not work.',
+      k: 'beta testing preview volunteer channel', c: SWITCH(u.early, `data-switch="early" data-v="${u.early ? 0 : 1}"`, 'Early versions of Kūhaku') },
     { n: 'Video formats', h: cod.added ? 'All, including H.264 and AAC.' : 'Free formats only. H.264, AAC and others are covered by patents in some countries; adding them is your choice.',
       k: 'codecs h264 aac mp4 video audio patents', c: cod.added ? '' : WORD(cod.running ? 'Adding…' : 'Add', 'data-pref-btn="add-codecs"') },
     { n: 'First steps', h: 'Your AI, how freely it works and video formats, on one page.', k: 'welcome setup start', c: WORD('Open', 'data-act2="welcome"') }] }] };

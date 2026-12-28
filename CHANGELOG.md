@@ -9,6 +9,7 @@ Eiga (映画), the film app, is in this repository but not in the package until 
 
 - **Your phone's hotspot, found sooner.** After sleep or a lost connection, Kūhaku looks for the hotspots you have used every few seconds, by name, instead of up to two minutes apart. It stops after a while, and stays quiet when you disconnect yourself.
 - **Which account is signed in.** Settings → AI shows the email address (or GitHub name) under each AI you are signed in to.
+- **Early versions.** Settings → Updates → Early versions brings new versions before everyone else gets them, for people who like to help. Every version is now rehearsed on a bare Debian first: installed, logged in to, updated from the released one, and given a broken update to recover from.
 - **Tell us what does not work.** Settings → About → Report opens a report in Mado, filled in with your versions, computer model and where in Kūhaku the faults of the last week were, never what they said. You read it and send it yourself (it needs a GitHub account).
 - **Updates reach you.** Until now a newer package did not change the copy of Kūhaku a person already had. Now it does, at the next login; what you or Claude changed is kept.
 - **An online backup never takes the browser along.** On computers installed from the package, a backup of Kūhaku to GitHub would have included Mado's profile with its cookies, in the person's own private repository.

@@ -7,6 +7,7 @@ SRC="${KUHAKU_SRC:-$(cd .. && pwd)}"
 # The release number in VERSION; a dev build adds the date of its last change, so it sorts after
 # the release it grew from and before the next one (0.2.0 < 0.2.0+dev202611061200 < 0.2.1).
 VERSION="$(cat "$SRC/VERSION")"
+[ -z "${KUHAKU_EARLY:-}" ] || VERSION="$VERSION~early$KUHAKU_EARLY"   # sorts before the finished one
 [ -n "${KUHAKU_RELEASE:-}" ] || VERSION="$VERSION+dev$(git -C "$SRC" log -1 --format=%cd --date=format:%Y%m%d%H%M 2>/dev/null || date +%Y%m%d%H%M)"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT

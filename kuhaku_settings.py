@@ -53,6 +53,8 @@ from kuhaku_system import (
 EYE_PICTURE = HOME / ".local/state/kuhaku/eye/latest.jpg"  # the phone's last picture (kuhaku-eye.py)
 
 # Formats covered by patents in some countries: never shipped, added only when the person chooses.
+EARLY = Path("/usr/sbin/kuhaku-early")  # in the package: switches early versions on and off
+EARLY_SOURCE = Path("/etc/apt/sources.list.d/kuhaku-early.sources")
 CODECS = ("gstreamer1.0-plugins-bad", "gstreamer1.0-plugins-ugly", "gstreamer1.0-libav")
 KEEP_CODECS = (
     "{ for p in " + " ".join(CODECS) + "; do dpkg-query -W -f='${Status}' $p 2>/dev/null | grep -q 'ok installed'"
@@ -181,6 +183,7 @@ class Settings(Home):
                 "auto": Path("/etc/apt/apt.conf.d/52kuhaku-unattended").exists(),
                 "checked": updated,
                 "running": bool(getattr(self, "updating", None)),
+                "early": EARLY_SOURCE.exists() if EARLY.exists() else None,  # None: this system cannot
             },
             "codecs": {"added": codecs_added(), "running": bool(getattr(self, "adding_codecs", None))},
             "theme": self.state.get("theme") or "auto",
@@ -273,6 +276,8 @@ class Settings(Home):
             GLib.idle_add(self.push_theme)
         elif key == "update-now":
             self.update_now()
+        elif key == "early":
+            self.set_early(str(value) == "1")
         elif key == "report":
             subprocess.Popen(["python3", str(HERE / "kuhaku-report.py")], start_new_session=True)
         elif key == "add-codecs":
@@ -334,6 +339,18 @@ class Settings(Home):
         self.updating = threading.Thread(target=work, daemon=True)
         self.updating.start()
         self.note("Updates", "Updating…")
+
+    def set_early(self, on):
+        """Early versions of Kūhaku, or only finished ones (asks for the password once)."""
+
+        def work():
+            r = subprocess.run(["pkexec", str(EARLY), "on" if on else "off"], capture_output=True, text=True)
+            said = {0: "On" if on else "Off", 3: "None are offered right now", 126: "Cancelled", 127: "Cancelled"}
+            GLib.idle_add(self.note, "Early versions", said.get(r.returncode, "Could not finish"))
+            prefs = self.read_prefs()  # the switch shows what is, not what was asked
+            GLib.idle_add(self.send, "panelData", {"action": "prefs", "data": prefs})
+
+        threading.Thread(target=work, daemon=True).start()
 
     def add_codecs(self):
         """More video formats (H.264, AAC…) from Debian, only when the person asks (asks for the password once)."""

@@ -7,3 +7,5 @@ Kūhaku as its own system: Debian 13 plus Kūhaku's session, apps, login and boo
     ./image/test-vm.sh           # boot the image in QEMU; always test before writing a stick
 
 The installer asks for a name and one password (it encrypts the drive, is the account password, and opens files carried from an old computer), and how freely Claude may work. The time zone comes from the computer, or from its internet connection, otherwise UTC.
+
+Releasing: push, wait for GitHub's green check (it rehearses an install, an update from the released version and a broken update, `rehearse.sh`), then `./release.sh --early` for people who switched on early versions, and after some quiet days `./release.sh` for everyone.

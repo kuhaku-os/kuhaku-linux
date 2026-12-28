@@ -45,3 +45,22 @@ jobs:
         with:
           name: kuhaku-deb
           path: os/out/kuhaku_*.deb
+
+  # What a person goes through: install, log in, update, log in, and a broken update (os/rehearse.sh).
+  rehearse:
+    needs: package
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [update, fresh]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: kuhaku-deb
+          path: deb
+      - name: ${{ matrix.way }}
+        shell: bash
+        run: os/rehearse.sh ${{ matrix.way }} deb/kuhaku_*.deb

@@ -8,7 +8,8 @@
 #
 # The folder is static files (served from https://www.kuhaku.space/apt/):
 #   pool/main/kuhaku_<version>_all.deb   every released package (the newest three are kept)
-#   dists/stable/{Release,InRelease,Release.gpg}, dists/stable/main/binary-{all,amd64}/Packages(.gz)
+#   pool-early/main/kuhaku_<version>~early<n>_all.deb   early versions, only in dists/early
+#   dists/{stable,early}/{Release,InRelease,Release.gpg}, dists/stable/main/binary-{all,amd64}/Packages(.gz)
 #   kuhaku-archive-keyring.gpg           the public key, for computers to trust
 #
 # The private key stays in the maintainer's GnuPG keyring; a copy for safe keeping is written to
@@ -42,28 +43,41 @@ REPO="$1"; shift
 fpr="$(fingerprint)"
 [ -n "$fpr" ] || { echo "No signing key here: run os/apt-repo.sh --key first."; exit 1; }
 
-mkdir -p "$REPO/pool/main" "$REPO/dists/stable/main/binary-all" "$REPO/dists/stable/main/binary-amd64"
-for deb in "$@"; do cp "$deb" "$REPO/pool/main/"; done
+mkdir -p "$REPO/pool/main" "$REPO/pool-early/main"
+for deb in "$@"; do
+  case "$deb" in
+    *~early*) cp "$deb" "$REPO/pool-early/main/" ;;   # only for people who asked for early versions
+    *) cp "$deb" "$REPO/pool/main/" ;;
+  esac
+done
 # The newest three versions stay (a computer can always step back one), older ones go.
-find "$REPO/pool/main" -name "kuhaku_*_all.deb" | sort -V | head -n -3 | xargs -r rm -f
+for pool in pool pool-early; do
+  find "$REPO/$pool/main" -name "kuhaku_*_all.deb" | sort -V | head -n -3 | xargs -r rm -f
+done
 
 cd "$REPO"
-for arch in all amd64; do
-  apt-ftparchive --arch "$arch" packages pool > "dists/stable/main/binary-$arch/Packages"
-  gzip -9nkf "dists/stable/main/binary-$arch/Packages"
-done
-apt-ftparchive \
-  -o APT::FTPArchive::Release::Origin=Kuhaku \
-  -o APT::FTPArchive::Release::Label=Kuhaku \
-  -o APT::FTPArchive::Release::Suite=stable \
-  -o APT::FTPArchive::Release::Codename=stable \
-  -o APT::FTPArchive::Release::Architectures="all amd64" \
-  -o APT::FTPArchive::Release::Components=main \
-  -o APT::FTPArchive::Release::Description="Kūhaku, a calm home for Claude" \
-  release dists/stable > dists/stable/Release.new
-mv dists/stable/Release.new dists/stable/Release
-rm -f dists/stable/InRelease dists/stable/Release.gpg
-gpg --batch --yes --local-user "$fpr" --clearsign -o dists/stable/InRelease dists/stable/Release
-gpg --batch --yes --local-user "$fpr" --detach-sign --armor -o dists/stable/Release.gpg dists/stable/Release
+index() { # index SUITE POOL...: the signed list of what is in these pools
+  suite="$1"; shift
+  for arch in all amd64; do
+    mkdir -p "dists/$suite/main/binary-$arch"
+    for pool in "$@"; do apt-ftparchive --arch "$arch" packages "$pool"; done > "dists/$suite/main/binary-$arch/Packages"
+    gzip -9nkf "dists/$suite/main/binary-$arch/Packages"
+  done
+  apt-ftparchive \
+    -o APT::FTPArchive::Release::Origin=Kuhaku \
+    -o APT::FTPArchive::Release::Label=Kuhaku \
+    -o APT::FTPArchive::Release::Suite="$suite" \
+    -o APT::FTPArchive::Release::Codename="$suite" \
+    -o APT::FTPArchive::Release::Architectures="all amd64" \
+    -o APT::FTPArchive::Release::Components=main \
+    -o APT::FTPArchive::Release::Description="Kūhaku, a calm home for Claude" \
+    release "dists/$suite" > "dists/$suite.new"
+  mv "dists/$suite.new" "dists/$suite/Release"
+  rm -f "dists/$suite/InRelease" "dists/$suite/Release.gpg"
+  gpg --batch --yes --local-user "$fpr" --clearsign -o "dists/$suite/InRelease" "dists/$suite/Release"
+  gpg --batch --yes --local-user "$fpr" --detach-sign --armor -o "dists/$suite/Release.gpg" "dists/$suite/Release"
+}
+index stable pool
+index early pool pool-early   # finished versions too, so early computers move on to them
 gpg --batch --yes --export "$fpr" > kuhaku-archive-keyring.gpg
 echo "Signed $(grep -c '^Package:' dists/stable/main/binary-all/Packages) package(s) in $REPO"

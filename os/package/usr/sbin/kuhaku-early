@@ -1,0 +1,18 @@
+#!/bin/sh
+# Early versions of Kūhaku, for people who want to try them before everyone else (Settings → Updates).
+#   kuhaku-early on     also take versions from the "early" part of Kūhaku's package source (as root)
+#   kuhaku-early off    only finished versions again; the one in use stays until a newer one is finished
+# It has a file of its own: a changed kuhaku.sources would make later updates of it wait for an answer.
+set -eu
+SOURCE=/etc/apt/sources.list.d/kuhaku-early.sources
+URI=https://www.kuhaku.space/apt
+case "${1:-}" in
+  on)
+    # Not offered (yet): adding it would make every check for updates fail.
+    curl -fsSL --max-time 30 -o /dev/null "$URI/dists/early/InRelease" || { echo "No early versions are offered right now." >&2; exit 3; }
+    printf 'Types: deb\nURIs: %s\nSuites: early\nComponents: main\nSigned-By: /usr/share/keyrings/kuhaku-archive-keyring.gpg\n' "$URI" > "$SOURCE.new"
+    chmod 644 "$SOURCE.new"
+    mv "$SOURCE.new" "$SOURCE" ;;
+  off) rm -f "$SOURCE" ;;
+  *) echo "kuhaku-early on|off" >&2; exit 2 ;;
+esac

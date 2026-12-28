@@ -562,3 +562,14 @@ class About(PageCase):
         self.page.click("[data-pref-btn=report]")
         self.assertIn({"type": "panel", "action": "pref", "key": "report", "value": 1}, self.page.messages)
         self.assertEqual(self.page.js("return document.querySelector('[data-pref-btn=report]').textContent;"), "Report")
+
+    def test_early_versions_are_a_switch_where_the_system_has_them(self):
+        self.page = home()
+        show = "openPage('settings', 'updates'); panelData({ action: 'prefs', data: { updates: { early: %s } } }); return true;"
+        self.page.js(show % "null")
+        self.page.wait(100)
+        self.assertFalse(self.page.js("return !!document.querySelector('[data-switch=early]');"))
+        self.page.js(show % "false")
+        self.page.wait(100)
+        self.page.click("[data-switch=early]")
+        self.assertIn({"type": "panel", "action": "pref", "key": "early", "value": "1"}, self.page.messages)

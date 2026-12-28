@@ -30,6 +30,19 @@ class UpdateSource(unittest.TestCase):
         self.assertIn("Release::Origin=Kuhaku", repo)
         self.assertIn("Release::Label=Kuhaku", repo)
 
+    def test_early_versions_reach_only_those_who_asked(self):
+        repo = (ROOT / "os/apt-repo.sh").read_text()
+        self.assertIn("index stable pool\n", repo)
+        self.assertIn("index early pool pool-early", repo)
+        self.assertIn('*~early*) cp "$deb" "$REPO/pool-early/main/"', repo)
+        self.assertIn("Suites: stable\n", (PKG / "etc/apt/sources.list.d/kuhaku.sources").read_text())
+        self.assertFalse((PKG / "etc/apt/sources.list.d/kuhaku-early.sources").exists())
+
+    def test_a_release_waits_for_the_rehearsal(self):
+        self.assertIn("os/rehearse.sh", (ROOT / ".github/workflows/check.yml").read_text())
+        release = (ROOT / "os/release.sh").read_text()
+        self.assertLess(release.index("--workflow check --commit"), release.index("git tag -a"))
+
     def test_updates_catch_up_when_plugged_in(self):
         rule = (PKG / "usr/lib/udev/rules.d/73-kuhaku-updates.rules").read_text()
         self.assertIn('ATTR{online}=="1"', rule)

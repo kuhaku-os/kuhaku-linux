@@ -107,6 +107,9 @@ fi
 # The network watch: hears network and Bluetooth changes; idle while switched off in Settings.
 ( sleep 20; while :; do nice python3 "$DIR/kuhaku-netguard.py" watch; sleep 30; done ) >/dev/null 2>&1 &
 
+# A phone's hotspot: found again quickly after sleep or a lost connection (kuhaku-hotspot.py).
+( while :; do python3 "$DIR/kuhaku-hotspot.py" watch; sleep 30; done ) >/dev/null 2>&1 &
+
 # Health: once a week, a quiet notice if some fault keeps coming back (kuhaku-health.py).
 ( sleep 600; while :; do python3 "$DIR/kuhaku-health.py"; sleep 21600; done ) >/dev/null 2>&1 &
 

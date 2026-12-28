@@ -7,6 +7,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
+- **Your phone's hotspot, found sooner.** After sleep or a lost connection, Kūhaku looks for the hotspots you have used every few seconds, by name, instead of up to two minutes apart. It stops after a while, and stays quiet when you disconnect yourself.
 - **Which account is signed in.** Settings → AI shows the email address (or GitHub name) under each AI you are signed in to.
 - **Tell us what does not work.** Settings → About → Report opens a report in Mado, filled in with your versions, computer model and where in Kūhaku the faults of the last week were, never what they said. You read it and send it yourself (it needs a GitHub account).
 - **Updates reach you.** Until now a newer package did not change the copy of Kūhaku a person already had. Now it does, at the next login; what you or Claude changed is kept.

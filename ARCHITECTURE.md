@@ -150,6 +150,10 @@ Kūhaku covers the whole screen, so a frozen home screen leaves nothing to click
 
 `kuhaku-netguard.py watch`, started by `kuhaku-session`, hears NetworkManager and BlueZ on D-Bus and the neighbour table (`ip monitor neigh`, only the router's address changing counts), then looks once things settle: the Wi‑Fi's lock and the access points around it, the router's hardware address against what it was before (`netguard-known.json`), another address claiming the router's, one secure handshake, the router's plain-text and admin doors (only on networks with a password), DNS, VPN, firewall, open ports, Bluetooth. It never scans other devices. The report is `~/.local/state/kuhaku/netguard.json`; warnings and alerts get one notice a day, its Show opens Wi‑Fi → Safety through the FIFO. With "Ask the AI" on, Claude (`claude -p`, no tools, a JSON schema) reads the findings and the facts, hardware addresses cut to their maker part, and its verdict is kept with the report until the findings change. Both switches are `privacy.netwatch` and `privacy.netwatch_ai` in `desktop.json`; while the watch is off it only listens to that file.
 
+## A phone's hotspot
+
+`kuhaku-hotspot.py watch`, started by `kuhaku-session`, hears the Wi‑Fi card's state from NetworkManager on D-Bus. NetworkManager looks for networks ever more rarely while nothing is found (up to two minutes apart), and a phone shows its hotspot only for a short while. So after a lost connection or a wake, it asks for a scan every 4 seconds, then 10, then 30, and stops after 20 minutes; NetworkManager connects. A hotspot in sight that NetworkManager has given up on is asked for again, three times at most. It does nothing after you disconnect by hand, or when no hotspot is saved. A hotspot is known by its name, or learned the first time (an iPhone's gateway address, NetworkManager's guess for Android) into `~/.local/state/kuhaku/hotspots.json`; only hotspots are asked for by name, so your other networks' names stay off the air.
+
 ## Files and state
 
 | Where | What |

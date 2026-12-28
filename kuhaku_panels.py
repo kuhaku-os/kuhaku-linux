@@ -112,6 +112,16 @@ class Panels(Home):
             note("netguard.json unreadable")
             return {}
 
+    # --- Speed (kuhaku-speed.py measures, in its own process) ------------------------------
+    def _speed(self, msg):
+        """Each network's last result; "test" measures the one in use first."""
+        how = "test" if msg.get("how") == "test" else "show"
+        _, out, _ = run(["python3", str(HERE / "kuhaku-speed.py"), how], timeout=60)
+        try:
+            return {**json.loads(out), "tested": how == "test"}
+        except ValueError:
+            return {"networks": [], "failed": how == "test", "tested": how == "test"}
+
     # --- Bluetooth ---------------------------------------------------------------------
     def _bt(self, msg):
         return bluetooth_state(msg.get("scan", False))
@@ -291,6 +301,7 @@ PANEL = {
     "wifi-forget": Panels._wifi_forget,
     "wifi-disconnect": Panels._wifi_disconnect,
     "wifi-radio": Panels._wifi_radio,
+    "speed": Panels._speed,
     "vpn": Panels._vpn,
     "vpn-switch": Panels._vpn_switch,
     "safety": Panels._safety,

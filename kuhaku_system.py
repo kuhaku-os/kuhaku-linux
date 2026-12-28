@@ -1375,8 +1375,9 @@ def write_notice(key, value):
 
 
 # Privacy: whether Claude may look through the phone's camera (kuhaku-eye.py), whether the network
-# watch runs (kuhaku-netguard.py), and whether it may ask the AI what it found means.
-PRIVACY_KEYS = {"eye": 1, "netwatch": 1, "netwatch_ai": 1}
+# watch runs (kuhaku-netguard.py), whether it may ask the AI what it found means, and whether a
+# network's speed is measured on joining it (kuhaku-speed.py).
+PRIVACY_KEYS = {"eye": 1, "netwatch": 1, "netwatch_ai": 1, "speedtest": 0}
 
 
 def read_privacy(cfg=None):

@@ -164,7 +164,7 @@ function noticesPlace(p) {
 
 // Privacy: the lock, the phone's camera, what the AI may do, and what is kept.
 function privacyPlace(p) {
-  const pv = p.privacy || { eye: 1, netwatch: 1, netwatch_ai: 1, answers: 0, picture: false }, pw = p.power || {}, ul = p.unlock;
+  const pv = p.privacy || { eye: 1, netwatch: 1, netwatch_ai: 1, speedtest: 0, answers: 0, picture: false }, pw = p.power || {}, ul = p.unlock;
   const mode = p.permission_mode === 'bypassPermissions' ? 'Anything, and asks before what cannot be undone.' : 'Careful: it reads and edits files, but runs no commands.';
   const ask = (key, label, word, hint, sure) => settingsAsk === key
     ? { n: label, h: sure, c: WORD(word, `data-act2="do" data-v="${key}"`, true) }
@@ -201,7 +201,9 @@ function privacyPlace(p) {
     { n: 'Watch the network', h: pv.netwatch ? 'Looks at each network you join, and again when the router or Bluetooth changes: a copy of the network, a router that changed, a weak lock. Something worth a look gets one quiet card. The result is under Wi‑Fi → Safety.' : 'Off. Nothing is checked by itself; Wi‑Fi → Safety can still check when you ask.',
       k: 'network security wifi vpn bluetooth safety watch suspicious', c: SWITCH(!!pv.netwatch, `data-switch="privacy_netwatch" data-v="${pv.netwatch ? 0 : 1}"`, 'Watch the network') },
     { n: 'Ask the AI what it means', h: pv.netwatch_ai ? 'Claude reads what was found (network names and addresses, never what you send) and says in a sentence whether all is well and what to do.' : 'Off. Only the plain checks, nothing leaves this computer.',
-      k: 'network security ai claude safety', c: SWITCH(!!pv.netwatch_ai, `data-switch="privacy_netwatch_ai" data-v="${pv.netwatch_ai ? 0 : 1}"`, 'Ask the AI what it means') }] });
+      k: 'network security ai claude safety', c: SWITCH(!!pv.netwatch_ai, `data-switch="privacy_netwatch_ai" data-v="${pv.netwatch_ai ? 0 : 1}"`, 'Ask the AI what it means') },
+    { n: 'Measure the speed', h: pv.speedtest ? 'On joining a network, at most every six hours: a few seconds against Cloudflare’s speed test, and one quiet card. On a phone’s hotspot it uses only about 5 MB.' : 'Off. Wi‑Fi can still measure when you ask.',
+      k: 'network speed test internet wifi fast slow', c: SWITCH(!!pv.speedtest, `data-switch="privacy_speedtest" data-v="${pv.speedtest ? 0 : 1}"`, 'Measure the speed') }] });
   parts.push({ cap: 'Kept on this computer', rows: [
     ask('forget-answers', 'Answers', 'Forget', pv.answers ? `${pv.answers} answers, the last 300 at most. They come back with Alt + Left.` : 'None kept.', 'Press again to forget every answer. This cannot be undone.'),
     pv.picture && ask('forget-picture', 'The phone’s last picture', 'Forget', 'Only the last one is kept.', 'Press again to delete it.')] });

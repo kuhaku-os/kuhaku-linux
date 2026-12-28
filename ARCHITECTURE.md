@@ -154,6 +154,10 @@ Kūhaku covers the whole screen, so a frozen home screen leaves nothing to click
 
 `kuhaku-hotspot.py watch`, started by `kuhaku-session`, hears the Wi‑Fi card's state from NetworkManager on D-Bus. NetworkManager looks for networks ever more rarely while nothing is found (up to two minutes apart), and a phone shows its hotspot only for a short while. So after a lost connection or a wake, it asks for a scan every 4 seconds, then 10, then 30, and stops after 20 minutes; NetworkManager connects. A hotspot in sight that NetworkManager has given up on is asked for again, three times at most. It does nothing after you disconnect by hand, or when no hotspot is saved. A hotspot is known by its name, or learned the first time (an iPhone's gateway address, NetworkManager's guess for Android) into `~/.local/state/kuhaku/hotspots.json`; only hotspots are asked for by name, so your other networks' names stay off the air.
 
+## The speed of a network
+
+`kuhaku-speed.py watch`, started by `kuhaku-session`, hears NetworkManager on D-Bus. Twelve seconds after a network is joined and the internet answers, it measures the delay, down and up against `speed.cloudflare.com`, keeps the result in `~/.local/state/kuhaku/speed.json` and gives one quiet card. Each direction is held to a few seconds and 40/15 MB; on a metered network or a known phone hotspot to 4/1 MB. The same network is measured again only after six hours. The Wi‑Fi card shows the last result and can measure on request. The switch is `privacy.speedtest` in `desktop.json`, off until chosen.
+
 ## Files and state
 
 | Where | What |

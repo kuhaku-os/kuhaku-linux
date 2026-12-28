@@ -19,7 +19,7 @@ function openPanel(name) {
   if (name === 'light') renderLight();
   if (name === 'account') renderAccounts();
   if (name === 'notices') { notices = null; renderNotices(); native({ type: 'panel', action: 'notices' }); }
-  if (name === 'wifi') { native({ type: 'panel', action: 'vpn' }); safety.asked = ''; native({ type: 'panel', action: 'safety' }); bt.note = ''; native({ type: 'panel', action: 'bt' }); wifi.open = null; renderWifi(); native({ type: 'panel', action: 'wifi' }); native({ type: 'panel', action: 'wifi', rescan: true }); }
+  if (name === 'wifi') { speed.failed = false; native({ type: 'panel', action: 'speed' }); native({ type: 'panel', action: 'vpn' }); safety.asked = ''; native({ type: 'panel', action: 'safety' }); bt.note = ''; native({ type: 'panel', action: 'bt' }); wifi.open = null; renderWifi(); native({ type: 'panel', action: 'wifi' }); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (name === 'battery') {
     renderBattery(); native({ type: 'panel', action: 'battery' });
     panelTimer = setInterval(() => native({ type: 'panel', action: 'battery' }), 10000);
@@ -65,6 +65,11 @@ window.panelData = ({ action, data }) => {
     if (action === 'vpn-switch') vpn.note = data.ok ? {} : { [data.id]: data.error };
   }
   if (action === 'safety') gotSafety(data);
+  if (action === 'speed' && data) {
+    speed.nets = data.networks || [];
+    if (data.tested) { speed.busy = false; speed.failed = data.failed; }
+    if (panel === 'wifi' && wifi.tab === 'wifi') renderWifi();
+  }
   if (panel === 'wifi' && action.startsWith('vpn')) renderWifi();
   if (action.startsWith('bt') && data) { bt.data = data; bt.busy = null; bt.scanning = false; bt.toggling = false; if (data.note !== undefined) bt.note = data.note; }
   if (panel === 'wifi' && action.startsWith('bt')) renderWifi();
@@ -108,6 +113,7 @@ $('panel').addEventListener('click', (e) => {
   }
   if (a === 'ntab') { wifi.tab = v; wifi.open = null; renderWifi(); if (v === 'safety') gotSafety(safety.data); return; }
   if (a === 'safety-check') { checkSafety('check'); return; }
+  if (a === 'speed-test') { speed.busy = true; speed.failed = false; renderWifi(); native({ type: 'panel', action: 'speed', how: 'test' }); return; }
   if (a === 'wifi-off') { wifi.toggling = true; native({ type: 'panel', action: 'wifi-radio', on: !wifi.data?.enabled }); renderWifi(); }
   if (a === 'wifi-rescan') { wifi.scanning = true; renderWifi(); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (a === 'wifi-disconnect') native({ type: 'panel', action: 'wifi-disconnect', ssid: v });
@@ -301,6 +307,15 @@ $('panel').addEventListener('click', (e) => {
   }
 });
 
+// Speed: kuhaku-speed.py's last measurement of the network in use.
+const speed = { nets: [], busy: false, failed: false };
+function speedLine(ssid) {
+  if (speed.busy) return '<div class="p-wait netspeed"><span class="dot"></span>Measuring the speed…</div>';
+  const r = speed.nets.find((x) => x.name === ssid), num = (v) => (v >= 10 ? Math.round(v) : v.toFixed(1));
+  const said = speed.failed ? 'The speed could not be measured. ' : r ? `${num(r.down)} Mbit/s down · ${num(r.up)} up · ${r.ms} ms ` : '';
+  return `<p class="p-sub netspeed">${said}<button class="p-link inline" data-act="speed-test">${said ? 'Measure again' : 'Measure the speed'}</button></p>`;
+}
+
 // Safety: kuhaku-netguard.py's last look at the network (Wi‑Fi, router, VPN, Bluetooth), and the AI's word on it.
 const safety = { data: null, busy: '', asked: '' };
 const SAFE_LEVELS = ['ok', 'note', 'warn', 'alert'];
@@ -358,6 +373,7 @@ function renderWifi() {
     h += cur ? `<div class="current"><span class="cdot"></span><div><div class="name">${esc(cur.ssid)}</div>
                 <p class="p-sub">Connected · ${cur.band} · ${quality(cur.signal)}</p></div>
                 <button class="p-link" data-act="wifi-disconnect" data-v="${esc(cur.ssid)}">Disconnect</button></div>
+                ${speedLine(cur.ssid)}
                 <div class="netacts"><button class="p-link" data-act="wifi-pass" data-v="${esc(cur.ssid)}">Change password</button><button class="p-link" data-act="wifi-forget" data-v="${esc(cur.ssid)}">Forget</button></div>
                 ${wifi.open === cur.ssid ? `<div class="pw" style="margin-left:22px"><span class="line"></span><input type="${wifi.show ? 'text' : 'password'}" placeholder="New password" spellcheck="false" autocomplete="off">${showBtn()}</div>${wifi.note[cur.ssid] ? `<div class="note err" style="margin-left:22px">${esc(wifi.note[cur.ssid])}</div>` : ''}` : ''}`
              : '<p class="p-sub" style="margin-top:14px">Not connected.</p>';

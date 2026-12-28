@@ -181,6 +181,7 @@ body.dim .stage { opacity:.08; filter:blur(3px); pointer-events:none; }
 .net.fact .top .n { white-space:normal; }
 .pw { display:flex; align-items:stretch; gap:12px; margin:12px 0 4px; }
 .pw .line { height:auto; margin:2px 0; }
+.netspeed { margin:6px 0 0 22px; }
 .netacts { display:flex; gap:18px; margin:8px 0 4px 22px; }
 .p-link.inline { font-size:inherit; padding:0; }
 .pw input { flex:1; min-width:0; border:0; outline:none; background:transparent; padding:0; font:inherit; font-size:18px;

@@ -7,6 +7,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
+- **How fast is this network?** The Wi‑Fi card measures the speed when you ask. Switch it on in Settings → Privacy and each network is measured when you join it, with one quiet card; on a phone's hotspot it uses only about 5 MB.
 - **Your phone's hotspot, found sooner.** After sleep or a lost connection, Kūhaku looks for the hotspots you have used every few seconds, by name, instead of up to two minutes apart. It stops after a while, and stays quiet when you disconnect yourself.
 - **Which account is signed in.** Settings → AI shows the email address (or GitHub name) under each AI you are signed in to.
 - **Early versions.** Settings → Updates → Early versions brings new versions before everyone else gets them, for people who like to help. Every version is now rehearsed on a bare Debian first: installed, logged in to, updated from the released one, and given a broken update to recover from.

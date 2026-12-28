@@ -430,6 +430,17 @@ class NetworkCard(PageCase):
             self.assertIn(words, shown)
         self.assertTrue(self.page.js("return !!document.querySelector('.ntab[data-v=\"safety\"] .cdot');"))
 
+    def test_the_speed_is_shown_and_measured_when_asked(self):
+        self.page.click('[data-act="speed-test"]')
+        self.assertIn("Measuring", self.shown())
+        self.assertIn({"type": "panel", "action": "speed", "how": "test"}, self.page.messages)
+        got = {"networks": [{"name": "Office", "down": 72.9, "up": 9.04, "ms": 28}], "failed": False, "tested": True}
+        self.page.js(f"panelData({{action: 'speed', data: {json.dumps(got)}}}); return true;")
+        self.assertIn("73 Mbit/s down · 9.0 up · 28 ms", self.shown())
+        got = {"networks": [], "failed": True, "tested": True}
+        self.page.js(f"panelData({{action: 'speed', data: {json.dumps(got)}}}); return true;")
+        self.assertIn("could not be measured", self.shown())
+
     def test_the_vpn_is_named_on_the_connections_mark(self):
         self.page.js("closePanel(); setStatus({wifi: 'on', signal: 80, vpn: {name: 'Work', app: ''}}); return true;")
         self.assertIn("VPN Work", self.page.js("return document.getElementById('wifiBtn').title;"))

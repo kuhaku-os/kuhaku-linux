@@ -64,7 +64,9 @@ let pendingDraft = '', phase = 'home', hintTimer, history = [], historyAt = 0, s
 
 // Growing the line measures it at height auto for a moment: the page around it shrinks, and a
 // scrolled answer above would lose its place. Every scrolled box keeps its place across it.
+// Out of sight (Claude works) there is nothing to measure, and a height of 0 would stay: show() measures it again.
 function grow() {
+  if (!ask.offsetParent) { ask.style.height = ''; return; }
   const boxes = ['answerText', 'answerChat', 'answerList'].map($).filter((b) => b && b.scrollTop);
   const kept = boxes.map((b) => b.scrollTop), root = document.scrollingElement, top = root.scrollTop;
   ask.style.height = 'auto'; ask.style.height = ask.scrollHeight + 'px';
@@ -222,7 +224,7 @@ function show(next, question) {
   if (question !== undefined) { $('askedWorking').textContent = question; linkifyAsked($('askedAnswer'), question); }
   clearTimeout(hintTimer);
   $('hint').classList.remove('show');
-  if (next !== 'working') focusInput();
+  if (next !== 'working') { focusInput(); grow(); }
   place();
 }
 

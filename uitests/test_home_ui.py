@@ -165,6 +165,20 @@ class Asking(PageCase):
         ask_key(self.page, "ArrowUp")
         self.assertEqual(self.page.js("return document.getElementById('ask').value;"), "A long letter")
 
+    def test_the_line_is_there_after_an_answer_that_came_while_it_was_away(self):
+        for draft, least in (("", 36), ("One line\nand another\nand a third", 100)):
+            self.page.js("show('working', 'A question'); return true;")
+            self.page.js(f"setAsk({json.dumps(draft)}); return true;")
+            self.page.js(
+                "showAnswer("
+                + json.dumps(
+                    {"question": "A question", "answer": "Done.", "error": False, "time": 1794500000, "tab": "1"}
+                )
+                + "); return true;"
+            )
+            self.page.wait(300)
+            self.assertGreaterEqual(self.page.js("return document.getElementById('ask').offsetHeight;"), least)
+
     def test_a_long_message_leaves_the_answer_room_to_read(self):
         answer = " ".join(["A long answer that needs room to be read on the screen."] * 40)
         self.page.js(

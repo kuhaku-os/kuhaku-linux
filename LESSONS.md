@@ -536,3 +536,12 @@ Rule: a page-wide wheel handler takes only what nobody under the pointer wants: 
 swipe, never a scroll already used.
 
 Guard: `uitests/test_home_ui.py`, `SwipingTheTabs`.
+
+## 45. What is hidden has no size (2026-12)
+
+The line to write in was measured while it was hidden (Claude working), which gives 0, and that height
+stayed: the answer came and there was no line under it, only its buttons.
+
+Rule: never keep a size measured on something hidden; measure when it is shown.
+
+Guard: `uitests/test_home_ui.py`, `test_the_line_is_there_after_an_answer_that_came_while_it_was_away`.

@@ -526,3 +526,13 @@ Rule: a guard judges what a command runs, not what it reads; in doubt it still a
 holds the keyboard passes on the keys that belong to the whole computer.
 
 Guard: `tests/test_guard.py`, `test_reading_about_clicks_is_not_clicking`; `uitests/test_approve_live.py`.
+
+## 44. A sideways swipe belongs to the tabs (2026-12)
+
+With an answer open, the answer took every scroll on the page, also a sideways one over the row of
+tabs: the tabs stood still and the ones past the edge could not be reached.
+
+Rule: a page-wide wheel handler takes only what nobody under the pointer wants: never a sideways
+swipe, never a scroll already used.
+
+Guard: `uitests/test_home_ui.py`, `SwipingTheTabs`.

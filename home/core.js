@@ -236,9 +236,11 @@ function place() {
 }
 addEventListener('resize', place);
 
-// The wheel anywhere on the page scrolls the answer, unless it is over something that scrolls itself.
+// The wheel anywhere on the page scrolls the answer, unless it is over something that scrolls itself
+// or was already used (the row of tabs).
 document.querySelector('.stage').addEventListener('wheel', (e) => {
-  if ($('answer').hidden || e.ctrlKey) return;
+  if ($('answer').hidden || e.ctrlKey || e.defaultPrevented) return;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;  // a sideways swipe belongs to what is under it (the tabs)
   for (let el = e.target; el && el !== e.currentTarget; el = el.parentElement)
     if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
   const box = ['answerChat', 'answerList', 'answerText'].map($).find((el) => !el.hidden);

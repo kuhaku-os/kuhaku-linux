@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from uitests.harness import ROOT, Page, PageCase
+from uitests.harness import ROOT, Gdk, Page, PageCase
 
 T = datetime(2026, 11, 12, 9, 41).timestamp()  # the moment the harness freezes the clock at
 
@@ -64,6 +64,51 @@ class DotsStayWithTheirTabs(PageCase):
         self.page.js("openPage('settings');")
         self.page.wait(900)
         self.assertEqual(self.drawn()[0], [])
+
+
+class SwipingTheTabs(PageCase):
+    """The row of tabs scrolls sideways, also with an answer open under it (the answer took the swipe)."""
+
+    def setUp(self):
+        self.page = home()
+        self.page.js(
+            "showAnswer("
+            + json.dumps({"question": "Long?", "answer": "A long line of an answer.\n\n" * 80})
+            + "); return true;"
+        )
+        tabs = [{"id": str(i), "title": f"Conversation number {i}", "status": "idle"} for i in range(12)]
+        self.page.js(f"setTabs({json.dumps({'tabs': tabs, 'current': '0', 'agents': []})}); return true;")
+        self.page.wait(400)
+
+    def swipe(self, dx, dy):
+        """A real touchpad scroll over the tabs, through GTK, so WebKit does its own scrolling too."""
+        x, y = self.page.js("const r = $('jobScroll').getBoundingClientRect(); return [r.x + 100, r.y + r.height / 2];")
+        window = self.page.view.get_window()
+        for _ in range(6):
+            ev = Gdk.Event.new(Gdk.EventType.SCROLL)
+            ev.window, ev.send_event, ev.time = window, True, Gdk.CURRENT_TIME
+            ev.x, ev.y, ev.direction = x, y, Gdk.ScrollDirection.SMOOTH
+            ev.delta_x, ev.delta_y = dx, dy
+            ev.set_device(Gdk.Display.get_default().get_default_seat().get_pointer())
+            self.page.view.event(ev)
+            self.page.wait(40)
+        self.page.wait(500)
+        return self.page.js(
+            "return [$('jobScroll').scrollLeft, ['answerChat', 'answerList', 'answerText']"
+            ".map((i) => $(i).scrollTop).reduce((a, b) => a + b)];"
+        )
+
+    def test_a_sideways_swipe_shows_the_hidden_tabs(self):
+        self.assertFalse(self.page.js("return $('answer').hidden;"))
+        tabs, answer = self.swipe(1, 0.1)
+        self.assertGreater(tabs, 50)
+        self.assertEqual(answer, 0)
+        self.assertLess(self.swipe(-1, 0.1)[0], tabs)
+
+    def test_the_wheel_over_the_tabs_leaves_the_answer(self):
+        tabs, answer = self.swipe(0, 1)
+        self.assertGreater(tabs, 50)
+        self.assertEqual(answer, 0)
 
 
 class Asking(PageCase):

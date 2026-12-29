@@ -31,6 +31,7 @@ function drawTabs() {
   }
   shownTab = jobs.current;
   tabFades();
+  if (nativeDots) breathe(false);  // the dots move with their tabs, at once
   // The open tab waiting in line: why, and what can be done about it.
   const t = curTab(), waiting = phase === 'working' && t && t.status === 'queued';
   $('working').classList.toggle('waiting', !!waiting);

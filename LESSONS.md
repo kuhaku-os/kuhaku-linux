@@ -505,3 +505,13 @@ off the edge and seemed to be missing. Reloading the page kept the zoom; only a 
 Rule: a page that is a screen, not a document, takes no pinch.
 
 Guard: `tests/test_lessons.py`, `test_a_pinch_never_zooms_the_home_screen`.
+
+## 42. A dot belongs to its tab (2026-12)
+
+The breathing dots are drawn over the page, so they ignored everything the page does to a tab: a
+tab scrolled out of the row left its dot in the empty space beside it, Settings opened with tab
+dots on top, and on a zoomed page every dot stood away from its name.
+
+Rule: what is drawn over the page is drawn only where the page itself would show it.
+
+Guard: `uitests/test_home_ui.py`, `DotsStayWithTheirTabs`.

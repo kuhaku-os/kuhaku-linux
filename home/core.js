@@ -14,6 +14,18 @@ const pulseFrom = performance.now();
 document.addEventListener('animationstart', (e) => {
   if (getComputedStyle(e.target).animationIterationCount !== 'infinite') movingUntil = performance.now() + 450;
 }, true);
+// Drawn over the page, a dot knows nothing of what covers or cuts it. So GTK gets only a dot that is
+// wholly in sight; one hidden (its tab scrolled away, a page over it) rests, and one in the faded
+// edge of the tabs, or on a zoomed page, is breathed by the page, which cuts and moves it rightly.
+function dotPlace(d, r) {
+  if (document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== d) return 'hidden';
+  if (window.visualViewport && Math.abs(visualViewport.scale - 1) > 0.001) return 'page';
+  const sc = d.closest('.jobscroll');
+  if (!sc) return 'over';
+  const b = sc.getBoundingClientRect(), fade = 48;
+  return (sc.classList.contains('less') && r.left < b.left + fade) || (sc.classList.contains('more') && r.right > b.right - fade)
+    || r.left < b.left || r.right > b.right ? 'page' : 'over';
+}
 function breathe(again = true) {
   let shown = false, paged = false;
   const rects = [], now = performance.now(), here = nativeDots && now > movingUntil;
@@ -24,8 +36,9 @@ function breathe(again = true) {
       shown = true;
       const cs = here && getComputedStyle(d);
       // A ring (a tab waiting in line) has no fill to draw: the page breathes it itself.
-      if (here && !/^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor)) {
-        const r = d.getBoundingClientRect();
+      const r = here && d.getBoundingClientRect(), at = here && dotPlace(d, r);
+      if (at === 'hidden') { if (d.style.opacity !== '1') d.style.opacity = '1'; }
+      else if (at === 'over' && !/^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor)) {
         if (r.width && r.height) rects.push([+r.x.toFixed(1), +r.y.toFixed(1), +r.width.toFixed(1), +r.height.toFixed(1), parseFloat(cs.borderTopLeftRadius) || 0, cs.backgroundColor]);
         if (d.style.opacity !== '0') d.style.opacity = '0';
       } else { paged = true; if (d.style.opacity !== o) d.style.opacity = o; }

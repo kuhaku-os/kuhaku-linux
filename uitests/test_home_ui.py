@@ -32,6 +32,40 @@ def ask_key(page, key, **opts):
     page.wait(150)
 
 
+class DotsStayWithTheirTabs(PageCase):
+    def setUp(self):
+        self.page = home()
+        tabs = [
+            {"id": str(i), "title": f"Conversation number {i}", "status": "running" if i in (0, 5, 11) else "idle"}
+            for i in range(12)
+        ]
+        self.page.js(f"nativeDots = true; setTabs({json.dumps({'tabs': tabs, 'current': '5', 'agents': []})});")
+        self.page.wait(700)
+
+    def drawn(self):
+        """The dots GTK is told to draw on tabs, and where the tabs' own dots are in full sight."""
+        return self.page.js(
+            "const b = $('jobScroll').getBoundingClientRect();"
+            "const mine = [...document.querySelectorAll('.jobtab i.run')].map(d => d.getBoundingClientRect())"
+            ".filter(r => r.left >= b.left + 48 && r.right <= b.right - 48).map(r => +r.x.toFixed(1));"
+            "return [JSON.parse(sentDots || '[]').filter(r => r[2] === 5).map(r => r[0]), mine];"
+        )
+
+    def test_a_tab_scrolled_away_takes_its_dot_along(self):
+        for left, count in ((300, 1), (99999, 1)):
+            self.page.js(f"$('jobScroll').scrollLeft = {left};")
+            self.page.wait(700)
+            sent, seen = self.drawn()
+            self.assertEqual(sent, seen)
+            self.assertEqual(len(sent), count)
+
+    def test_no_tab_dot_over_a_page(self):
+        self.assertTrue(self.drawn()[0])
+        self.page.js("openPage('settings');")
+        self.page.wait(900)
+        self.assertEqual(self.drawn()[0], [])
+
+
 class Asking(PageCase):
     def setUp(self):
         self.page = home()

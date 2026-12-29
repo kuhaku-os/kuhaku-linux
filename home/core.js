@@ -1,6 +1,8 @@
 // The line and the answer: the pulsing dots, dictation and talk, pictures, answers, drafts.
 // Classic scripts sharing one page, loaded in order by index.html: core, tabs, panels, pages, settings, pictures.
 const $ = (id) => document.getElementById(id);
+// Two fingers on the touch screen never zoom the home screen (kuhaku.py stops the touchpad's pinch).
+document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
 // The pulsing dots breathe at 12 frames a second, not 60: every frame redraws the whole
 // screen, and a CSS animation kept the processor and X busy the whole time Claude worked.
 // In Kūhaku itself (nativeDots, set by kuhaku.py) the page draws no frames at all: its dots

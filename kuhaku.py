@@ -153,6 +153,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs, Drawing):
         settings.set_enable_developer_extras(bool(os.environ.get("KUHAKU_DEBUG")))
         settings.set_enable_page_cache(False)
         self.view.connect("context-menu", lambda *a: True)
+        # No pinch zoom: it slides the top bar off the screen, and a reload keeps the zoom.
+        self.view.connect("event", lambda _v, ev: ev.type == Gdk.EventType.TOUCHPAD_PINCH)
         self.view.connect("decide-policy", self.on_policy)
         self.view.set_background_color(Gdk.RGBA(0.969, 0.957, 0.945, 1))
         self.view.load_uri((HERE / "index.html").as_uri())

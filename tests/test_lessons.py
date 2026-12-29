@@ -229,3 +229,7 @@ class KeyboardOnly(unittest.TestCase):
         js = (ROOT / "home" / "core.js").read_text()
         self.assertIn("e.key === 'F6'", js)  # F6 reaches the top bar
         self.assertIn("const BARS = ['.lead', '.status']", js)
+
+    def test_a_pinch_never_zooms_the_home_screen(self):
+        self.assertRegex((ROOT / "kuhaku.py").read_text(), r'connect\("event", .*TOUCHPAD_PINCH')
+        self.assertIn("e.touches.length > 1", (ROOT / "home" / "core.js").read_text())

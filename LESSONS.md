@@ -496,3 +496,12 @@ so renaming a tab drew a rounded red box around its name.
 Rule: the focus ring is for buttons, links and rows; a field shows its hairline and red caret.
 
 Guard: `tests/test_lessons.py`, `KeyboardOnly`.
+
+## 41. The home screen never zooms (2026-12)
+
+A small pinch on the touchpad zoomed the whole home screen, by a few hundredths: the top bar slid
+off the edge and seemed to be missing. Reloading the page kept the zoom; only a restart cleared it.
+
+Rule: a page that is a screen, not a document, takes no pinch.
+
+Guard: `tests/test_lessons.py`, `test_a_pinch_never_zooms_the_home_screen`.

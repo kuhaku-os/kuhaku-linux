@@ -224,6 +224,8 @@ class KeyboardOnly(unittest.TestCase):
     def test_the_home_screen_works_without_a_mouse(self):
         css = (ROOT / "home" / "home.css").read_text()
         self.assertRegex(css, r":focus-visible \{ outline:[^;]*!important")  # no control hides where focus is
+        ring = re.search(r"^(:is\(.*):focus-visible \{ outline:[^;]*!important", css, re.M).group(1)
+        self.assertIn(":not(input)", ring)  # a field shows its caret and hairline, never a ring
         js = (ROOT / "home" / "core.js").read_text()
         self.assertIn("e.key === 'F6'", js)  # F6 reaches the top bar
         self.assertIn("const BARS = ['.lead', '.status']", js)

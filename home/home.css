@@ -660,5 +660,7 @@ svg .dot { fill:currentColor; stroke:none; }
 .pens .sw[data-pen=mark]::before { height:10px; background:var(--accent); opacity:.25; }
 .pens button.first { min-height:34px; padding:0 16px; background:var(--fg); color:var(--bg); }
 
-/* Moving with the keyboard (Tab, F6, arrows) always shows where you are, whatever a control's own style. */
-:is(button, a, input, select, [tabindex]):focus-visible { outline:1.5px solid var(--accent) !important; outline-offset:3px; border-radius:6px; }
+/* Moving with the keyboard (Tab, F6, arrows) always shows where you are, whatever a control's own style.
+   A field is the exception: its red caret and hairline say it, and a click counts as focus-visible there, so a ring would box every name typed. */
+input:focus-visible { outline:none; }
+:is(button, a, select, [tabindex]):not(input):focus-visible { outline:1.5px solid var(--accent) !important; outline-offset:3px; border-radius:6px; }

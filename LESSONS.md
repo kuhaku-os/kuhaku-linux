@@ -487,3 +487,12 @@ there for rules nobody saw here, so a red mark stopped meaning anything.
 Rule: the checking tools have exact versions (`dev/tools.txt`), raised on purpose, for both.
 
 Guard: `tests/test_packaging.py`, `test_github_checks_with_our_versions`.
+
+## 40. A field has a line, never a ring (2026-12)
+
+The keyboard focus ring was given to fields too. Browsers count a clicked field as focus-visible,
+so renaming a tab drew a rounded red box around its name.
+
+Rule: the focus ring is for buttons, links and rows; a field shows its hairline and red caret.
+
+Guard: `tests/test_lessons.py`, `KeyboardOnly`.

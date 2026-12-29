@@ -5,8 +5,9 @@ The screen dims to who it goes to and what it says. Enter sends it, Escape does 
 keys, clicks and touches count: ones pressed by a program (XTest, XSendEvent) are ignored, so
 neither Claude nor another program can say yes for you. No answer in five minutes means no.
 
-Not sure? A opens a line to ask an AI about it. That AI has no tools and cannot answer for you; it only
-explains. The Print keys work here too, though this window holds the keyboard.
+Not sure? The line above the answers is there to write in: just type, and an AI tells you about it. That
+AI has no tools and cannot answer for you; it only explains. The picture keys (Print, Ctrl+Shift+3 and 4)
+work here too, though this window holds the keyboard.
 
     kuhaku-approve.py < {"title": …, "lines": [[label, text], …], "body": …}
 
@@ -74,6 +75,27 @@ def explain(what, talk, timeout=90):
     return out["structured_output"]["answer"]
 
 
+def picture(ev):
+    """What a key takes a picture of ("full", "area", "area-clip"…), or None: the same keys as everywhere.
+
+    3 and 4 are known by their place on the keyboard: with Shift they are other signs in every layout."""
+    shift, ctrl = ev.state & Gdk.ModifierType.SHIFT_MASK, ev.state & Gdk.ModifierType.CONTROL_MASK
+    win = ev.state & Gdk.ModifierType.MOD4_MASK
+    if ev.keyval in (Gdk.KEY_Print, Gdk.KEY_Sys_Req):
+        return "full" if shift else "area-clip" if ctrl else "area"
+    how = {12: "full", 13: "area"}.get(ev.hardware_keycode)
+    if not how or not shift or not (ctrl or win):
+        return None
+    return how + "-clip" if ctrl and win else how
+
+
+def writes(ev):
+    """True for a key that writes something (a letter, a digit, an accent), not a space or a shortcut."""
+    if ev.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK | Gdk.ModifierType.MOD4_MASK):
+        return False
+    return Gdk.keyval_to_unicode(ev.keyval) > 32 or (Gdk.keyval_name(ev.keyval) or "").startswith("dead_")
+
+
 def from_a_person(event):
     """True for a key, click or touch from a real device; False for one made by a program."""
     if event is None:
@@ -87,6 +109,7 @@ class Ask:
         self.answer = False
         self.ready = False
         self.what, self.talk, self.thinking, self.shot = what, [], False, None
+        self.writing = False
         self.began = time.monotonic()
         self.timer = 0
         bg, fg, muted, accent = COLORS
@@ -153,8 +176,9 @@ class Ask:
         self.scroll.add(inside)
         box.pack_start(self.scroll, True, True, 0)
 
-        self.entry = Gtk.Entry(placeholder_text="Ask about this")
-        self.entry.set_no_show_all(True)
+        self.entry = Gtk.Entry(placeholder_text="Not sure? Write here to ask about it")
+        self.entry.set_can_focus(False)  # until you write or click: before that, Enter is the answer
+        self.entry.connect("button-press-event", lambda *_: self.asking(True))
         box.pack_start(self.entry, False, False, 0)
 
         answers = Gtk.Box(spacing=48)
@@ -162,19 +186,19 @@ class Ask:
         for name, act in (
             ("yes", lambda *_: self.say(True, Gtk.get_current_event())),
             ("no", lambda *_: self.say(False, None)),
-            ("ask", lambda *_: self.asking(not self.entry.get_visible())),
+            ("ask", lambda *_: self.asking(False)),
         ):
             b = Gtk.Button(label="", name=name)
             b.set_can_focus(False)
             b.connect("clicked", act)
             answers.pack_start(b, False, False, 0)
             self.buttons.append(b)
-        self.name_buttons(False)
         box.pack_start(answers, False, False, 0)
 
         w.connect("key-press-event", self.on_key)
         w.connect("delete-event", lambda *_: self.finish(False) or True)
         w.show_all()
+        self.name_buttons(False)
         w.present()
         GLib.timeout_add(150, self.grab)
         GLib.timeout_add(SETTLE, self.settle)
@@ -185,9 +209,10 @@ class Ask:
         yes = self.what.get("yes") or "send"
         names = (yes.capitalize(), f"Do not {yes}", "Esc to go back")
         if not asking:
-            names = (f"Enter to {yes}", f"Esc to not {yes}", "A to ask about it")
+            names = (f"Enter to {yes}", f"Esc to not {yes}", "")
         for b, name in zip(self.buttons, names, strict=True):
             b.set_label(name)
+            b.set_visible(bool(name))
 
     def wait(self):
         """Five minutes from the last sign of a person, but never longer than the guard waits."""
@@ -197,10 +222,13 @@ class Ask:
         self.timer = GLib.timeout_add(max(1, int(left * 1000)), lambda: self.finish(False))
 
     def asking(self, on):
-        self.entry.set_visible(on)
+        if on == self.writing:
+            return
+        self.writing = on
+        self.entry.set_can_focus(on)
         self.name_buttons(on)
         if on:
-            self.entry.grab_focus()
+            self.entry.grab_focus_without_selecting()
         else:
             self.win.set_focus(None)
 
@@ -241,13 +269,10 @@ class Ask:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def capture(self, state):
-        """The Print keys: this window holds the keyboard, so it lets go of it for the picture itself."""
+    def capture(self, how):
+        """The picture keys: this window holds the keyboard, so it lets go of it for the picture itself."""
         if self.shot and self.shot.poll() is None:
             return
-        how = "full" if state & Gdk.ModifierType.SHIFT_MASK else "area"
-        if how == "area" and state & Gdk.ModifierType.CONTROL_MASK:
-            how = "area-clip"
         Gdk.Display.get_default().get_default_seat().ungrab()
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kuhaku-shot.py")
         self.shot = subprocess.Popen([sys.executable, script, how], start_new_session=True)
@@ -271,17 +296,18 @@ class Ask:
             self.finish(True)
 
     def on_key(self, _w, ev):
-        if ev.keyval in (Gdk.KEY_Print, Gdk.KEY_Sys_Req):
-            self.capture(ev.state)
-        elif self.entry.get_visible():  # writing a question: Enter asks it and never allows anything
+        if how := picture(ev):
+            self.capture(how)
+        elif self.writing:  # writing a question: Enter asks it and never allows anything
             if ev.keyval == Gdk.KEY_Escape:
                 self.asking(False)
             elif ev.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
                 self.ask()
             else:
                 return False
-        elif ev.keyval in (Gdk.KEY_a, Gdk.KEY_A):
+        elif writes(ev):
             self.asking(True)
+            return False  # the line gets this first letter too
         elif ev.keyval == Gdk.KEY_Escape:
             self.say(False, None)
         elif ev.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):

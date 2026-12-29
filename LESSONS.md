@@ -545,3 +545,13 @@ stayed: the answer came and there was no line under it, only its buttons.
 Rule: never keep a size measured on something hidden; measure when it is shown.
 
 Guard: `uitests/test_home_ui.py`, `test_the_line_is_there_after_an_answer_that_came_while_it_was_away`.
+
+## 46. Half the keys is not the keys (2026-12)
+
+The permission window took only the Print key for a picture; people use Ctrl+Shift+4, and it stayed dead.
+The line to ask about the request was hidden behind a key, so it was not found.
+
+Rule: a window that holds the keyboard answers every spelling of a key, by its place on the keyboard where
+layouts differ. Where one can write, the line is in sight from the start.
+
+Guard: `uitests/test_approve_live.py`, `test_ctrl_shift_4_takes_a_picture_too`.

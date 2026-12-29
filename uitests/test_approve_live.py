@@ -51,8 +51,8 @@ class MailQuestion(unittest.TestCase):
         time.sleep(1.2)  # past the moment in which a yes does not count yet
         return p
 
-    def press(self, key):
-        code = f"import kuhaku_x11 as x; d = x.open_display(); x.press(d, {key!r}); x.X.XSync(d, 0)"
+    def press(self, *keys):
+        code = f"import kuhaku_x11 as x; d = x.open_display(); x.press(d, *{keys!r}); x.X.XSync(d, 0)"
         subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, check=True)
 
     def test_a_programs_enter_does_not_send_and_escape_says_no(self):
@@ -76,7 +76,7 @@ class MailQuestion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             asked = Path(tmp) / "asked"
             p = self.ask("-c", talking, str(asked))
-            for key in ("a", "Return", "h", "i", "Return"):  # an empty question does nothing
+            for key in ("h", "i", "Return", "Return"):  # typing is enough; an empty question does nothing
                 self.press(key)
                 time.sleep(0.2)
             self.assertTrue(wait_for(lambda: asked.exists() and asked.read_text() == "hi", 5))
@@ -98,6 +98,16 @@ class MailQuestion(unittest.TestCase):
         self.assertIsNone(p.poll(), "Escape in the picture answered the question")
         self.press("Escape")
         self.assertEqual(p.wait(5), 1)
+
+    def test_ctrl_shift_4_takes_a_picture_too(self):
+        p = self.ask("kuhaku-approve.py")
+        before = self.windows().count("kuhaku-shot")
+        self.press("Control_L", "Shift_L", "4")
+        self.assertTrue(wait_for(lambda: self.windows().count("kuhaku-shot") > before, 10), "no crosshair came up")
+        time.sleep(0.6)
+        self.press("Escape")
+        time.sleep(1.2)
+        self.assertIsNone(p.poll(), "Escape in the picture answered the question")
 
     def test_a_persons_enter_sends(self):
         p = self.ask("-c", AS_A_PERSON)

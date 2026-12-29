@@ -3,6 +3,7 @@ and pictures, read from X11. Used by kuhaku-gestures.py and its overview (gestur
 
 import os
 import subprocess
+from pathlib import Path
 
 import gi
 
@@ -13,6 +14,7 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, Gtk
 
+from kuhaku_log import report
 from kuhaku_sun import theme as sun_theme  # night follows the sun
 
 SWIPE = 1
@@ -25,6 +27,8 @@ GAP = 18  # a dark seam between the two screens
 UP_DISTANCE = 26.0  # swipe up this far (percent) and the cards are fully out
 UP_COMMIT = 0.2
 PID_FILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kuhaku-gestures.pid")
+ORDER_FILE = os.path.join(os.path.dirname(PID_FILE), "kuhaku-window-order")
+HOLD = 350  # ms a card is held before it lifts and can be moved
 NAV_STEP = 30.0  # a longer sideways swipe in the overview moves one card per this much
 ACCENT = {"day": (0.878, 0.188, 0.118), "night": (0.941, 0.439, 0.353)}
 
@@ -152,8 +156,38 @@ def last_app():
     return None
 
 
+ORDER: list | None = None  # the windows as the user laid them out, once a card was moved
+
+
+def arrange(row):
+    """The windows in the user's own order; those opened since come after, as they were opened."""
+    global ORDER
+    if ORDER is None:
+        try:
+            ORDER = Path(ORDER_FILE).read_text().split()
+        except FileNotFoundError:
+            ORDER = []
+        except (OSError, ValueError):
+            report("window order")
+            ORDER = []
+    if row:  # a closed window's id can be given to a new one: forget it
+        ORDER = [w for w in ORDER if w in row]
+    place = {w: i for i, w in enumerate(ORDER)}
+    return sorted(row, key=lambda w: place.get(w, len(place)))
+
+
+def keep_order(row):
+    """Remember this order for the cards and the sideways swipe, also if the gestures restart."""
+    global ORDER
+    ORDER = list(row)
+    try:
+        Path(ORDER_FILE).write_text("\n".join(ORDER))
+    except OSError:
+        report("window order")
+
+
 def apps():
-    """Open app windows in the order they were opened."""
+    """Open app windows in the order of the cards: as they were opened, unless moved by hand."""
     found = []
     for win in window_list("_NET_CLIENT_LIST"):
         t = prop(win, "_NET_WM_WINDOW_TYPE")
@@ -161,7 +195,7 @@ def apps():
         if "DESKTOP" in t or "DOCK" in t or "SKIP_TASKBAR" in state:
             continue
         found.append(win)
-    return found
+    return arrange(found)
 
 
 def home_window():

@@ -2,7 +2,7 @@
 """Kūhaku gestures: a three-finger swipe slides through Kūhaku and your open apps.
 
 The screens sit in a row like Mac spaces: Kūhaku first, then every open app in
-the order it was opened. Swipe left for the next one, right for the previous.
+the order it was opened, or as you laid them out (see Overview). Swipe left for the next one, right for the previous.
 Listens to the Touchégg daemon (unix:abstract=touchegg) and follows the
 fingers live; let go early and the screens slide back. The real windows are
 switched under the animation at the start, so you land on the real screen.

@@ -7,6 +7,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
+- **Your apps in your order.** Swipe up with three fingers, hold a card and move it where you want it (or Shift+Left and Shift+Right). The sideways swipe follows the same order; the home screen always stays first.
 - **How fast is this network?** The Wi‑Fi card measures the speed when you ask. Switch it on in Settings → Privacy and each network is measured when you join it, with one quiet card; on a phone's hotspot it uses only about 5 MB.
 - **Your phone's hotspot, found sooner.** After sleep or a lost connection, Kūhaku looks for the hotspots you have used every few seconds, by name, instead of up to two minutes apart. It stops after a while, and stays quiet when you disconnect yourself.
 - **Which account is signed in.** Settings → AI shows the email address (or GitHub name) under each AI you are signed in to.
@@ -18,7 +19,7 @@ Eiga (映画), the film app, is in this repository but not in the package until 
 - **Kami keeps your last words on a busy computer.** Closing a note right after typing could lose them when the computer was very slow.
 - **Antigravity updates again.** Its download had renamed the program inside.
 - **The guard covers every AI and account.** Each Claude and Gemini account, Antigravity and Codex now ask the same guard before they act; until now only the first Claude account did. A command that would click or type in a mail page open in Mado is shown first too.
-- **Ask before you allow.** When Kūhaku shows what an AI wants to do, press A to ask about it: an AI with no tools explains it in plain words, and only you can allow it. The question also says what you had asked for, and the Print keys work over it.
+- **Ask before you allow.** When Kūhaku shows what an AI wants to do, just type in the line to ask about it: an AI with no tools explains it in plain words, and only you can allow it. The question also says what you had asked for, and the picture keys (Print, Ctrl+Shift+4) work over it.
 - **Fewer needless questions.** A command that only reads code about clicking no longer counts as using your mail page.
 - **Mail waits for your key.** When an AI wants to send, answer or forward mail through a connector or a mail command, the message comes up on the screen: Enter sends it, Escape does not. Keys pressed by a program do not count. Drafts and everything else stay free.
 - **Updates when you plug in.** Security updates also install when the charger is connected, not only around six in the morning. AppArmor, which confines the programs it has rules for, now comes with Kūhaku.

@@ -22,7 +22,7 @@ function openPage(name, section) {
 }
 $('pageClose').addEventListener('click', () => closePage());
 // Open apps: a dot under the pinned ones, the rest follow after a hairline,
-// in the order they were opened (the same order the three-finger swipe uses).
+// in the order they were opened (the three-finger swipe follows the cards, which can be moved).
 let windows = [];
 const escWin = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 window.setWindows = (list) => {

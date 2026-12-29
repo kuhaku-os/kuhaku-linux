@@ -17,6 +17,7 @@ from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 from gestures_common import (
     ACCENT,
     DOWN,
+    HOLD,
     LEFT,
     NAV_STEP,
     RIGHT,
@@ -24,8 +25,10 @@ from gestures_common import (
     UP_COMMIT,
     UP_DISTANCE,
     app_for,
+    arrange,
     describe,
     icon_surface,
+    keep_order,
     night,
     out,
     paper,
@@ -38,7 +41,8 @@ from kuhaku_log import report
 
 class Overview:
     """Swipe up with three or four fingers: every open screen becomes a card along
-    the bottom, Kūhaku first, then the apps in the order they were opened. Each
+    the bottom, Kūhaku first, then the apps in the order they were opened. Hold
+    a card (or press Shift+Left/Right) to move it; Kūhaku stays first. Each
     card carries its app's icon and name; a small dot marks the one you came from.
     Swipe sideways, point, or use the arrow keys to move between them; click,
     press Enter or swipe up again to go to one. The cross on a card, a right or
@@ -62,16 +66,25 @@ class Overview:
         self.bg = self.soft = None
         self.origin = "kuhaku"
         self.left_closed = False  # the app you came from was closed here
+        self.held: dict | None = None  # the card under a pressed button
+        self.held_at = (0.0, 0.0, 0.0)  # where it was pressed, and how far into the card
+        self.lifted = False  # held long enough: it now follows the pointer
+        self.hold_timer = None
+        self.before: list = []  # the cards as they lay before the move, for Esc
         self.grabbed = False
         self.touched = 0.0  # when a finger, the pointer or a key last did something here
         self.s = ui_scale()
         self.win = Gtk.Window(type=Gtk.WindowType.POPUP)
         self.win.set_app_paintable(True)
         self.win.add_events(
-            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.KEY_PRESS_MASK
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.KEY_PRESS_MASK
         )
         self.win.connect("draw", self.draw)
         self.win.connect("button-press-event", self.on_click)
+        self.win.connect("button-release-event", self.on_release)
         self.win.connect("motion-notify-event", self.on_motion)
         self.win.connect("key-press-event", self.on_key)
         self.refit()
@@ -105,6 +118,7 @@ class Overview:
             return
         if self.picking is not None:
             return
+        self.drop()
         if direction in (LEFT, RIGHT):
             self.mode, self.nav_dir, self.nav_steps = "nav", (1 if direction == LEFT else -1), 0
             self.update(pct)
@@ -164,7 +178,7 @@ class Overview:
             d.shots[self.origin] = self.bg
         self.soft = None
         self.cards = [{"key": "kuhaku", "xid": home, "name": "Kūhaku", "icon": None, "hidden": False}]
-        for w in row:
+        for w in arrange(row):
             app = app_for(info[w]["classes"])
             self.cards.append(
                 {
@@ -176,7 +190,7 @@ class Overview:
                 }
             )
         for c in self.cards:
-            c["shot"], c["thumb"] = d.shots.get(c["key"]), None
+            c["shot"], c["thumb"], c["up"] = d.shots.get(c["key"]), None, 0.0
         self.sel = [c["key"] for c in self.cards].index(self.origin)
         self.s = ui_scale()
         self.measure()
@@ -350,10 +364,85 @@ class Overview:
         r = self.all_rect()
         return bool(r) and r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3]
 
+    # --- moving a card ---------------------------------------------------
+    def hold(self, card, x, y):
+        self.drop()
+        self.held, self.held_at = card, (x, y, x - card["x"])
+        self.hold_timer = GLib.timeout_add(HOLD, self.lift)
+
+    def lift(self):
+        """Held long enough, or pulled away: the card comes up. Kūhaku's own never does."""
+        self.stop_hold()
+        if self.open and self.held and self.held["key"] != "kuhaku":
+            self.lifted = True
+            self.before = list(self.cards)
+            self.sel = self.cards.index(self.held)
+            self.close_hot = self.all_hot = False
+            self.animate()
+        return False
+
+    def drag(self, x):
+        """The lifted card follows the pointer; the others make room."""
+        card = self.held
+        if not card:
+            return
+        ends = self.places()
+        card["x"] = at = max(ends[0], min(ends[-1], x - self.held_at[2]))
+        self.put(card, min(range(len(ends)), key=lambda i: abs(ends[i] - at)))
+        self.animate()
+
+    def put(self, card, i):
+        """Give a card its place in the row; the first place is Kūhaku's."""
+        if card["key"] == "kuhaku":
+            return
+        self.cards.remove(card)
+        self.cards.insert(max(1, i), card)
+        self.sel = self.cards.index(card)
+
+    def drop(self, back=False):
+        """Let go of the card: it settles where it is, or (back) where it came from."""
+        self.stop_hold()
+        if self.lifted:
+            if back:
+                self.cards = self.before
+                self.sel = self.cards.index(self.held)
+            elif self.cards != self.before:
+                self.save_order()
+            self.animate()
+        self.held, self.lifted, self.before = None, False, []
+
+    def save_order(self):
+        keep_order([c["key"] for c in self.cards[1:]])
+
+    def stop_hold(self):
+        if self.hold_timer:
+            GLib.source_remove(self.hold_timer)
+            self.hold_timer = None
+
+    def on_release(self, _w, ev):
+        self.touched = time.monotonic()
+        if ev.button != 1 or not self.held:
+            return True
+        card, moved = self.held, self.lifted
+        self.drop()
+        i = self.hit(ev.x, ev.y)
+        if self.open and not moved and i is not None and self.cards[i] is card:
+            self.pick(i)
+        return True
+
     def on_motion(self, _w, ev):
         self.touched = time.monotonic()
         if not self.open:
             return
+        if self.held:
+            if not ev.state & Gdk.ModifierType.BUTTON1_MASK:
+                self.drop()  # the release was lost
+            else:
+                if not self.lifted and abs(ev.x - self.held_at[0]) > 12 * self.s:
+                    self.lift()
+                if self.lifted:
+                    self.drag(ev.x)
+                return
         all_hot = self.on_close_all(ev.x, ev.y)
         if all_hot != self.all_hot:
             self.all_hot = all_hot
@@ -369,7 +458,7 @@ class Overview:
 
     def on_click(self, _w, ev):
         self.touched = time.monotonic()
-        if not self.open:
+        if not self.open or self.held:
             return True
         if self.on_close_all(ev.x, ev.y):
             self.close_all()
@@ -385,8 +474,9 @@ class Overview:
             return True
         if i is None:
             self.cancel()
-        else:
-            self.pick(i)
+        else:  # let go at once to go there, keep holding to move it
+            self.select(i)
+            self.hold(self.cards[i], ev.x, ev.y)
         return True
 
     def on_key(self, _w, ev):
@@ -394,7 +484,15 @@ class Overview:
         if not self.open:
             return True
         k = Gdk.keyval_name(ev.keyval)
-        if k in ("Right", "Tab", "l"):
+        if self.held:
+            if k == "Escape":
+                self.drop(back=True)
+            return True
+        if k in ("Left", "Right") and ev.state & Gdk.ModifierType.SHIFT_MASK:
+            self.put(self.cards[self.sel], self.sel + (1 if k == "Right" else -1))
+            self.save_order()
+            self.animate()
+        elif k in ("Right", "Tab", "l"):
             self.select(self.sel + 1)
         elif k in ("Left", "ISO_Left_Tab", "h"):
             self.select(self.sel - 1)
@@ -449,6 +547,7 @@ class Overview:
         self.animate()
 
     def cancel(self):
+        self.drop()
         self.open = False
         self.following = False
         self.ungrab()
@@ -466,6 +565,8 @@ class Overview:
         GLib.timeout_add(900, self.deck.remember)
 
     def hide(self):
+        self.stop_hold()
+        self.held, self.lifted, self.before = None, False, []
         if self.left_closed and self.picking is None:
             self.deck.go("kuhaku", None)
         self.ungrab()
@@ -526,6 +627,14 @@ class Overview:
                 setattr(self, name, v + (goal - v) * rate)
                 moving = True
         for c, x in zip(self.cards, self.places(), strict=False):
+            up = 1.0 if self.lifted and c is self.held else 0.0
+            if abs(up - c["up"]) < 0.01:
+                c["up"] = up
+            else:
+                c["up"] += (up - c["up"]) * 0.34
+                moving = True
+            if up:
+                continue  # it is where the pointer is
             if abs(x - c["x"]) < 0.5:
                 c["x"] = x
             else:
@@ -564,10 +673,12 @@ class Overview:
         y = round(self.top + (1 - p) * (self.h - self.top + 80 * s))
         alpha = min(1.0, p * 1.3) * (1 - q)
         r = 10 * s
-        for i, card in enumerate(self.cards):
+        base = y
+        # A lifted card lies over the others.
+        for i, card in sorted(enumerate(self.cards), key=lambda ic: ic[1]["up"]):
             if i == self.picking:
                 continue
-            x = round(card["x"])
+            x, y = round(card["x"]), round(base - 14 * s * card["up"])
             chosen = i == self.sel and self.picking is None
             cr.push_group()
             # a soft shadow, the picture, a hairline edge
@@ -601,7 +712,7 @@ class Overview:
                 cr.arc(x + self.tw / 2, y + self.th + 18 * s + lh + 10 * s, 2.5 * s, 0, 6.2832)
                 cr.set_source_rgba(1, 1, 1, 0.75)
                 cr.fill()
-            if chosen and card["key"] != "kuhaku" and self.open:
+            if chosen and card["key"] != "kuhaku" and self.open and not self.lifted:
                 cr.new_path()
                 cr.arc(x, y, 13 * s, 0, 6.2832)
                 cr.set_source_rgb(*(accent if self.close_hot else (0.14, 0.14, 0.14)))
@@ -623,7 +734,7 @@ class Overview:
         ar = self.all_rect()  # not "r": r is the card corner radius, used again below
         if ar and self.picking is None:
             bx, by, bw, bh = ar
-            by += y - self.top
+            by += base - self.top
             rounded(cr, bx, by, bw, bh, bh / 2)
             cr.set_source_rgba(*(accent if self.all_hot else (0.14, 0.14, 0.14)), 0.9 * alpha)
             cr.fill_preserve()
@@ -642,7 +753,7 @@ class Overview:
             card = self.cards[self.picking]
             e = 1 - (1 - q) ** 2
             x0 = card["x"]
-            fx, fy = x0 * (1 - e), y * (1 - e)
+            fx, fy = x0 * (1 - e), base * (1 - e)
             fw, fh = self.tw + (self.w - self.tw) * e, self.th + (self.h - self.th) * e
             cr.save()
             rounded(cr, fx, fy, fw, fh, r * (1 - e))

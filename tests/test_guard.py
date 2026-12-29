@@ -572,6 +572,32 @@ class AsksBeforeMail(GuardCase):
             with self.subTest(cmd=cmd), mock.patch.object(guard, "mado_pages", return_value=[gmail]):
                 self.assertEqual(self.send("Bash", {"command": cmd})[0], want)
 
+    def test_working_on_code_about_clicks_is_not_clicking(self):
+        """Editing, listing and testing code that clicks stays free; editing it and then running it does not."""
+        gmail = {"title": "Inbox", "url": "https://mail.google.com/mail/u/0/"}
+        (self.tmp / "go.py").write_text("connect(9222)\npage.click('Send')\n")
+        (self.tmp / "hidden.py").write_text("run('Xvfb :7'); run('xdotool key Return')\n")
+        (self.tmp / "names.py").write_text("ok = 'xtest' not in name  # XTest is a program's\n")
+        edit = "python3 - <<'E'\np='go.py'; s=open(p).read()\nopen(p,'w').write(s.replace('xdotool key a','b'))\nE\n"
+        runs = "python3 - <<'E'\nimport subprocess\nsubprocess.run(['python3', 'go.py'])\nE\n"
+        for cmd, want in (
+            ("for f in LESSONS.md go.py; do cmp $f x/$f && echo same $f; done", "allowed"),
+            (edit + "git diff go.py", "allowed"),
+            ("python3 hidden.py", "allowed"),
+            ("python3 names.py", "allowed"),
+            (edit + "python3 go.py", "stopped"),
+            (edit + "for f in go.py; do python3 $f; done", "stopped"),
+            (edit.replace("<<'E'\n", "<<'E' && python3 go.py\n"), "stopped"),
+            (runs, "stopped"),
+            ("python3 - <<'E'\nimport os\nos.system('xdotool key Return')\nE\n", "stopped"),
+            ("python3 - <<'E'\nfrom os import system as s\ns('xdotool key Return')\nE\n", "stopped"),
+            ("python3 - <<'E'\n__import__('os').popen('xdotool key Return')\nE\n", "stopped"),
+            ("for f in 1; do xdotool key Return; done", "stopped"),
+            ("while xdotool key Return; do sleep 1; done", "stopped"),
+        ):
+            with self.subTest(cmd=cmd), mock.patch.object(guard, "mado_pages", return_value=[gmail]):
+                self.assertEqual(self.send("Bash", {"command": cmd})[0], want)
+
     def test_the_question_says_what_was_asked(self):
         log = self.tmp / "talk.jsonl"
         rows = [

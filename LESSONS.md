@@ -555,3 +555,15 @@ Rule: a window that holds the keyboard answers every spelling of a key, by its p
 layouts differ. Where one can write, the line is in sight from the start.
 
 Guard: `uitests/test_approve_live.py`, `test_ctrl_shift_4_takes_a_picture_too`.
+
+## 47. A question asked for nothing is soon not read (2026-12)
+
+The mail question came up for work on Kūhaku's own code: a file that was only edited, compared or removed
+counted as a program that clicks, and the word XTest in a comment was enough. The answer to "What is this"
+then showed one line under pages of code: it was scrolled to while it still said "Thinking…".
+
+Rule: judge what a command runs, not what it names; replay real commands before and after such a change.
+Scroll to an answer when it has come, and give it the room.
+
+Guard: `tests/test_guard.py`, `test_working_on_code_about_clicks_is_not_clicking`;
+`uitests/test_approve_live.py`, `test_a_long_answer_is_all_in_sight_under_a_long_request`.

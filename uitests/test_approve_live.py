@@ -87,6 +87,40 @@ class MailQuestion(unittest.TestCase):
             self.press("Escape")
             self.assertEqual(p.wait(5), 1)
 
+    def test_a_long_answer_is_all_in_sight_under_a_long_request(self):
+        answer = "This is one of several sentences that explain it. " * 12
+        look = (
+            "import sys, runpy, json; from gi.repository import GLib; "
+            "m = runpy.run_path('kuhaku-approve.py', run_name='approve')\n"
+            "g = m['main'].__globals__; g['explain'] = lambda what, talk: sys.argv[1]\n"
+            "class Seen(g['Ask']):\n"
+            "    def __init__(self, what):\n"
+            "        super().__init__(dict(what, body='a line of code\\n' * 400))\n"
+            "        self.entry.set_text('What is this')\n"
+            "        self.asking(True); self.ask(); GLib.timeout_add(1500, self.measure)\n"
+            "    def measure(self):\n"
+            "        at, r = self.scroll.get_vadjustment(), self.chat.get_children()[-1].get_allocation()\n"
+            "        top, end = at.get_value(), at.get_value() + at.get_page_size()\n"
+            "        self.asking(False)\n"
+            "        back = self.request.get_visible()\n"
+            "        print(json.dumps([r.height, top <= r.y and r.y + r.height <= end, back]), flush=True)\n"
+            "        self.finish(False)\n"
+            "g['Ask'] = Seen; sys.exit(m['main']())"
+        )
+        p = subprocess.run(
+            [sys.executable, "-c", look, answer],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            input=json.dumps(MAIL),
+            capture_output=True,
+            timeout=30,
+        )
+        height, seen, back = json.loads(p.stdout)
+        self.assertGreater(height, 60, "the answer has more than one line")
+        self.assertTrue(seen, "part of the answer is out of sight")
+        self.assertTrue(back, "Escape brings the request back")
+
     def test_print_takes_a_picture_and_the_question_stays(self):
         p = self.ask("kuhaku-approve.py")
         before = self.windows().count("kuhaku-shot")

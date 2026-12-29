@@ -122,6 +122,8 @@ class Ask:
             #label {{ color: {muted}; font-size: 15px; }}
             #text {{ color: {fg}; font-size: 15px; }}
             #body {{ color: {fg}; font-size: 17px; }}
+            scrollbar, scrollbar trough {{ background: {bg}; border: none; }}
+            scrollbar slider {{ background: {muted}; border: none; min-width: 4px; }}
             button {{ background: transparent; border: none; box-shadow: none; padding: 10px 0; }}
             button label {{ color: {muted}; font-size: 17px; }}
             #yes label {{ color: {accent}; }}
@@ -158,18 +160,22 @@ class Ask:
         title.set_margin_bottom(18)
         box.pack_start(title, False, False, 0)
         # Everything scrolls together, so a long list of people never pushes the answers off the screen.
+        # While you talk about it, the request makes room for the answers; Escape brings it back.
         inside = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.request = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        inside.pack_start(self.request, False, False, 0)
+        inside.pack_start(self.chat, False, False, 0)
         for name, text in what["lines"]:
             row = Gtk.Box(spacing=18)
             tag = label(name, "label")
             tag.set_size_request(90, -1)
             row.pack_start(tag, False, False, 0)
             row.pack_start(label(text, "text"), True, True, 0)
-            inside.pack_start(row, False, False, 0)
+            self.request.pack_start(row, False, False, 0)
         body = label(what["body"], "body")
         body.set_margin_top(22)
-        inside.pack_start(body, False, False, 0)
-        self.inside = inside
+        self.request.pack_start(body, False, False, 0)
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroll.set_overlay_scrolling(False)  # more below is always visible
@@ -227,18 +233,30 @@ class Ask:
         self.writing = on
         self.entry.set_can_focus(on)
         self.name_buttons(on)
+        self.make_room()
         if on:
             self.entry.grab_focus_without_selecting()
         else:
             self.win.set_focus(None)
 
+    def make_room(self):
+        """The conversation has the window to itself while you write; otherwise the request does."""
+        talking = self.writing and bool(self.chat.get_children())
+        self.request.set_visible(not talking)
+        self.chat.set_visible(talking)
+        if not talking:
+            self.scroll.get_vadjustment().set_value(0)
+
+    def show_line(self, line):
+        """Brings a line to the top once it has its size, so what follows it is read from its start."""
+        GLib.timeout_add(60, lambda: self.scroll.get_vadjustment().set_value(line.get_allocation().y) and False)
+
     def add(self, text, name):
-        """One more line of the conversation, brought into view."""
+        """One more line of the conversation."""
         line = self.label(text, name)
         line.set_margin_top(14)
-        self.inside.pack_start(line, False, False, 0)
+        self.chat.pack_start(line, False, False, 0)
         line.show()
-        GLib.timeout_add(60, lambda: self.scroll.get_vadjustment().set_value(line.get_allocation().y - 40) and False)
         return line
 
     def ask(self):
@@ -249,8 +267,10 @@ class Ask:
         self.entry.set_text("")
         self.thinking = True
         self.talk.append(("User", question))
-        self.add(question, "label")
+        asked = self.add(question, "label")
         reply = self.add("Thinking…", "body")
+        self.make_room()
+        self.show_line(asked)
 
         def work():
             try:
@@ -265,6 +285,7 @@ class Ask:
         def done(text):
             self.thinking = False
             reply.set_text(text)
+            self.show_line(asked)  # again: only now is there something to scroll to
             return False
 
         threading.Thread(target=work, daemon=True).start()

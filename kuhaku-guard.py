@@ -27,6 +27,8 @@ the package brings (Codex skips hooks nobody trusted by hand, except the system'
     kuhaku-guard.py test CMD    what the guard says about a shell command
 """
 
+import ast
+import builtins
 import html
 import io
 import json
@@ -43,6 +45,7 @@ from typing import Any, NoReturn
 
 HOME = Path.home()
 HERE = Path(__file__).resolve()
+INSTALLED = HOME / ".local/share/kuhaku"
 
 # Folders whose loss would hurt; any of them (or anything above them) is never rm -r'd.
 PRECIOUS = [
@@ -112,17 +115,40 @@ MAILERS = {"mail", "mailx", "s-nail", "sendmail", "mutt", "neomutt", "msmtp", "s
 MAIL_CODE = re.compile(r"\b(python[\d.]*|node|perl|ruby)\b.*\b(smtplib|nodemailer|Net::SMTP)\b|\bsmtps?://", re.S)
 MAIL_SERVER = re.compile(r"mail|outlook|office|microsoft", re.I)
 MAIL_SENDS = re.compile(r"(^|[_-])(send|reply|forward)([_-]|$)|^(send|reply|forward)", re.I)
-# Driving Mado (its DevTools port) or the screen's own keys and mouse, and doing something with it.
-DRIVES = re.compile(
-    r"\b9222\b|KUHAKU_MADO_PORT|browser_cdp|DevToolsActivePort|connect_?over_?cdp|\b[xy]dotool\b|XTest|kuhaku_x11", re.I
-)
-# xdotool that only looks (getactivewindow, search) and never presses, types or clicks is free.
-ACTS = re.compile(
-    r"Input\.|Runtime\.|\.(click|submit|press|type|fill|evaluate|dispatchEvent)\s*\(|XTest|"
+# Driving Mado through its DevTools port, and doing something with it.
+DRIVES = re.compile(r"\b9222\b|KUHAKU_MADO_PORT|browser_cdp|DevToolsActivePort|connect_?over_?cdp", re.I)
+ACTS = re.compile(r"Input\.|Runtime\.|\.(click|submit|press|type|fill|evaluate|dispatchEvent)\s*\(", re.I)
+# Pressing the screen's own keys and mouse. xdotool that only looks (getactivewindow, search) is free, and
+# so is code that only names XTest.
+KEYS = re.compile(
+    r"XTestFake|\bfake_input\b|kuhaku_x11(?s:.*)\bpress\s*\(|"
     r"""\b[xy]dotool\b(?!["',\s]+(?:get\w+|search|version)\b(?![^;|&\n]*(?:key|type|click|mouse|exec|behave)))""",
     re.I,
 )
-# Commands that only read, list or check files: a script they name is looked at, not run.
+OWN_SCREEN = re.compile(r"\b(Xvfb|Xephyr|xvfb-run)\b")  # a test with a hidden screen presses its keys there
+# What a Python program needs none of when it only edits files.
+EDITING = {
+    "re",
+    "json",
+    "sys",
+    "os",
+    "pathlib",
+    "time",
+    "datetime",
+    "textwrap",
+    "collections",
+    "itertools",
+    "string",
+    "math",
+    "html",
+    "difflib",
+    "io",
+}
+RUNS = re.compile(
+    r"system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|startfile|eval|compile|getattr|globals|locals|vars|"
+    r"modules|builtins|glob|rglob|iterdir|listdir|scandir|walk|__\w+"
+)
+# Commands that only read, list, check or remove files: a script they name is looked at, not run.
 READERS = {
     "cat",
     "head",
@@ -164,6 +190,10 @@ READERS = {
     "ruff",
     "mypy",
     "shellcheck",
+    "rm",
+    "mkdir",
+    "touch",
+    "kill",
 }
 GIT_READERS = {
     "status",
@@ -444,9 +474,9 @@ def only_reads(command: str) -> bool:
         words = shlex.split(bare, comments=True)
     except ValueError:
         return False
-    while words and words[0] in ("do", "then", "else", "{", "(", "if", "!"):
+    while words and words[0] in ("do", "then", "else", "elif", "{", "(", "if", "while", "until", "!"):
         words = words[1:]
-    if not words:
+    if not words or words[0] in ("for", "done", "fi", "}", ")"):  # the frame of a loop runs nothing itself
         return True
     tool = Path(words[0]).name
     if tool == "git":
@@ -459,6 +489,71 @@ def only_reads(command: str) -> bool:
     if tool in ("rg", "sort") and any(w.startswith(("--pre", "--compress-program")) for w in words):
         return False
     return tool in READERS
+
+
+def only_edits(program: str) -> bool:
+    """True for a Python program that can only read and write files: it starts nothing and talks to nobody."""
+    try:
+        nodes = list(ast.walk(ast.parse(program)))
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    known = set(dir(builtins)) | {"__file__", "__name__"}
+    for n in nodes:
+        if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+            known.add(n.id)
+        elif isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+            known.add(n.name)
+        elif isinstance(n, ast.arg):
+            known.add(n.arg)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            known.add(n.name)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            known |= {(a.asname or a.name).split(".")[0] for a in n.names}
+    for n in nodes:
+        if isinstance(n, ast.Name) and n.id not in known:  # from somewhere this does not see
+            return False
+        names = []
+        if isinstance(n, ast.Import):
+            names = [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            names = [n.module or ""]
+            if any(RUNS.fullmatch(a.name) for a in n.names):
+                return False
+        if any(name.split(".")[0] not in EDITING for name in names):
+            return False
+        word = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else ""
+        # re.compile is no danger; compile() on its own is.
+        if RUNS.fullmatch(word) and not (word == "compile" and isinstance(n, ast.Attribute)):
+            return False
+    return True
+
+
+def running(parts: list[list[str]]) -> list[str]:
+    """The pipelines that do more than read. A loop's list stays when what runs in it uses a variable."""
+    kept = [p for p in parts if not all(only_reads(c) for c in p)]
+    if any("$" in c for p in kept for c in p):
+        kept = [p for p in parts if p in kept or re.match(r"\s*(do\s+|then\s+)*for\s", p[0])]
+    return [" | ".join(p) for p in kept]
+
+
+def without_edits(cmd: str) -> str:
+    """The command without Python handed to it that only edits files, unless something it edits also runs."""
+    doc = re.compile(
+        r"(?ms)^(?P<before>[^\n]*?)(?P<py>\bpython3?\s+-(?P<args>[^\n;|&<>]*))<<\s*(?P<q>['\"])(?P<tag>\w+)(?P=q)"
+        r"(?P<after>[^\n]*)\n(?P<body>.*?)^(?P=tag)[ \t]*$"
+    )
+    at = 0
+    while m := doc.search(cmd, at):
+        rest = cmd[: m.start()] + m["before"] + "true" + m["after"] + cmd[m.end() :]
+        parts = pipelines(rest)
+        runs = rest if parts is None or "<<" in rest else "\n".join(running(parts))
+        touched = {Path(f).stem for f in re.findall(r"[\w.-]+\.(?:py|js|mjs|cjs|ts|sh)\b", m["body"] + m["args"])}
+        if only_edits(m["body"]) and "$" not in m["args"] and not any(f in runs for f in touched):
+            cmd = rest
+            at = m.start()
+        else:
+            at = m.end()
+    return cmd
 
 
 def what_runs(cmd: str) -> str:
@@ -475,6 +570,7 @@ def what_runs(cmd: str) -> str:
         written,
         cmd,
     )
+    cmd_left = without_edits(cmd_left)
     if "<<" in cmd_left:  # a document handed to a program: its lines are not shell commands
         at = cmd_left.rfind("\n", 0, cmd_left.index("<<")) + 1
         head, tail = cmd_left[:at], cmd_left[at:]
@@ -483,8 +579,7 @@ def what_runs(cmd: str) -> str:
     parts = pipelines(head)
     if parts is None:
         return cmd
-    kept = [" | ".join(p) for p in parts if not all(only_reads(c) for c in p)]
-    return "\n".join([*kept, tail])
+    return "\n".join([*running(parts), tail])
 
 
 def with_scripts(cmd: str, cwd: str | Path) -> str:
@@ -497,9 +592,13 @@ def with_scripts(cmd: str, cwd: str | Path) -> str:
             words = part.split()
         if words and words[0] == "cd":
             cwd = str(expand(words[1] if len(words) > 1 else "~", cwd))
-        for w in [*words, *(x for q in words if " " in q for x in q.split())]:  # also inside a quoted command
+        named = re.findall(r"[\w.~/-]+\.(?:py|js|mjs|cjs|ts|sh)\b", part)  # also in a program's own quotes
+        inside = [x for q in words if " " in q for x in q.split()]  # also inside a quoted command
+        for w in dict.fromkeys([*words, *inside, *named]):
             f = expand(w, cwd)
             try:
+                if f.resolve().parent == INSTALLED:  # Kūhaku itself, which runs anyway
+                    continue
                 if SCRIPT.search(w) and f.is_file() and f.stat().st_size < 1 << 20:
                     texts.append(f"{f.name}:\n{f.read_text(errors='replace')}")
             except (OSError, ValueError):
@@ -511,7 +610,8 @@ def check_mail_page(cmd: str, cwd: str | Path) -> None:
     """Clicking or typing in a mail page is shown first. Other pages, Mado without mail, and commands
     that only read code about clicking, stay free."""
     text = with_scripts(what_runs(cmd), cwd)
-    if not (DRIVES.search(text) and ACTS.search(text)):
+    presses = KEYS.search(text) and not OWN_SCREEN.search(text)
+    if not presses and not (DRIVES.search(text) and ACTS.search(text)):
         return
     pages = mado_pages()
     mail = [p for p in pages if MAIL_PAGE.search(p.get("url") or "")]
@@ -521,7 +621,11 @@ def check_mail_page(cmd: str, cwd: str | Path) -> None:
         if not mail or any(o and o in text for o in others):
             return
     names = ", ".join(p.get("title") or p.get("url") or "" for p in mail)
-    ask_to_send("Let the AI use your mail page?", [("Page", names)] if names else [], text, "allow")
+    why = "This can click or type on the screen, and your mail is open in Mado."
+    if not names:
+        why = "This can click or type in Mado, and it names a mail page."
+    lines = [("Why", why), *([("Page", names)] if names else [])]
+    ask_to_send("Let the AI use your mail page?", lines, text, "allow")
 
 
 def without_documents(cmd: str) -> str:

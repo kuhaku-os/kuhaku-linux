@@ -578,3 +578,15 @@ Rule: a line that can act for the person is a pipe or a socket in their own runt
 
 Guard: `tests/test_mado_line.py`; `uitests/test_mado_live.py`,
 `test_chromium_listens_on_no_port_and_others_share_the_line`.
+
+## 49. Installed is not yet on the screen (2026-12)
+
+The missing line to write in (lesson 45) was fixed and installed, and came back an hour later: Kūhaku was
+still showing the page it had loaded before. The button for earlier answers was hidden in a new tab, just
+when there was nothing else to read while waiting.
+
+Rule: a fix is done when the running copy uses it. When only the page changed, `dev/install` has it loaded
+at once; otherwise say plainly that a restart is needed. The line also keeps its height in CSS, whatever is measured.
+
+Guard: `tests/test_lessons.py`, `AnInstalledPageIsShown`; `uitests/test_home_ui.py`,
+`test_all_answers_from_a_new_tab_while_claude_works`.

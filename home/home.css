@@ -271,6 +271,7 @@ textarea { flex:1; border:0; outline:none; background:transparent; padding:0; ma
 textarea::-webkit-scrollbar { display:none; }
 /* Writing under an answer: the message scrolls in itself sooner, so the answer above stays readable. */
 .column.reading #inputRow textarea { max-height:24vh; }
+#ask { min-height:36px; }  /* whatever is measured, there is always a line to write in */
 textarea::placeholder { color:currentColor; opacity:.5; }
 .asked-working { margin:0; font-size:26px; line-height:1.4; font-weight:200; letter-spacing:-.01em; opacity:.4;
                  overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
@@ -338,6 +339,7 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .next .plus { width:31px; height:36px; margin:0 -12px; padding:0; border:0; background:none; cursor:pointer; outline:none;
               color:var(--muted); opacity:.45; display:flex; align-items:center; justify-content:center; flex-shrink:0;
               transition:opacity .2s; }
+.next .plus.hist { opacity:.7; }
 .next .plus:hover, .next.on .plus { opacity:.9; }
 .next textarea { font-size:22px; color:var(--muted); height:31px; }
 .next textarea::placeholder { opacity:.6; }
@@ -417,8 +419,6 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .answer .nav .when { font-size:12px; margin-left:8px; }
 .answer.chatting .nav .hist { color:var(--fg); }
 .next.on .hist { display:none; }
-/* Looked at while Claude works: only the chat and its ×. */
-.answer.glance .nav > :not(.close) { display:none; }
 /* One conversation as a chat: each question small and quiet, its answer under it; the newest at the bottom. */
 .answer .chat { display:flex; flex-direction:column; gap:28px; overflow-y:auto; min-height:0; user-select:text;
                 scrollbar-width:none; padding-bottom:4px; }

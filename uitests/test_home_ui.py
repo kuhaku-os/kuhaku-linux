@@ -250,6 +250,35 @@ class Asking(PageCase):
         self.assertEqual(self.page.js("return [phase, document.getElementById('answer').hidden];"), ["working", True])
         self.assertNotIn("cancel", [m.get("type") for m in self.page.messages if isinstance(m, dict)])
 
+    def test_all_answers_from_a_new_tab_while_claude_works(self):
+        old = [
+            {"question": "Is the backup done?", "answer": "Yes.", "error": False, "time": 1794500000, "tab": "8"},
+            {"question": "And the photos?", "answer": "Those too.", "error": False, "time": 1794500100, "tab": "9"},
+        ]
+        self.page.js(
+            "setAnswers(" + json.dumps({"answers": old, "show": False}) + "); show('working', 'Next'); return true;"
+        )
+        self.page.wait(150)
+        self.page.click("#peekBtn")
+        self.page.wait(200)
+        self.assertIn("backup", self.page.js("return $('answerList').innerText;"))
+        self.assertFalse(self.page.js("return $('answerList').hidden || $('answer').hidden;"))
+        self.page.click("#answerList button:last-child")
+        self.page.wait(200)
+        seen = "return [phase, $('working').hidden, $('answer').hidden, $('answerText').innerText];"
+        self.assertEqual(self.page.js(seen), ["working", False, False, "Yes."])
+        self.page.click("#nextAnswer")
+        self.page.wait(200)
+        self.assertEqual(self.page.js(seen), ["working", False, False, "Those too."])
+        self.page.key("Escape")
+        self.assertEqual(self.page.js("return [phase, $('answer').hidden];"), ["working", True])
+        self.assertNotIn("cancel", [m.get("type") for m in self.page.messages if isinstance(m, dict)])
+        new = {"question": "Next", "answer": "Done.", "error": False, "time": 1794500200, "tab": "1"}
+        self.page.js("showAnswer(" + json.dumps(new) + "); return true;")
+        self.page.wait(200)
+        self.assertEqual(self.page.js("return [phase, $('answerText').innerText];"), ["answer", "Done."])
+        self.assertGreaterEqual(self.page.js("return $('ask').offsetHeight;"), 36)
+
 
 AGENTS = [
     {"id": "", "name": "Opus 5.6", "about": "the default"},

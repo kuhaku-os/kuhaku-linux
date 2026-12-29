@@ -233,3 +233,35 @@ class KeyboardOnly(unittest.TestCase):
     def test_a_pinch_never_zooms_the_home_screen(self):
         self.assertRegex((ROOT / "kuhaku.py").read_text(), r'connect\("event", .*TOUCHPAD_PINCH')
         self.assertIn("e.touches.length > 1", (ROOT / "home" / "core.js").read_text())
+
+
+class AnInstalledPageIsShown(unittest.TestCase):
+    """Lesson 49: a fix of the page is on the screen once installed; Python beside it needs a restart."""
+
+    def test_only_a_change_of_the_page_alone_is_loaded_at_once(self):
+        import importlib.machinery
+        import importlib.util
+        import os
+        import tempfile
+        from unittest import mock
+
+        loader = importlib.machinery.SourceFileLoader("dev_install", str(ROOT / "dev" / "install"))
+        spec = importlib.util.spec_from_loader("dev_install", loader)
+        assert spec
+        install = importlib.util.module_from_spec(spec)
+        with mock.patch("sys.dont_write_bytecode", True):
+            loader.exec_module(install)
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            os.environ.pop("KUHAKU_HOME", None)
+            fifo = Path(home) / ".local/state/kuhaku/kuhaku.fifo"
+            fifo.parent.mkdir(parents=True)
+            os.mkfifo(fifo)
+            fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+            try:
+                self.assertFalse(install.show_new_page([]))
+                self.assertFalse(install.show_new_page(["home/core.js", "kuhaku.py"]))
+                self.assertTrue(install.show_new_page(["home/core.js", "index.html", "LESSONS.md", "tests/test_x.py"]))
+                self.assertEqual(os.read(fd, 100), b"page\n")
+            finally:
+                os.close(fd)
+        self.assertIn('parts == ["page"]', (ROOT / "kuhaku.py").read_text())

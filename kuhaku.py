@@ -567,6 +567,8 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs, Drawing):
                 GLib.idle_add(lambda n=n: self.note(n.get("title", ""), n.get("detail", "")) and False)
             except Exception:
                 report()
+        elif parts == ["page"]:  # dev/install changed only the page: show the new one, the work goes on
+            GLib.idle_add(lambda: self.view.reload() and False)
         elif parts == ["notices"]:  # F9
             GLib.idle_add(self.open_panel, "notices")
         elif parts == ["safety"]:  # the network watch's card: Show

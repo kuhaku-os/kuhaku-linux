@@ -307,14 +307,18 @@ function showAt(i, anim = true) {
   if (i < 0 || i >= answers.length) return;
   answerAt = i;
   const e = answers[i];
-  renderAnswer(e, anim);
+  if (phase !== 'working') return renderAnswer(e, anim);
+  fillAnswer(e, false); linkifyAsked($('askedAnswer'), e.question);   // looked at while Claude works; the work stays in sight
+  glance(true);
 }
 function drawNav() {
   const n = answers.length, i = answerAt;
   $('answerNav').style.visibility = '';
   $('prevAnswer').disabled = i <= 0;
   $('nextAnswer').disabled = i < 0 || i >= n - 1;
-  $('answerPos').textContent = n > 1 && i >= 0 ? `${i + 1} of ${n}` : '';
+  $('prevAnswer').hidden = $('nextAnswer').hidden = i < 0;
+  $('chatBtn').hidden = phase === 'working' && !tabAnswers().length;
+  $('answerPos').textContent = i < 0 && phase === 'working' ? 'All answers' : n > 1 && i >= 0 ? `${i + 1} of ${n}` : '';
   $('answerWhen').textContent = i >= 0 ? when(answers[i].time) : '';
 }
 window.setAnswers = ({ answers: list, show: visible }) => {
@@ -362,7 +366,8 @@ const tabAnswers = () => {
   const mine = answers.filter((e) => e.tab && e.tab === jobs.current);
   return mine.length ? mine : answers.filter((e) => !e.tab).slice(-30);
 };
-function drawHist() { $('histBtn').hidden = $('peekBtn').hidden = !tabAnswers().length; }
+// While Claude works the button is there in a new tab too: it opens all answers instead.
+function drawHist() { $('histBtn').hidden = !tabAnswers().length; $('peekBtn').hidden = !answers.length; }
 function chatAnswers(on, quiet) {
   const chat = $('answerChat');
   chat.hidden = !on;
@@ -384,16 +389,21 @@ function chatAnswers(on, quiet) {
   }
   chat.scrollTop = chat.scrollHeight;
 }
-// While Claude works the line is gone, so the chat opens under the pulsing dot, and closing it changes nothing else.
-function peekChat(on) {
+// While Claude works the line is gone, so earlier answers open under the pulsing dot, and closing them changes nothing else:
+// this tab's chat, or all answers when the tab has none yet. From either, any answer can be opened.
+function glance(on) {
   $('answer').hidden = !on;
   $('answer').classList.toggle('glance', on);
+  drawNav(); place();
+}
+function peekChat(on) {
   answerAt = -1;
-  chatAnswers(on);
-  place();
+  listAnswers(on && !tabAnswers().length);
+  chatAnswers(on && !!tabAnswers().length, $('answerList').hidden === false);
+  glance(on);
 }
 function openChat() {
-  if (phase === 'working') return peekChat($('answer').hidden);
+  if (phase === 'working') return peekChat($('answer').hidden || ($('answerChat').hidden && !!tabAnswers().length));
   if (phase !== 'answer') {
     const mine = tabAnswers();
     if (!mine.length) return;
@@ -404,7 +414,11 @@ function openChat() {
 $('chatBtn').addEventListener('click', openChat);
 $('peekBtn').addEventListener('click', openChat);
 $('histBtn').addEventListener('click', (e) => { e.preventDefault(); openChat(); });
-$('answerPos').addEventListener('click', () => listAnswers($('answerList').hidden));
+$('answerPos').addEventListener('click', () => {
+  const on = $('answerList').hidden;
+  if (!on && phase === 'working' && answerAt < 0) return peekChat(!!tabAnswers().length);   // no one answer to go back to
+  listAnswers(on);
+});
 $('prevAnswer').addEventListener('click', () => showAt(answerAt - 1));
 $('nextAnswer').addEventListener('click', () => showAt(answerAt + 1));
 // The × on a conversation closes its tab too, when there are tabs; Esc only steps back to home.
@@ -418,8 +432,8 @@ document.querySelector('#inputRow .line').addEventListener('click', (e) => { e.p
 // From home, the left arrow on an empty line brings the last answer back.
 document.addEventListener('keydown', (e) => {
   if (!e.altKey || page || panel) return;
-  if (e.key === 'ArrowLeft') { e.preventDefault(); phase === 'answer' ? showAt(answerAt - 1) : showAt(answers.length - 1); }
-  if (e.key === 'ArrowRight' && phase === 'answer') { e.preventDefault(); showAt(answerAt + 1); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); !$('answer').hidden && answerAt >= 0 ? showAt(answerAt - 1) : showAt(answers.length - 1); }
+  if (e.key === 'ArrowRight' && !$('answer').hidden && answerAt >= 0) { e.preventDefault(); showAt(answerAt + 1); }
 });
 
 // What Claude put on screen during the job (a page, a file, a folder, an app) or made as a file,
@@ -446,7 +460,7 @@ function drawOpened(list) {
   }
 }
 
-function renderAnswer({ question, answer, error, opened }, anim) {
+function fillAnswer({ answer, error, opened }, anim) {
   const text = plain(answer);
   const el = $('answerText');
   el.className = 'a' + (text.length > 600 ? ' long' : text.length > 200 ? ' medium' : '') + (error ? ' error' : '');
@@ -460,7 +474,10 @@ function renderAnswer({ question, answer, error, opened }, anim) {
   el.scrollTop = 0;
   listAnswers(false); chatAnswers(false);
   if (anim) { $('answer').style.animation = 'none'; void $('answer').offsetWidth; $('answer').style.animation = ''; }
-  show('answer', question);
+}
+function renderAnswer(entry, anim) {
+  fillAnswer(entry, anim);
+  show('answer', entry.question);
   drawNav();
 }
 

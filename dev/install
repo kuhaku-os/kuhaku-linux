@@ -74,6 +74,25 @@ def drift(files):
     return changed, known is None
 
 
+PAGE = ("index.html", "home/", "pick/", "kami/ink.js")   # what the home screen's page is made of
+BESIDE = ("tests/", "uitests/", "dev/", "design/")         # nothing here runs in Kūhaku
+
+
+def show_new_page(changed):
+    """When only the home screen's page changed, the running Kūhaku loads it now: no restart, and jobs
+    go on. True when it was told to. With a change in Python beside it, only a restart brings both."""
+    live = [f for f in changed if not f.startswith(BESIDE) and not f.endswith(".md")]
+    if not live or not all(f.startswith(PAGE) and f.endswith((".html", ".css", ".js")) for f in live) or os.environ.get("KUHAKU_HOME"):
+        return False
+    try:
+        fd = os.open(Path.home() / ".local/state/kuhaku/kuhaku.fifo", os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False    # Kūhaku is not running
+    with os.fdopen(fd, "w") as f:
+        f.write("page\n")
+    return True
+
+
 def main():
     args = set(sys.argv[1:])
     files = tracked()
@@ -108,7 +127,7 @@ def main():
     TARGET.mkdir(parents=True, exist_ok=True)
     if any(sha(PROJECT / f) != sha(TARGET / f) for f in files):
         keep_current()
-    written = {}
+    written, renewed = {}, []
     for f in files:
         src, dst = PROJECT / f, TARGET / f
         if sha(src) != sha(dst):
@@ -116,6 +135,7 @@ def main():
             tmp = dst.with_name(dst.name + ".installing")
             shutil.copy2(src, tmp)
             os.replace(tmp, dst)        # a running app never sees a half-written file
+            renewed.append(f)
         written[f] = sha(dst)
     (TARGET / ".project").write_text(str(PROJECT) + "\n")     # kuhaku-backup saves settings there
     (TARGET / "CLAUDE.md").write_text(NOTE.format(project=str(PROJECT).replace(str(Path.home()), "~", 1)))
@@ -123,7 +143,8 @@ def main():
     MANIFEST.write_text(json.dumps(written, indent=0, sort_keys=True))
     head = subprocess.run(["git", "-C", str(PROJECT), "describe", "--tags", "--always", "--dirty"],
                           capture_output=True, text=True).stdout.strip()
-    print(f"Installed {len(files)} files ({head}) into {TARGET}. Restart Kūhaku to use them.")
+    print(f"Installed {len(files)} files ({head}) into {TARGET}. "
+          + ("The home screen shows its new page." if show_new_page(renewed) else "Restart Kūhaku to use them."))
     return 0
 
 

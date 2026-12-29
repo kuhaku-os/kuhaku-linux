@@ -131,7 +131,8 @@ instead), force-pushing over `main`, sending secrets over the network, adding lo
 to go out (a connector's send, reply or forward, or a mail command) it shows with
 `kuhaku-approve.py`, which takes only real key presses, not XTest ones; no screen, no answer or a
 fault means no. A command that drives Mado (or its scripts) while a mail page is open, without
-naming another page, is shown the same way. It runs for every session on the computer, not only the
+naming another page, is shown the same way; parts of a command that only read files do not count
+(`what_runs`). In that window A asks a tool-less AI about it (`explain`), and the Print keys work. It runs for every session on the computer, not only the
 home screen's.
 
 ## Never stuck

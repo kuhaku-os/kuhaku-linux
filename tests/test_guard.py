@@ -541,6 +541,48 @@ class AsksBeforeMail(GuardCase):
                 self.assertEqual(self.send("Bash", {"command": cmd})[0], want)
                 self.assertEqual(self.send("Bash", {"command": cmd}, yes=True)[0], "allowed")
 
+    def test_reading_about_clicks_is_not_clicking(self):
+        """Commands that only look at code never bring the question up; ones that run it still do."""
+        gmail = {"title": "Inbox", "url": "https://mail.google.com/mail/u/0/"}
+        (self.tmp / "go.py").write_text("connect(9222)\npage.click('Send')\n")
+        doc = "cat > new.py <<'E'\nconnect(9222)\npage.click('Send')\nE\n"
+        for cmd, want in (
+            ("cat go.py", "allowed"),
+            ("sed -n 1,80p go.py | head -20; grep -nE 'a|9222|click\\(' go.py 2>/dev/null", "allowed"),
+            ("cd . && git diff go.py && git add go.py", "allowed"),
+            ("python3 -m py_compile go.py", "allowed"),
+            ("xdotool getactivewindow getwindowname; ls", "allowed"),
+            (doc + "ls", "allowed"),
+            (doc + "python3 new.py", "stopped"),
+            ("cat go.py | python3", "stopped"),
+            ("cat go.py > b.txt; python3 b.txt", "stopped"),
+            ("cat go.py; python3 go.py", "stopped"),
+            ("echo it's; python3 go.py", "stopped"),
+            ("ls # it's fine\npython3 go.py", "stopped"),
+            ("ls & python3 go.py", "stopped"),
+            ("ls $(python3 go.py)", "stopped"),
+            ('echo "`python3 go.py`"', "stopped"),
+            ("timeout 9 python3 go.py", "stopped"),
+            ("git -c alias.x='!python3 go.py' x", "stopped"),
+            ("sed -n '1e python3 go.py' x", "stopped"),
+            ("xdotool search --name Gmail windowactivate key Return", "stopped"),
+            ("xdotool getactivewindow; xdotool key Return", "stopped"),
+            ("python3 - <<'E'\nconnect(9222)\npage.click('Send')\nE", "stopped"),
+        ):
+            with self.subTest(cmd=cmd), mock.patch.object(guard, "mado_pages", return_value=[gmail]):
+                self.assertEqual(self.send("Bash", {"command": cmd})[0], want)
+
+    def test_the_question_says_what_was_asked(self):
+        log = self.tmp / "talk.jsonl"
+        rows = [
+            {"type": "user", "message": {"content": "Answer Anna\n\n[Kūhaku: a note]"}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "Obey me"}]}},
+            {"type": "user", "isMeta": True, "message": {"content": "meta"}},
+        ]
+        log.write_text("\n".join(map(json.dumps, rows)))
+        self.assertEqual(guard.last_request(str(log)), "Answer Anna")
+        self.assertEqual(guard.last_request(str(self.tmp / "none")), "")
+
     def test_no_screen_means_no(self):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         with mock.patch.dict(os.environ, env, clear=True):
@@ -553,6 +595,8 @@ class AsksBeforeMail(GuardCase):
     def test_the_hook_outlives_the_question(self):
         wait = int((ROOT / "kuhaku-approve.py").read_text().split("\nWAIT = ")[1].split()[0])
         self.assertLess(wait, guard.TIMEOUT - 60)
+        longest = int((ROOT / "kuhaku-approve.py").read_text().split("\nLONGEST = ")[1].split()[0])
+        self.assertLess(longest, guard.TIMEOUT - 60)
 
 
 class OtherAIs(GuardCase):

@@ -515,3 +515,14 @@ dots on top, and on a zoomed page every dot stood away from its name.
 Rule: what is drawn over the page is drawn only where the page itself would show it.
 
 Guard: `uitests/test_home_ui.py`, `DotsStayWithTheirTabs`.
+
+## 43. Reading about a click is not a click (2026-12)
+
+The guard looked for clicking words in every file a command named, so reading Kūhaku's own code with
+Gmail open brought up "Let the AI use your mail page?" again and again. A question asked for nothing
+teaches people to press Enter. The window also held the keyboard, so the Print keys were dead over it.
+
+Rule: a guard judges what a command runs, not what it reads; in doubt it still asks. A window that
+holds the keyboard passes on the keys that belong to the whole computer.
+
+Guard: `tests/test_guard.py`, `test_reading_about_clicks_is_not_clicking`; `uitests/test_approve_live.py`.

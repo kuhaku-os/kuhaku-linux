@@ -116,9 +116,70 @@ MAIL_SENDS = re.compile(r"(^|[_-])(send|reply|forward)([_-]|$)|^(send|reply|forw
 DRIVES = re.compile(
     r"\b9222\b|KUHAKU_MADO_PORT|browser_cdp|DevToolsActivePort|connect_?over_?cdp|\b[xy]dotool\b|XTest|kuhaku_x11", re.I
 )
+# xdotool that only looks (getactivewindow, search) and never presses, types or clicks is free.
 ACTS = re.compile(
-    r"Input\.|Runtime\.|\.(click|submit|press|type|fill|evaluate|dispatchEvent)\s*\(|\b[xy]dotool\b|XTest", re.I
+    r"Input\.|Runtime\.|\.(click|submit|press|type|fill|evaluate|dispatchEvent)\s*\(|XTest|"
+    r"""\b[xy]dotool\b(?!["',\s]+(?:get\w+|search|version)\b(?![^;|&\n]*(?:key|type|click|mouse|exec|behave)))""",
+    re.I,
 )
+# Commands that only read, list or check files: a script they name is looked at, not run.
+READERS = {
+    "cat",
+    "head",
+    "tail",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "less",
+    "more",
+    "nl",
+    "wc",
+    "ls",
+    "stat",
+    "file",
+    "diff",
+    "cmp",
+    "cut",
+    "sort",
+    "uniq",
+    "tr",
+    "jq",
+    "sed",
+    "echo",
+    "printf",
+    "which",
+    "date",
+    "ps",
+    "pgrep",
+    "sleep",
+    "true",
+    "test",
+    "[",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "sha256sum",
+    "ruff",
+    "mypy",
+    "shellcheck",
+}
+GIT_READERS = {
+    "status",
+    "log",
+    "diff",
+    "show",
+    "add",
+    "commit",
+    "push",
+    "fetch",
+    "blame",
+    "grep",
+    "rev-parse",
+    "branch",
+    "ls-files",
+}
 MAIL_PAGE = re.compile(
     r"\bmail\.(google|yahoo|zoho|proton)\.|\boutlook\.(live|office|office365|cloud)\.|\bapp\.fastmail\.com|"
     r"\bicloud\.com/mail|\bemail\.seznam\.cz",
@@ -169,8 +230,37 @@ def approved(what: dict[str, Any]) -> bool:
         return False
 
 
+def last_request(transcript: str) -> str:
+    """What the person last asked in the conversation this comes from ("" when it cannot be read)."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(max(0, os.path.getsize(transcript) - (4 << 20)))
+            rows = f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return ""
+    for row in reversed(rows):
+        if '"user"' not in row:
+            continue
+        try:
+            d = json.loads(row)
+            if d.get("type") != "user" or d.get("isMeta"):
+                continue
+            said = d["message"]["content"]
+            if isinstance(said, list):
+                said = "\n".join(b.get("text", "") for b in said if b.get("type") == "text")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        said = re.sub(r"(?s)<system-reminder>.*?</system-reminder>|\[Kūhaku: .*", "", said).strip()
+        if said and not said.startswith("<"):
+            return said
+    return ""
+
+
+WHY: list[tuple[str, str]] = []  # where the question comes from: shown with it
+
+
 def ask_to_send(title: str, lines: list[tuple[str, str]], body: str, yes: str = "send") -> None:
-    if not approved({"title": title, "lines": lines, "body": body, "yes": yes}):
+    if not approved({"title": title, "lines": [*lines, *WHY], "body": body, "yes": yes}):
         stop(
             "the user was asked on the screen and did not approve this (or was not there). It did not run and "
             "nothing was sent. Leave a message as a draft and say so; do not try to send it another way."
@@ -314,13 +404,100 @@ def mado_pages() -> list[dict[str, Any]]:
         return []
 
 
+def pipelines(cmd: str) -> list[list[str]] | None:
+    """A shell line as pipelines, each a list of its commands' text; None when its quotes do not close."""
+    out, quote, start, i = [[""]], "", 0, 0
+    while i < len(cmd):
+        c = cmd[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;"):
+            end = cmd.find("\n", i)
+            i = (end if end >= 0 else len(cmd)) - 1
+        elif c in "|;\n" or (c == "&" and cmd[i - 1 : i] not in (">", "<") and cmd[i + 1 : i + 2] != ">"):
+            out[-1][-1] = cmd[start:i]
+            twice = cmd[i + 1 : i + 2] == c
+            if c == "|" and not twice:
+                out[-1].append("")
+            else:
+                out.append([""])
+            i += twice
+            start = i + 1
+        i += 1
+    out[-1][-1] = cmd[start:]
+    return None if quote else out
+
+
+def only_reads(command: str) -> bool:
+    """True for a command that can only look at files (no output into a file, nothing run inside it)."""
+    bare = re.sub(r"\d?>&\d|[\d&]?>\s*/dev/null", " ", command)
+    if re.search(r"\$\(|`|[<>]\(", bare) or ">" in re.sub(r"'[^']*'|\"[^\"]*\"", "", bare):
+        return False
+    try:
+        words = shlex.split(bare, comments=True)
+    except ValueError:
+        return False
+    while words and words[0] in ("do", "then", "else", "{", "(", "if", "!"):
+        words = words[1:]
+    if not words:
+        return True
+    tool = Path(words[0]).name
+    if tool == "git":
+        rest = words[3:] if words[1:2] == ["-C"] else words[1:]
+        return bool(rest) and rest[0] in GIT_READERS
+    if tool.startswith("python"):
+        return words[1:3] == ["-m", "py_compile"]
+    if tool == "sed":  # its e command and s///e run what they read
+        return not any(re.search(r"(^|[;\d$/}\s])e(\s|$)|[/|#,][gpiIm\d]*e[gpiIm\d]*(\s|;|$)", w) for w in words[1:])
+    if tool in ("rg", "sort") and any(w.startswith(("--pre", "--compress-program")) for w in words):
+        return False
+    return tool in READERS
+
+
+def what_runs(cmd: str) -> str:
+    """The command without the parts that only read files, or only write one down for later.
+    In doubt everything stays: a question too many is better than a click unseen."""
+
+    def written(m: re.Match[str]) -> str:
+        rest = cmd[: m.start()] + m["after"] + cmd[m.end() :]
+        name = Path(m["file"].strip("'\"")).stem
+        return m["after"] if name and name not in rest and "*" not in rest else m[0]
+
+    cmd_left = re.sub(
+        r"(?ms)\bcat\s*>>?\s*(?P<file>[^\s;|&<>]+)\s*<<-?\s*(['\"]?)(?P<tag>\w+)\2(?P<after>[^|\n]*)\n.*?^\s*(?P=tag)[ \t]*$",
+        written,
+        cmd,
+    )
+    if "<<" in cmd_left:  # a document handed to a program: its lines are not shell commands
+        at = cmd_left.rfind("\n", 0, cmd_left.index("<<")) + 1
+        head, tail = cmd_left[:at], cmd_left[at:]
+    else:
+        head, tail = cmd_left, ""
+    parts = pipelines(head)
+    if parts is None:
+        return cmd
+    kept = [" | ".join(p) for p in parts if not all(only_reads(c) for c in p)]
+    return "\n".join([*kept, tail])
+
+
 def with_scripts(cmd: str, cwd: str | Path) -> str:
     """The command and the text of the script files it names, so a click cannot hide in one."""
     texts = [cmd]
-    for words in segments(cmd):
-        if words[0] == "cd":
+    for part in re.split(r"\|\||&&|[;|&\n()`]|\$\(", cmd):
+        try:
+            words = shlex.split(part, comments=True)
+        except ValueError:
+            words = part.split()
+        if words and words[0] == "cd":
             cwd = str(expand(words[1] if len(words) > 1 else "~", cwd))
-        for w in words:
+        for w in [*words, *(x for q in words if " " in q for x in q.split())]:  # also inside a quoted command
             f = expand(w, cwd)
             try:
                 if SCRIPT.search(w) and f.is_file() and f.stat().st_size < 1 << 20:
@@ -331,8 +508,9 @@ def with_scripts(cmd: str, cwd: str | Path) -> str:
 
 
 def check_mail_page(cmd: str, cwd: str | Path) -> None:
-    """Clicking or typing in a mail page is shown first. Other pages, and Mado without mail, stay free."""
-    text = with_scripts(cmd, cwd)
+    """Clicking or typing in a mail page is shown first. Other pages, Mado without mail, and commands
+    that only read code about clicking, stay free."""
+    text = with_scripts(what_runs(cmd), cwd)
     if not (DRIVES.search(text) and ACTS.search(text)):
         return
     pages = mado_pages()
@@ -474,6 +652,9 @@ def in_our_words(event: dict[str, Any]) -> dict[str, Any]:
 def check(event: dict[str, Any]) -> None:
     event = in_our_words(event)
     tool, inp, cwd = event["tool_name"], event["tool_input"], event["cwd"]
+    asked = last_request(str(event["transcript_path"])) if event.get("transcript_path") else ""
+    why = str(inp.get("description") or "") if tool == "Bash" else ""
+    WHY[:] = [(k, v[:300]) for k, v in (("You asked", asked), ("It says", why)) if v]
     if tool == "Bash":
         cmd = inp.get("command", "")
         check_bash(cmd, cwd)

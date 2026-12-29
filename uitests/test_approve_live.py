@@ -5,8 +5,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from uitests.mado_run import ROOT, Screen, find_xvfb, wait_for
 
@@ -61,6 +63,41 @@ class MailQuestion(unittest.TestCase):
         self.press("Escape")
         self.assertEqual(p.wait(5), 1)
         self.assertEqual(p.stdout.read(), "")
+
+    def windows(self):
+        return subprocess.run(["xwininfo", "-root", "-tree"], env=self.env, capture_output=True, text=True).stdout
+
+    def test_asking_about_it_never_answers_it(self):
+        talking = AS_A_PERSON.replace(
+            "sys.exit",
+            "m['main'].__globals__['explain'] = lambda what, talk: open(sys.argv[1], 'w').write(talk[-1][1]) and 'ok'; "
+            "sys.exit",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            asked = Path(tmp) / "asked"
+            p = self.ask("-c", talking, str(asked))
+            for key in ("a", "Return", "h", "i", "Return"):  # an empty question does nothing
+                self.press(key)
+                time.sleep(0.2)
+            self.assertTrue(wait_for(lambda: asked.exists() and asked.read_text() == "hi", 5))
+            self.assertIsNone(p.poll(), "asking about it answered it")
+            self.press("Escape")  # back from the line
+            time.sleep(0.4)
+            self.assertIsNone(p.poll())
+            self.press("Escape")
+            self.assertEqual(p.wait(5), 1)
+
+    def test_print_takes_a_picture_and_the_question_stays(self):
+        p = self.ask("kuhaku-approve.py")
+        before = self.windows().count("kuhaku-shot")
+        self.press("Print")
+        self.assertTrue(wait_for(lambda: self.windows().count("kuhaku-shot") > before, 10), "no crosshair came up")
+        time.sleep(0.6)
+        self.press("Escape")  # puts the crosshair away, not the question
+        time.sleep(1.2)
+        self.assertIsNone(p.poll(), "Escape in the picture answered the question")
+        self.press("Escape")
+        self.assertEqual(p.wait(5), 1)
 
     def test_a_persons_enter_sends(self):
         p = self.ask("-c", AS_A_PERSON)

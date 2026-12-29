@@ -8,9 +8,10 @@ it; other questions go as they are, so nothing on screen leaves the computer una
 """
 
 import json
+import os
 import re
+import socket
 import time
-import urllib.request
 
 from kuhaku_config import STATE_DIR
 from kuhaku_log import report
@@ -18,7 +19,7 @@ from kuhaku_log import report
 PICTURE = STATE_DIR / "screen-before.png"
 PICTURE_INFO = STATE_DIR / "screen-before.json"
 FRESH = 30 * 60  # what was in front longer ago than this is not "this" any more
-MADO_PORT = 9222
+MADO = os.environ.get("KUHAKU_MADO_SOCKET") or f"/tmp/kuhaku-mado-{os.getuid()}"  # browser.SOCKET, where Qt puts it
 
 POINTS = re.compile(
     r"\b(this|these|that one|on (my |the )?screen|the page|this page|the tab|the window|the article|"
@@ -33,20 +34,32 @@ def points_at(question):
     return bool(POINTS.search(question or ""))
 
 
-def mado_page(port=MADO_PORT):
-    """Mado's page in front (title, address), or None. Chromium lists the last used page first."""
+def mado_page(socket_path=None):
+    """The page in front in Mado (title, address), or None. Mado itself says which."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1) as r:
-            targets = json.loads(r.read())
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(1)
+            s.connect(socket_path or MADO)
+            s.sendall(b'{"ask": "state"}')
+            data = b""
+            while True:
+                got = s.recv(1 << 16)
+                if not got:
+                    return None
+                data += got
+                try:
+                    state = json.loads(data)
+                    break
+                except ValueError:
+                    continue
     except OSError:
         return None  # Mado not running
     except Exception:
         report()
         return None
-    for t in targets:
-        url = t.get("url") or ""
-        if t.get("type") == "page" and url.startswith(("http://", "https://", "file://")):
-            return {"title": t.get("title") or "", "url": url}
+    for t in [*state.get("normal", []), *state.get("private", [])]:
+        if t.get("id") == state.get("current") and t.get("url", "").startswith(("http://", "https://", "file://")):
+            return {"title": t.get("title") or "", "url": t["url"]}
     return None
 
 
@@ -78,7 +91,9 @@ def note(question, front, now=None):
     if front.get("app") == "mado":
         page = mado_page()
         if page:
-            parts.append(f'whose open page is "{page["title"]}" at {page["url"]} (read it live with Mado\'s tools)')
+            parts.append(
+                f'whose open page is "{page["title"]}" at {page["url"]} (read it live with ~/.local/share/kuhaku/browser_line.py)'
+            )
     pic = picture(front)
     if pic:
         parts.append(f"and a picture of that screen as they came here is at {pic} (Read it if it helps)")

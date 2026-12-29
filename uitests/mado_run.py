@@ -1,10 +1,10 @@
 """Runs the real Mado (browser.py and Chromium) on a hidden screen, for the tests that use it.
 
 A hidden X screen (Xvfb) with Kūhaku's window manager on it, a throwaway home folder, and Mado
-started there with its own profile, port and socket: nothing of the running Mado is touched.
+started there with its own profile, line and socket: nothing of the running Mado is touched.
 Mado answers {"ask": "state"} on its socket with what its tab row shows; the tests read that.
 A small extension, added only here, lets a test put a tab to sleep as Chromium's memory saver
-would (chrome.tabs.discard), through the DevTools port.
+would (chrome.tabs.discard), through Mado's line to Chromium.
 
 Needs Xvfb (on PATH or in ~/.local/bin), xfwm4 and Chromium; the tests skip without them.
 """
@@ -16,7 +16,6 @@ import socket
 import subprocess
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,12 +107,6 @@ def wait_for(check, seconds, every=0.1):
     return None
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 class Mado:
     """One Mado on the hidden screen. tabs: the everyday tabs saved from 'last time'."""
 
@@ -138,7 +131,7 @@ class Mado:
             f'exec {find_chromium()} "$@"\n'
         )
         wrap.chmod(0o755)
-        self.port = free_port()
+        self.line = str(self.home / "line")
         self.socket = str(self.home / "mado.sock")
         self.env = dict(
             os.environ,
@@ -147,7 +140,7 @@ class Mado:
             KUHAKU_CHROMIUM=str(wrap),
             KUHAKU_MADO_DATA=str(self.home / "data"),
             KUHAKU_MADO_STATE=str(self.state_file),
-            KUHAKU_MADO_PORT=str(self.port),
+            KUHAKU_MADO_LINE=self.line,
             KUHAKU_MADO_SOCKET=self.socket,
         )
         self.log = open(self.home / "mado.log", "w")  # noqa: SIM115 (open for Mado's whole life)
@@ -198,48 +191,14 @@ class Mado:
 
     def cdp(self, method, params=None, target_type=None, url_part=None):
         """One DevTools call, on the browser or on the first target of a type (and address)."""
-        import browser_cdp
+        import browser_line
 
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=2) as r:
-            ws_url = json.loads(r.read())["webSocketDebuggerUrl"]
-        host, path = ws_url.split("//", 1)[1].split("/", 1)
-        h, p = host.split(":")
-        s = socket.create_connection((h, int(p)), timeout=10)
-        s.sendall(
-            (
-                f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
-            ).encode()
-        )
-        head = b""
-        while b"\r\n\r\n" not in head:
-            head += s.recv(1)
-        reader = browser_cdp.Reader(s.recv)
-        n = [0]
-
-        def call(m, prm=None, session=None):
-            n[0] += 1
-            msg = {"id": n[0], "method": m, "params": prm or {}}
-            if session:
-                msg["sessionId"] = session
-            s.sendall(browser_cdp.frame(json.dumps(msg).encode()))
-            while True:
-                _op, data = reader.message()
-                got = json.loads(data or b"{}")
-                if got.get("id") == n[0]:
-                    return got
-
-        try:
-            session = None
+        with browser_line.Line(self.line) as line:
+            session = ""
             if target_type:
-                infos = call("Target.getTargets")["result"]["targetInfos"]
-                t = next(i for i in infos if i["type"] == target_type and (url_part or "") in i["url"])
-                session = call("Target.attachToTarget", {"targetId": t["targetId"], "flatten": True})["result"][
-                    "sessionId"
-                ]
-            return call(method, params, session)
-        finally:
-            s.close()
+                t = next(i for i in line.targets() if i["type"] == target_type and (url_part or "") in i["url"])
+                session = line.attach(t["targetId"])
+            return line.call(method, params, session)
 
     def sleep_tab(self, url):
         """Puts the tab showing url to sleep, as the memory saver does."""
@@ -252,7 +211,7 @@ class Mado:
                 target_type="service_worker",
                 url_part="sw.js",
             )
-            return got if "exceptionDetails" not in got.get("result", {}) and "error" not in got else None
+            return got if "exceptionDetails" not in got else None
 
         return wait_for(once, 10, every=0.5)
 
@@ -267,7 +226,7 @@ class Mado:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         # Chromium too, whatever happened to Mado.
-        subprocess.run(["pkill", "-f", f"--remote-debugging-port={self.port}"], capture_output=True)
+        subprocess.run(["pkill", "-f", f"--user-data-dir={self.home}"], capture_output=True)
         self.log.close()
 
     def cleanup(self):

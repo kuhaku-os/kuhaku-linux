@@ -2,15 +2,19 @@
 
 This finds Chromium, prepares Mado's profile for it (quiet defaults, nothing of Chromium's own
 bars), carries the sign-ins of the earlier Qt WebEngine Mado over once, writes Mado's small
-extension (the tracker list, YouTube in H.264) and starts Chromium with its DevTools port open
-to this computer only, for Mado and for Claude.
+extension (the tracker list, YouTube in H.264) and starts Chromium with its DevTools on a pipe,
+held by browser_line.py for Mado and for Claude; no port is open.
 """
 
+import fcntl
 import json
 import os
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
+from typing import Any
 
 from kuhaku_log import report  # faults go to the log instead of vanishing
 
@@ -28,8 +32,9 @@ BLOCKER_URL = (
     "https://github.com/uBlockOrigin/uBOL-home/releases/download/"
     f"{BLOCKER_VERSION}/uBOLite_{BLOCKER_VERSION}.chromium.zip"
 )
-PORT = int(os.environ.get("KUHAKU_MADO_PORT") or 9222)
 DOWNLOADS = HOME / "Downloads"
+PIPE = "--remote-debugging-pipe"  # DevTools on file descriptors 3 (commands) and 4 (answers)
+HERE = Path(__file__).resolve().parent
 
 # What the Qt WebEngine Mado kept that Chromium reads as its own: cookies (stored in the clear
 # there, which Chromium still reads), site storage and service workers. Copied once, never moved,
@@ -311,8 +316,7 @@ def flags(width, height, x, y):
     """Chromium's command line for Mado (without the first address)."""
     return [
         f"--user-data-dir={PROFILE}",
-        f"--remote-debugging-port={PORT}",
-        "--remote-debugging-address=127.0.0.1",
+        PIPE,
         "--no-first-run",
         "--no-default-browser-check",
         "--hide-crash-restore-bubble",
@@ -339,11 +343,48 @@ def start(width, height, x, y):
     exe = chromium()
     if not exe:
         raise FileNotFoundError("chromium")
+    end_older()
     prepare_profile()
     # No window of its own: Mado opens its tabs' window, and Chromium stays running with none,
     # so a closed Mado can come back at once.
     cmd = [exe, *flags(width, height, x, y), "--no-startup-window"]
-    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return on_a_line(cmd)
+
+
+def on_a_line(cmd):
+    """Start Chromium with a pipe for its DevTools, and the program that holds the other end."""
+    quiet: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    # Numbers well above 3 and 4, so putting them there never treads on one another.
+    ends = []
+    for fd in (*os.pipe(), *os.pipe()):
+        ends.append(fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 20))
+        os.close(fd)
+    commands_out, commands_in, answers_out, answers_in = ends
+    try:
+        # bash gives Chromium its two ends as 3 and 4 and becomes it: the same process, so Mado
+        # still sees how Chromium itself ends.
+        give = f'exec "$@" 3<&{commands_out} 4>&{answers_in} {commands_out}<&- {answers_in}>&-'
+        proc = subprocess.Popen(["bash", "-c", give, "mado", *cmd], pass_fds=(commands_out, answers_in), **quiet)
+        subprocess.Popen(
+            [sys.executable, str(HERE / "browser_line.py"), "hold", str(answers_out), str(commands_in)],
+            pass_fds=(answers_out, commands_in),
+            start_new_session=True,  # it outlives a Mado that crashed, as Chromium does
+            **quiet,
+        )
+    finally:
+        for fd in ends:
+            os.close(fd)
+    return proc
+
+
+def end_older():
+    """A Chromium left by a Mado from before the line, its port open: ended, or it would keep the profile."""
+    old = running("--remote-debugging-port=")
+    if old:
+        old.terminate()
+        end = time.monotonic() + 8
+        while old.poll() is None and time.monotonic() < end:
+            time.sleep(0.1)
 
 
 class Running:
@@ -376,9 +417,9 @@ class Running:
             pass
 
 
-def running():
-    """Mado's Chromium (its profile, its port) when one is already running, else None."""
-    want = (f"--user-data-dir={PROFILE}".encode(), f"--remote-debugging-port={PORT}".encode())
+def running(how=PIPE):
+    """Mado's Chromium (its profile, its DevTools on a pipe) when one is already running, else None."""
+    want = (f"--user-data-dir={PROFILE} ".encode(), f" {how}".encode())
     for d in Path("/proc").iterdir():
         if not d.name.isdigit():
             continue
@@ -389,7 +430,7 @@ def running():
             line = (d / "cmdline").read_bytes().replace(b"\0", b" ")
         except OSError:
             continue  # gone meanwhile, or not ours to read
-        if all(w + b" " in line + b" " for w in want) and b" --type=" not in line:
+        if all(w in line + b" " for w in want) and b" --type=" not in line:
             return Running(int(d.name))
     return None
 

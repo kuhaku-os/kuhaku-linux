@@ -7,6 +7,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
+- **Mado's control line is private.** Chromium's remote control was an open port on this computer, which any program, any other user and any sandboxed app could use to act in your signed-in pages. It is now a private line only you can open.
 - **Your apps in your order.** Swipe up with three fingers, hold a card and move it where you want it (or Shift+Left and Shift+Right). The sideways swipe follows the same order; the home screen always stays first.
 - **The mail question comes up less.** Kūhaku no longer asks about your mail page when an AI only edits or tests code. When you ask about the request, the answer has the window to itself.
 - **How fast is this network?** The Wi‑Fi card measures the speed when you ask. Switch it on in Settings → Privacy and each network is measured when you join it, with one quiet card; on a phone's hotspot it uses only about 5 MB.

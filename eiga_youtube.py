@@ -12,63 +12,28 @@ The job file: {"video", "title", "description", "tags": [...], "thumbnail"?, "vi
 "PRIVATE"|"UNLISTED"|"PUBLIC", "kids": false, "language"?}
 """
 
-import base64
 import json
-import os
-import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from browser_line import Line
 from eiga_media import Status, read_json
 
-PORT = 9222
 STUDIO = "https://studio.youtube.com"
 
 
 class Page:
-    """One tab's DevTools socket, used synchronously (one command at a time)."""
+    """One tab, used synchronously (one command at a time), on Mado's line to Chromium."""
 
-    def __init__(self, ws_url):
-        from browser_cdp import Reader, frame
-
-        self.frame = frame
-        rest = ws_url.split("://", 1)[1]
-        hostport, _, path = rest.partition("/")
-        host, _, port = hostport.rpartition(":")
-        self.sock = socket.create_connection((host, int(port)), timeout=10)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall(
-            (
-                f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
-            ).encode()
-        )
-        head = b""
-        while b"\r\n\r\n" not in head:
-            head += self.sock.recv(4096)
-        if b" 101 " not in head.split(b"\r\n", 1)[0]:
-            raise ConnectionError("Mado refused the connection")
-        self.sock.settimeout(120)
-        self.reader = Reader(self.sock.recv)
-        self.reader.buf = head.split(b"\r\n\r\n", 1)[1]
-        self.n = 0
+    def __init__(self, target):
+        self.line = Line(timeout=120)
+        self.session = self.line.attach(target)
 
     def call(self, method, **params):
-        self.n += 1
-        self.sock.sendall(self.frame(json.dumps({"id": self.n, "method": method, "params": params}).encode()))
-        while True:
-            op, data = self.reader.message()
-            if op != 0x1:
-                continue
-            m = json.loads(data)
-            if m.get("id") == self.n:
-                if "error" in m:
-                    raise RuntimeError(m["error"].get("message", "DevTools error"))
-                return m.get("result", {})
+        return self.line.call(method, params, self.session)
 
     def ev(self, expr):
         r = self.call("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=True)
@@ -97,15 +62,15 @@ class Page:
         self.call("Input.insertText", text=text)
 
 
-def targets():
-    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json", timeout=3) as r:
-        return json.loads(r.read())
+def mado_answers():
+    with Line(timeout=3) as line:
+        line.targets()
 
 
 def mado_ready(status):
-    """Mado's DevTools port, starting Mado when it is not running."""
+    """Mado's line to Chromium, starting Mado when it is not running."""
     try:
-        targets()
+        mado_answers()
         return
     except OSError:
         pass
@@ -114,7 +79,7 @@ def mado_ready(status):
     for _ in range(60):
         time.sleep(0.5)
         try:
-            targets()
+            mado_answers()
             return
         except OSError:
             continue
@@ -122,15 +87,13 @@ def mado_ready(status):
 
 
 def studio_tab():
-    """A Studio tab of Eiga's own, so the owner's open tabs are left as they are."""
-    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=3) as r:
-        browser = json.loads(r.read())["webSocketDebuggerUrl"]
-    tid = Page(browser).call("Target.createTarget", url=STUDIO).get("targetId")
-    for _ in range(40):
-        time.sleep(0.5)
-        for t in targets():
-            if t.get("id") == tid:
-                return t
+    """A Studio tab of Eiga's own (its id), so the owner's open tabs are left as they are."""
+    with Line(timeout=30) as line:
+        tid = line.call("Target.createTarget", {"url": STUDIO}).get("targetId")
+        for _ in range(40):
+            time.sleep(0.5)
+            if any(t["targetId"] == tid for t in line.targets()):
+                return tid
     raise RuntimeError("YouTube Studio did not open")
 
 
@@ -148,7 +111,7 @@ def upload(film):
         mado_ready(st)
         st.set("Opening YouTube Studio", 0.06, force=True)
         tab = studio_tab()
-        p = Page(tab["webSocketDebuggerUrl"])
+        p = Page(tab)
         p.call("Page.bringToFront")
         subprocess.run(["wmctrl", "-x", "-a", "browser.py"], capture_output=True)
         p.wait("document.readyState=='complete'", 40, "YouTube Studio")

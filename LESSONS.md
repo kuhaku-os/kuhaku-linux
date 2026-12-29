@@ -567,3 +567,14 @@ Scroll to an answer when it has come, and give it the room.
 
 Guard: `tests/test_guard.py`, `test_working_on_code_about_clicks_is_not_clicking`;
 `uitests/test_approve_live.py`, `test_a_long_answer_is_all_in_sight_under_a_long_request`.
+
+## 48. "Only this computer" is not "only me" (2026-12)
+
+Mado's DevTools listened on 127.0.0.1. That keeps the network out, but every program and every user
+on the computer could take over every signed-in page, and so could an app in a sandbox (games from
+Steam or Flathub share the computer's network).
+
+Rule: a line that can act for the person is a pipe or a socket in their own runtime folder, never a port.
+
+Guard: `tests/test_mado_line.py`; `uitests/test_mado_live.py`,
+`test_chromium_listens_on_no_port_and_others_share_the_line`.

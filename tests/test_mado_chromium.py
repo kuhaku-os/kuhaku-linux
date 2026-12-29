@@ -1,8 +1,6 @@
 """Mado on Chromium: the DevTools frames, the profile and extension it prepares, its keys."""
 
 import json
-import os
-import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,54 +15,18 @@ except ImportError:  # no PyQt6 here
     browser_cdp = browser_engine = None  # type: ignore[assignment]
 
 
-def unmask(frame):
-    """What a server reads from one client frame: (opcode, payload)."""
-    b1, b2 = frame[0], frame[1]
-    n, at = b2 & 0x7F, 2
-    if n == 126:
-        n, at = struct.unpack("!H", frame[2:4])[0], 4
-    elif n == 127:
-        n, at = struct.unpack("!Q", frame[2:10])[0], 10
-    mask, data = frame[at : at + 4], frame[at + 4 : at + 4 + n]
-    return b1 & 0x0F, bytes(c ^ mask[i % 4] for i, c in enumerate(data))
-
-
-@unittest.skipIf(browser_cdp is None, "PyQt6 missing")
-class Frames(unittest.TestCase):
-    def test_client_frames_are_masked_and_whole(self):
-        for size in (5, 125, 126, 5000, 70000):
-            data = os.urandom(size)
-            f = browser_cdp.frame(data)
-            self.assertTrue(f[1] & 0x80, "clients must mask")
-            self.assertEqual(unmask(f), (0x1, data))
-
-    def test_reader_joins_fragments_and_passes_pings(self):
-        # Server frames are not masked: a ping, then one message in two fragments.
-        stream = bytes([0x89, 2]) + b"hi" + bytes([0x01, 3]) + b"abc" + bytes([0x80, 3]) + b"def"
-        chunks = [stream[i : i + 3] for i in range(0, len(stream), 3)]
-        r = browser_cdp.Reader(lambda _n: chunks.pop(0) if chunks else b"")
-        self.assertEqual(r.message(), (0x9, b"hi"))
-        self.assertEqual(r.message(), (0x1, b"abcdef"))
-        with self.assertRaises(ConnectionError):
-            r.message()
-
-
 @unittest.skipIf(browser_cdp is None, "PyQt6 missing")
 class LineEnds(unittest.TestCase):
     """LESSONS.md 17: how the line to Chromium ended is kept, and a cut line is not a crash."""
 
-    def ended(self, stream):
+    def ended(self, recv):
         cdp = browser_cdp.Cdp()
-        chunks = [stream] if stream else []
-        cdp._read(browser_cdp.Reader(lambda _n: chunks.pop(0) if chunks else b""))
+        cdp._read(recv)
         return cdp.why
 
     def test_the_reason_the_line_ended_is_kept(self):
-        self.assertEqual(
-            self.ended(bytes([0x88, 6]) + struct.pack("!H", 1001) + b"away"), "Chromium closed the line (1001: away)"
-        )
-        self.assertEqual(self.ended(bytes([0x88, 0])), "Chromium closed the line (no code)")
-        self.assertIn("without a close frame", self.ended(b""))
+        self.assertEqual(self.ended(lambda _n: b""), "the line ended")
+        self.assertIn("the line broke (gone)", self.ended(mock.Mock(side_effect=OSError("gone"))))
 
     def test_a_cut_line_with_chromium_running_is_taken_over_not_healed(self):
         import browser
@@ -160,10 +122,10 @@ AVfhf7f/
         self.assertEqual(rule["condition"]["domainType"], "thirdParty")
         self.assertEqual((e / "h264.js").read_text(), "// h264")
 
-    def test_flags_open_the_port_to_this_computer_only(self):
+    def test_flags_open_no_port(self):
         f = browser_engine.flags(1000, 800, 0, -35)
-        self.assertIn("--remote-debugging-address=127.0.0.1", f)
-        self.assertIn(f"--remote-debugging-port={browser_engine.PORT}", f)
+        self.assertIn("--remote-debugging-pipe", f)
+        self.assertFalse(any(x.startswith("--remote-debugging-port") for x in f))
         self.assertIn("--class=browser.py", f)
         self.assertIn(f"--load-extension={browser_engine.EXTENSION}", f)
         self.assertFalse(any(x.startswith("--enable-automation") for x in f))

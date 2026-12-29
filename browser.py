@@ -47,10 +47,11 @@ from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication
 
 import browser_engine
+import browser_line
 import browser_notes
 import browser_x
 import kuhaku_log
-from browser_cdp import Cdp, browser_socket_url
+from browser_cdp import Cdp
 from browser_web import (
     BLOCKED,
     BRIDGE_SCRIPT,
@@ -281,12 +282,11 @@ class Browser:
             fall_back()
             return
         try:
-            url = browser_socket_url(browser_engine.PORT, timeout=0.5)
-            self.cdp.connect_to(url)
+            self.cdp.connect_to()
         except Exception:
             if time.monotonic() - self.started > 30:
                 self.connect_timer.stop()
-                report("Chromium's DevTools port never answered")
+                report("Chromium's line never answered")
                 if self.proc.poll() is None:
                     self.proc.kill()
                 fall_back()
@@ -424,9 +424,10 @@ class Browser:
         settle()
 
     def engine_answers(self):
-        """Chromium's DevTools port still answers (blocking, at most a second)."""
+        """Chromium still answers on its line (blocking, at most a second)."""
         try:
-            browser_socket_url(browser_engine.PORT, timeout=1)
+            with browser_line.Line(timeout=1) as line:
+                line.targets()
             return True
         except OSError:
             return False  # not there, or not answering: a crash for heal()

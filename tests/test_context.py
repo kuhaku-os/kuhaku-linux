@@ -44,7 +44,7 @@ class Context(unittest.TestCase):
                 self.assertNotIn(str(pic), other)  # a picture of another app is never offered
 
     def test_mado_page_is_none_without_mado(self):
-        self.assertIsNone(ctx.mado_page(port=9))
+        self.assertIsNone(ctx.mado_page("/nonexistent/mado"))
 
 
 if __name__ == "__main__":

@@ -169,6 +169,21 @@ class Live(unittest.TestCase):
         self.assertEqual(m.engine_pid(), engine)
 
     # --- private tabs -------------------------------------------------------
+    def test_chromium_listens_on_no_port_and_others_share_the_line(self):
+        m = self.start()
+        self.assertTrue(m.ready())
+        engine = m.engine_pid()
+        listening = subprocess.run(["ss", "-ltnpH"], capture_output=True, text=True).stdout
+        self.assertNotIn(f"pid={engine},", listening)
+        title = m.cdp(
+            "Runtime.evaluate",
+            {"expression": "document.title", "returnByValue": True},
+            target_type="page",
+            url_part="two.html",
+        )
+        self.assertEqual(title["result"]["value"], "two")
+        self.assertEqual(m.urls(), m.pages, "Mado did not notice the visitor")
+
     def test_private_tabs_come_and_go_without_touching_the_others(self):
         m = self.start()
         self.wait_urls(m, m.pages)

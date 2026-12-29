@@ -37,7 +37,6 @@ import re
 import shlex
 import subprocess
 import sys
-import urllib.request
 from collections.abc import Iterator
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -115,8 +114,10 @@ MAILERS = {"mail", "mailx", "s-nail", "sendmail", "mutt", "neomutt", "msmtp", "s
 MAIL_CODE = re.compile(r"\b(python[\d.]*|node|perl|ruby)\b.*\b(smtplib|nodemailer|Net::SMTP)\b|\bsmtps?://", re.S)
 MAIL_SERVER = re.compile(r"mail|outlook|office|microsoft", re.I)
 MAIL_SENDS = re.compile(r"(^|[_-])(send|reply|forward)([_-]|$)|^(send|reply|forward)", re.I)
-# Driving Mado through its DevTools port, and doing something with it.
-DRIVES = re.compile(r"\b9222\b|KUHAKU_MADO_PORT|browser_cdp|DevToolsActivePort|connect_?over_?cdp", re.I)
+# Driving Mado through its line to Chromium (a port, before 0.7.2), and doing something with it.
+DRIVES = re.compile(
+    r"\b9222\b|kuhaku-mado-line|KUHAKU_MADO_LINE|browser_line|browser_cdp|DevToolsActivePort|connect_?over_?cdp", re.I
+)
 ACTS = re.compile(r"Input\.|Runtime\.|\.(click|submit|press|type|fill|evaluate|dispatchEvent)\s*\(", re.I)
 # Pressing the screen's own keys and mouse. xdotool that only looks (getactivewindow, search) is free, and
 # so is code that only names XTest.
@@ -426,11 +427,12 @@ def check_delete(words: list[str], cwd: str | Path) -> None:
 
 def mado_pages() -> list[dict[str, Any]]:
     """The pages open in Mado (none when it is closed)."""
-    port = os.environ.get("KUHAKU_MADO_PORT") or "9222"
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1) as r:
-            return [t for t in json.loads(r.read()) if t.get("type") == "page"]
-    except (OSError, ValueError):
+        import browser_line
+
+        with browser_line.Line(timeout=1) as line:
+            return [t for t in line.targets() if t.get("type") == "page"]
+    except (OSError, ValueError, RuntimeError):
         return []
 
 

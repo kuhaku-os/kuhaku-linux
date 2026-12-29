@@ -46,9 +46,9 @@ CHROME_HEIGHT = 52
 # The Core M-5Y31 decodes H.264 in hardware (VA-API) but not VP9 or AV1. Chromium is told
 # to use the video chip, and YouTube is asked for H.264 so playback stays cool and smooth.
 # One renderer per site keeps memory down on this 8 GB machine.
-# Claude can drive Mado (read pages, click, type) through Chromium's DevTools port, open only
-# to this computer. KUHAKU_MADO_DEBUG=0 turns it off.
-if os.environ.get("KUHAKU_MADO_DEBUG", "1") != "0":
+# No DevTools port: it would answer every program on this computer. KUHAKU_MADO_DEBUG=1 opens it
+# for a developer's own look.
+if os.environ.get("KUHAKU_MADO_DEBUG") == "1":
     os.environ.setdefault("QTWEBENGINE_REMOTE_DEBUGGING", "127.0.0.1:9222")
 DEBUG_PORT = os.environ.get("QTWEBENGINE_REMOTE_DEBUGGING", "")
 os.environ.setdefault(

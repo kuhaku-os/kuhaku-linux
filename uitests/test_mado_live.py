@@ -138,6 +138,53 @@ class Live(unittest.TestCase):
         time.sleep(0.5)
         self.assertFalse(m.state()["resting"])
 
+    # --- windows Mado did not ask for ----------------------------------------
+    def page(self, m, name):
+        f = m.home / f"{name}.html"
+        f.write_text(f"<title>{name}</title>{name}")
+        return f.as_uri()
+
+    def test_a_notification_clicked_while_mado_is_closed_opens_in_mado(self):
+        m = self.start(args=("--warm",))
+        self.assertTrue(wait_for(lambda: m.state()["ready"] and m.state()["resting"], 30))
+        news = self.page(m, "news")
+        m.window_from_chromium(news)
+        self.wait_urls(m, [*m.pages, news])
+        self.assertTrue(wait_for(lambda: m.on_screen() == ["browser.py.browser.py", "mado-bar.Mado-bar"], 5))
+        self.assertFalse(m.state()["resting"])
+
+    def test_closed_while_its_tabs_come_back_leaves_no_window(self):
+        m = self.start(args=("--warm",))
+        self.assertTrue(wait_for(lambda: m.state()["ready"] and m.state()["resting"], 30))
+        for wait in (0.3, 0.6, 1.0):
+            m.run().wait(10)
+            time.sleep(wait)
+            m.do("quit")
+            time.sleep(1.5)
+            wait_for(lambda: not m.on_screen(), 5)
+            self.assertEqual((m.on_screen(), m.state()["resting"]), ([], True), f"closed after {wait} s")
+            self.assertEqual(m.saved(), m.pages)
+
+    def test_the_bar_is_never_on_screen_without_its_page(self):
+        m = self.start()
+        self.wait_urls(m, m.pages)
+        both = ["browser.py.browser.py", "mado-bar.Mado-bar"]
+        self.assertTrue(wait_for(lambda: m.on_screen() == both, 10))
+        time.sleep(0.5)
+        # The page goes alone, in a way Mado did not ask for; then it comes back.
+        win = m.state()["windows"]["normal"]
+        m.window("unmap", win)
+        self.assertTrue(wait_for(lambda: m.on_screen() == [], 5), m.on_screen())
+        m.window("map", win)
+        self.assertTrue(wait_for(lambda: m.on_screen() == both, 5), m.on_screen())
+        # Behind the home screen and back, as always.
+        subprocess.run(["wmctrl", "-k", "on"], env=m.env, check=True)
+        self.assertTrue(wait_for(lambda: m.on_screen() == [], 5), m.on_screen())
+        time.sleep(4)  # nothing brings the bar back over the home screen
+        self.assertEqual(m.on_screen(), [])
+        m.run().wait(10)
+        self.assertTrue(wait_for(lambda: m.on_screen() == both, 5), m.on_screen())
+
     # --- memory saver -------------------------------------------------------
     def test_a_tab_that_slept_keeps_its_place(self):
         m = self.start()

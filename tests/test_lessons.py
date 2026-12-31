@@ -92,7 +92,10 @@ class MadoBar(unittest.TestCase):
         src = (ROOT / "browser.py").read_text()
         body = src.split("def find_windows", 1)[1].split("\n    def ", 1)[0]
         self.assertIn("not self.bar.isVisible()", body)
-        self.assertIn("self.follow(w)", body)
+        self.assertIn("self.agree_soon()", body)
+        agree = src.split("def agree(", 1)[1].split("\n    def ", 1)[0]
+        self.assertIn("self.follow(w)", agree)
+        self.assertIn("self.bar.hide()", agree)  # lesson 50: nor is a bar ever left without its page
 
 
 class HelpersOutliveTheTurn(unittest.TestCase):

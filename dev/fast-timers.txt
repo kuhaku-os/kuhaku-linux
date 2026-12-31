@@ -56,3 +56,4 @@ kuhaku_dots.py: self.timer = GLib.timeout_add(83, self.tick)  # animation frames
 kami_window.py: self.told = GLib.timeout_add(400, self.look_again)  # one-shot after a file event: several changes, one look
 kuhaku-approve.py: GLib.timeout_add(150, self.grab)  # once, when the question comes up
 kuhaku-approve.py: GLib.timeout_add(60, lambda: self.scroll.get_vadjustment().set_value(line.get_allocation().y) and False)  # one-shot: a new line is laid out before it is brought into view
+browser.py: self.agree_timer.start(300)  # one-shot, after an X event says a window came or went

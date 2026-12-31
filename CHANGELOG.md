@@ -7,6 +7,7 @@ number lives in `VERSION`, and each release is a git tag (`v0.3.0`).
 
 Eiga (映画), the film app, is in this repository but not in the package until it is released.
 
+- **Mado never leaves half of itself behind.** A site's notification clicked while Mado is closed opens in Mado, not in a bare Chromium window. Closing Mado while its tabs are still coming back closes all of it, and its bar is never on the screen without its page.
 - **Earlier answers while you wait.** While Claude works, the button beside the + opens this tab's conversation, or all your answers in a new tab. Read any of them; the work goes on.
 - **Mado's control line is private.** Chromium's remote control was an open port on this computer, which any program, any other user and any sandboxed app could use to act in your signed-in pages. It is now a private line only you can open.
 - **Your apps in your order.** Swipe up with three fingers, hold a card and move it where you want it (or Shift+Left and Shift+Right). The sideways swipe follows the same order; the home screen always stays first.

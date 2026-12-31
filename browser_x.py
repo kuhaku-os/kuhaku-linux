@@ -190,6 +190,10 @@ class Display:
     def fullscreen(self, win):
         return self.atom("_NET_WM_STATE_FULLSCREEN") in self.states(win)
 
+    def shown(self, win):
+        """On the screen as the window manager has it: not minimised, not withdrawn, not gone."""
+        return self.longs(win, "WM_STATE")[:1] == [1]
+
     def height(self, win):
         """The window's real height on screen (Chromium's own outerHeight can be off)."""
         root, x, y = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()

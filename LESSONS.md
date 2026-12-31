@@ -590,3 +590,17 @@ at once; otherwise say plainly that a restart is needed. The line also keeps its
 
 Guard: `tests/test_lessons.py`, `AnInstalledPageIsShown`; `uitests/test_home_ui.py`,
 `test_all_answers_from_a_new_tab_while_claude_works`.
+
+## 50. Two windows that move as one can part (2026-12)
+
+Mado is Chromium's window and Mado's bar. A click on a site's notification while Mado was closed made
+Chromium open a window by itself, and a resting Mado took no notice: bare Chromium, no Mado around it.
+Mado closed while its tabs were still coming back forgot them, and their window stayed. A bar whose page
+had gone had nothing that hid it: it could lie over the home screen, with nothing to close it by.
+
+Rule: a window that comes unasked is taken in or closed, also while resting; what was asked for before a
+close is closed when it arrives, and no late timer opens it again. What belongs together is checked against the screen itself, not against
+what the program believes, and is shown together or not at all.
+
+Guard: `uitests/test_mado_live.py`, `test_a_notification_clicked_while_mado_is_closed_opens_in_mado`,
+`test_closed_while_its_tabs_come_back_leaves_no_window`, `test_the_bar_is_never_on_screen_without_its_page`.

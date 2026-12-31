@@ -14,6 +14,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -32,7 +33,8 @@ SLEEPER = {
         }
     ),
     "sw.js": "self.sleep = async (url) => { const t = await chrome.tabs.query({}); "
-    "const tab = t.find((x) => x.url === url); await chrome.tabs.discard(tab.id); return tab.id; };",
+    "const tab = t.find((x) => x.url === url); await chrome.tabs.discard(tab.id); return tab.id; }; "
+    "self.pop = async (url) => (await chrome.windows.create({url})).id;",
 }
 
 
@@ -214,6 +216,36 @@ class Mado:
             return got if "exceptionDetails" not in got else None
 
         return wait_for(once, 10, every=0.5)
+
+    def window_from_chromium(self, url):
+        """Chromium opens a whole window by itself, as a click on a site's notification makes it do."""
+
+        def once():
+            got = self.cdp(
+                "Runtime.evaluate",
+                {"expression": f"pop({json.dumps(url)})", "awaitPromise": True},
+                target_type="service_worker",
+                url_part="sw.js",
+            )
+            return got if "exceptionDetails" not in got else None
+
+        return wait_for(once, 10, every=0.5)
+
+    def window(self, what, xid):
+        """Another program maps or unmaps a window on the hidden screen."""
+        code = f"import browser_x; d = browser_x.Display(); d.{what}({int(xid)}); browser_x.X.XSync(d.dpy, 0)"
+        subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, check=True)
+
+    def on_screen(self):
+        """The names (class) of the windows that can be seen now, as the X server has them."""
+        out = subprocess.run(["wmctrl", "-lx"], env=self.env, capture_output=True, text=True).stdout
+        seen = []
+        for line in out.splitlines():
+            xid, _desk, name = line.split(None, 3)[:3]
+            info = subprocess.run(["xwininfo", "-id", xid], env=self.env, capture_output=True, text=True).stdout
+            if "IsViewable" in info:
+                seen.append(name)
+        return sorted(seen)
 
     def engine_pid(self):
         return self.state()["engine"]

@@ -231,6 +231,17 @@ class Live(unittest.TestCase):
         self.assertEqual(title["result"]["value"], "two")
         self.assertEqual(m.urls(), m.pages, "Mado did not notice the visitor")
 
+    def test_pages_are_not_told_a_robot_drives_mado(self):
+        m = self.start(("one",))
+        self.assertTrue(m.ready())
+        said = m.cdp(
+            "Runtime.evaluate",
+            {"expression": "navigator.webdriver", "returnByValue": True},
+            target_type="page",
+            url_part="one.html",
+        )
+        self.assertIs(said["result"]["value"], False)
+
     def test_private_tabs_come_and_go_without_touching_the_others(self):
         m = self.start()
         self.wait_urls(m, m.pages)

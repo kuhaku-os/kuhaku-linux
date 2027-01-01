@@ -604,3 +604,13 @@ what the program believes, and is shown together or not at all.
 
 Guard: `uitests/test_mado_live.py`, `test_a_notification_clicked_while_mado_is_closed_opens_in_mado`,
 `test_closed_while_its_tabs_come_back_leaves_no_window`, `test_the_bar_is_never_on_screen_without_its_page`.
+
+## 51. A new way to drive Chromium changes what pages are told (2026-12)
+
+Mado's line to Chromium became a pipe instead of a port. With a pipe Chromium sets `navigator.webdriver`
+on every page: "a program drives this browser". ChatGPT's human check then asked again and again.
+
+Rule: after a change to how Chromium is started, look at what a page sees of it, not only at whether Mado works.
+
+Guard: `uitests/test_mado_live.py`, `test_pages_are_not_told_a_robot_drives_mado`;
+`tests/test_mado_chromium.py`, `test_flags_open_no_port`.

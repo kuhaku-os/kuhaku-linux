@@ -129,6 +129,7 @@ AVfhf7f/
         self.assertIn("--class=browser.py", f)
         self.assertIn(f"--load-extension={browser_engine.EXTENSION}", f)
         self.assertFalse(any(x.startswith("--enable-automation") for x in f))
+        self.assertIn("--disable-blink-features=AutomationControlled", f)
 
 
 class Keys(unittest.TestCase):

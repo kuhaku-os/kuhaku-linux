@@ -317,6 +317,9 @@ def flags(width, height, x, y):
     return [
         f"--user-data-dir={PROFILE}",
         PIPE,
+        # With the pipe Chromium tells every page that a program drives it (navigator.webdriver),
+        # and human checks then never let the person through. A person drives Mado.
+        "--disable-blink-features=AutomationControlled",
         "--no-first-run",
         "--no-default-browser-check",
         "--hide-crash-restore-bubble",

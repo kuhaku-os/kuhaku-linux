@@ -28,11 +28,9 @@ from kuhaku_system import (
     FINGER_ORDER,
     battery_details,
     bluetooth_state,
-    daily_tokens,
     launch_app,
     list_apps,
     notices,
-    plan_limits,
     run,
     spawn,
     vpn_list,
@@ -165,9 +163,6 @@ class Panels(Home):
         write_power("charge", 100 if care == "full" else 80)
         write_power("full_once", 1 if care == "once" else 0)
         return battery_details()
-
-    def _calendar(self, _msg):
-        return {"days": daily_tokens(), "limits": plan_limits()}
 
     def _cal_events(self, msg):
         import calendars
@@ -323,7 +318,6 @@ PANEL = {
     "battery": Panels._battery,
     "power-profile": Panels._power_profile,
     "charge": Panels._charge,
-    "calendar": Panels._calendar,
     "cal-events": Panels._cal_events,
     "cal-add": Panels._cal_add,
     "cal-remove": Panels._cal_remove,

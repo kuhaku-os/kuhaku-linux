@@ -1,5 +1,5 @@
 """kuhaku_system.py: the readers of nmcli, bluetoothctl, xrandr, upower, xfconf-query and timedatectl,
-with every command's output mocked, and the pure helpers (describe, short, note_limits, daily_tokens)."""
+with every command's output mocked, and the pure helpers (describe, short, note_limits)."""
 
 import json
 import tempfile
@@ -624,56 +624,6 @@ class Limits(TempDirCase):
         self.assertIsNone(ks.note_limits(None))
         self.assertIsNone(ks.note_limits({"unifiedWindows": {}}))
         self.assertIsNone(ks.plan_limits())
-
-
-class Tokens(TempDirCase):
-    def test_daily_tokens(self):
-        proj = self.tmp / "projects/p"
-        proj.mkdir(parents=True)
-
-        def line(mid, rid, ts, out, inp, created, read):
-            return json.dumps(
-                {
-                    "type": "assistant",
-                    "timestamp": ts,
-                    "requestId": rid,
-                    "message": {
-                        "id": mid,
-                        "usage": {
-                            "output_tokens": out,
-                            "input_tokens": inp,
-                            "cache_creation_input_tokens": created,
-                            "cache_read_input_tokens": read,
-                        },
-                    },
-                }
-            )
-
-        (proj / "a.jsonl").write_text(
-            "\n".join(
-                [
-                    line("m1", "r1", "2026-11-10T12:00:00Z", 10, 5, 1, 100),
-                    line("m1", "r1", "2026-11-10T12:00:00Z", 10, 5, 1, 100),  # the same reply twice: once
-                    line("m2", "r2", "2026-11-10T13:00:00Z", 20, 0, 0, 0),
-                    '{"type": "assistant", "usage": "broken"',
-                    '{"type": "user", "message": {"content": "hi"}}',
-                ]
-            )
-        )
-        (proj / "b.jsonl").write_text(
-            line("m1", "r1", "2026-11-10T12:00:00Z", 10, 5, 1, 100)
-            + "\n"
-            + line("m3", "r3", "2026-11-11T12:00:00Z", 1, 1, 1, 1)
-        )
-        with (
-            mock.patch.object(ks.accounts, "config_dir", return_value=self.tmp),
-            mock.patch.dict(ks._token_cache, clear=True),
-        ):
-            days = ks.daily_tokens()
-        day1 = datetime.fromisoformat("2026-11-10T12:00:00+00:00").astimezone().strftime("%Y-%m-%d")
-        day3 = datetime.fromisoformat("2026-11-11T12:00:00+00:00").astimezone().strftime("%Y-%m-%d")
-        self.assertEqual(days[day1], {"written": 30, "fresh": 6, "cached": 100, "replies": 2})
-        self.assertEqual(days[day3], {"written": 1, "fresh": 2, "cached": 1, "replies": 1})
 
 
 class LoadJson(TempDirCase):

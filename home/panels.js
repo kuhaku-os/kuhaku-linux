@@ -1,4 +1,4 @@
-// Panels from the top bar: calendar, Claude usage, Wi-Fi, Bluetooth, battery, notifications.
+// Panels from the top bar: calendar, Wi-Fi, Bluetooth, battery, notifications.
 // Classic scripts sharing one page, loaded in order by index.html: core, tabs, panels, pages, settings, pictures.
 // ---- Panels: calendar, Wi-Fi, battery -----------------------------------
 let panel = null, panelTimer;
@@ -15,7 +15,7 @@ function openPanel(name) {
   const el = $('panel');
   el.hidden = false; el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
   clearInterval(panelTimer);
-  if (name === 'calendar') { calAdding = false; calNote = ''; calAsked = ''; native({ type: 'panel', action: 'calendar' }); cal.y = today().getFullYear(); cal.m = today().getMonth(); cal.mode = 'month'; cal.sel = today(); renderCal(); askEvents(); }
+  if (name === 'calendar') { calAdding = false; calNote = ''; calAsked = ''; cal.y = today().getFullYear(); cal.m = today().getMonth(); cal.mode = 'month'; cal.sel = today(); renderCal(); askEvents(); }
   if (name === 'light') renderLight();
   if (name === 'account') { renderAccounts(); native({ type: 'panel', action: 'usage' }); }
   if (name === 'notices') { notices = null; renderNotices(); native({ type: 'panel', action: 'notices' }); }
@@ -49,7 +49,6 @@ window.panelData = ({ action, data }) => {
   if (action === 'apps') { appList = data || []; if (page === 'apps') renderApps(); if (page === 'settings') renderSettings(); }
   if (action === 'welcome' && data) setWelcome(data);
   if (action === 'prefs' && data) { prefs = data; if (page === 'settings' && !dragging) renderSettings(); }
-  if (action === 'calendar' && data) { usage = data.days || {}; if (data.limits) limits = data.limits; if (panel === 'calendar') renderCal(); }
   if (action === 'cal-events' && data) {
     calEvents = {}; (data.events || []).forEach((e) => (calEvents[e.day] = calEvents[e.day] || []).push(e));
     calNames = data.calendars || []; if (panel === 'calendar' && !calAdding) renderCal();
@@ -202,15 +201,13 @@ function renderCal(anim) {
     let g = '<span></span>' + ['M','T','W','T','F','S','S'].map((d) => `<span class="wd">${d}</span>`).join('');
     cells.forEach((d, i) => {
       if (i % 7 === 0) g += `<span class="wk">${isoWeek(d)}</span>`;
-      const u = usage[key(d)], tot = u ? u.written + u.fresh + u.cached : 0;
-      const mark = tot ? `<i style="opacity:${Math.min(1, .3 + Math.log10(tot) / 9).toFixed(2)}"></i>` : '';
       const cls = ['day', d.getMonth() !== cal.m && 'out', i % 7 > 4 && 'we', same(d, t) && 'today', same(d, cal.sel) && 'sel', calEvents[key(d)] && 'ev'].filter(Boolean).join(' ');
-      g += `<span class="${cls}" data-act="cal-day" data-v="${d.getFullYear()}-${d.getMonth()}-${d.getDate()}"><b>${d.getDate()}</b>${mark}</span>`;
+      g += `<span class="${cls}" data-act="cal-day" data-v="${d.getFullYear()}-${d.getMonth()}-${d.getDate()}"><b>${d.getDate()}</b></span>`;
     });
     const s = cal.sel || t;
     body = `<div class="grid">${g}</div>
       <div class="cal-day"><div class="d">${DAYS[s.getDay()]} ${s.getDate()} ${MONTHS[s.getMonth()]}${s.getFullYear() !== t.getFullYear() ? ' ' + s.getFullYear() : ''}</div>
-      <p class="p-sub">${relative(s)} · Week ${isoWeek(s)} · Day ${dayOfYear(s)} of ${yearLen(s.getFullYear())}</p></div>` + eventsHtml(s) + usageHtml(s) + calendarsHtml();
+      <p class="p-sub">${relative(s)} · Week ${isoWeek(s)} · Day ${dayOfYear(s)} of ${yearLen(s.getFullYear())}</p></div>` + eventsHtml(s) + calendarsHtml();
   } else {
     body = '<div class="years">' + MONTHS.map((name, m) => {
       const cells = monthCells(cal.y, m).slice(0, (new Date(cal.y, m, 1).getDay() + 6) % 7 + new Date(cal.y, m + 1, 0).getDate());
@@ -222,30 +219,8 @@ function renderCal(anim) {
   $('panel').innerHTML = head + `<div class="cal-body ${anim || ''}">${body}</div>`;
 }
 
-// Claude usage in the calendar: tokens on the chosen day, plan limits now.
-let usage = {};
+// A day as the calendar's lists name it.
 const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-function resets(iso) {
-  if (!iso) return '';
-  const t = new Date(iso), mins = Math.round((t - new Date()) / 6e4);
-  if (mins < 1) return 'resets now';
-  if (mins < 60 * 20) return `resets in ${mins >= 60 ? Math.floor(mins / 60) + ' h ' : ''}${mins % 60} min`;
-  return 'resets ' + DAYS[t.getDay()].slice(0, 3) + ' ' + t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-}
-function usageHtml(day) {
-  const u = usage[key(day)];
-  let h = '';
-  if (u) {
-    const total = u.written + u.fresh + u.cached;
-    h += `<div class="p-label"><span>Claude that day</span><span style="text-transform:none;letter-spacing:.01em">${fmt(total)} tokens</span></div><div class="p-rows">` +
-      [['Written by Claude', fmt(u.written)], ['Read, new', fmt(u.fresh)], ['Read again from cache', fmt(u.cached)], ['Replies', u.replies]]
-        .map(([k, v]) => `<div class="p-row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('') + '</div>';
-  }
-  const meters = useMeters(limits);
-  if (meters) h += `<div class="p-label"><span>Plan limits</span></div>` + meters;
-  return h;
-}
-
 // Wi-Fi
 const wifi = { data: null, open: null, busy: null, note: {}, toggling: false, scanning: false, tab: 'wifi' };
 // The Wi-Fi sign (three bars, lit with the signal) and the lock, at 16 in one ink.

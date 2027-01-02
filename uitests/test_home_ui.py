@@ -611,9 +611,17 @@ class AccountMark(PageCase):
         self.page.js("document.getElementById('acctBtn').dispatchEvent(new MouseEvent('mouseenter')); return true;")
         self.page.wait(400)
         peek = self.page.js("const p = document.getElementById('acctPeek'); return p.hidden ? '' : p.textContent;")
-        self.assertIn("This session · 37%", peek)
-        self.assertIn("This week · 88%", peek)
+        self.assertIn("Session", peek)
+        self.assertIn("88%", peek)
         self.assertIn({"type": "panel", "action": "usage"}, self.page.messages)
+        # Every window of the plan stays on one line, the longest name with the longest time too.
+        long = {"week": {"percent": 100, "resets": None}, "sonnet": {"percent": 100, "resets": "2026-11-14T12:59:00Z"}}
+        rows[0]["usage"] = long
+        self.page.js(f"setAccount({json.dumps(dict(rows[0], many=True, list=rows))}); return true;")
+        fits = "const w = [...document.querySelectorAll('#acctPeek .usew')]; return w.length === 2 && w.every((x) => "
+        self.assertTrue(self.page.js(fits + "x.scrollWidth <= x.clientWidth && x.offsetHeight === 18);"))
+        rows[0]["usage"] = use
+        self.page.js(f"setAccount({json.dumps(dict(rows[0], many=True, list=rows))}); return true;")
         self.page.click("#acctBtn")
         self.assertTrue(self.page.js("return document.getElementById('acctPeek').hidden;"))
         listed = self.page.js("return [...document.querySelectorAll('[data-acct]')].map((r) => r.textContent);")

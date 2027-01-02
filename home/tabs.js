@@ -345,15 +345,26 @@ window.setAccount = (d) => {
 };
 // How much of an account's plan is used, as its own tool last said (ai_usage.py). A window whose
 // reset time has passed is empty again, whatever was last heard.
-const USES = [['session', 'This session'], ['week', 'This week'], ['opus', 'This week, Opus'], ['sonnet', 'This week, Sonnet'], ['fable', 'This week, Fable']];
+const USES = [['session', 'Session'], ['week', 'Week'], ['opus', 'Week · Opus'], ['sonnet', 'Week · Sonnet'], ['fable', 'Week · Fable']];
 const usedNow = (w) => w.resets && new Date(w.resets) <= new Date() ? 0 : Math.round(w.percent);
+// When a window starts again, short enough never to wrap: 15:00, Sat 15:00, and from six days on 8 Jan.
+function resetAt(iso) {
+  const t = new Date(iso), now = new Date(); if (!iso || !(t > now)) return '';
+  const time = t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (same(t, now)) return 'resets ' + time;
+  return 'resets ' + (t - now < 6 * 864e5 ? DAYS[t.getDay()].slice(0, 3) + ' ' + time : `${t.getDate()} ${MONTHS[t.getMonth()].slice(0, 3)}`);
+}
 function useLine(u) {
   return [['session', 'Session'], ['week', 'Week']].filter(([k]) => u && u[k]).map(([k, n]) => `${n} ${usedNow(u[k])}%`).join(' · ');
 }
+// One line per window: its name, when it starts again, how much is used; a fine level under it.
+// A model's share of the week starts again with the week, so the time is said once.
 function useMeters(u) {
-  return USES.filter(([k]) => u && u[k]).map(([k, name]) => { const v = usedNow(u[k]);
-    return `<div class="limit"><div class="top"><span>${name} · ${v}%</span><span>${v || new Date(u[k].resets) > new Date() ? resets(u[k].resets) : ''}</span></div>
-       <div class="meter"><i style="width:${Math.min(100, v)}%"></i></div></div>`; }).join('');
+  let said = '';
+  return USES.filter(([k]) => u && u[k]).map(([k, name]) => {
+    const v = usedNow(u[k]), at = resetAt(u[k].resets), again = at === said ? '' : at; said = at;
+    return `<div class="use"><div class="usew"><span class="usen">${name}</span><span class="uset">${again}</span><span class="usev">${v}%</span></div>` +
+      `<div class="meter"><i style="width:${Math.min(100, v)}%"></i></div></div>`; }).join('');
 }
 // Resting the pointer on the switcher shows who answers and how much of that plan is used.
 const APP_OF = { mail: 'Mail', dev: 'Tsukuru', notes: 'Notes', film: 'Films' };
@@ -363,7 +374,7 @@ function drawPeek() {
   const also = (a.for || []).map((k) => APP_OF[k]).filter(Boolean);
   $('acctPeek').innerHTML = `<div class="peekn">${escT(a.label)}</div>${a.who ? `<div class="peekw">${escT(a.who)}</div>` : ''}` +
     (useMeters(a.usage) || `<div class="peekw">${a.tells ? 'Its use shows here once it has answered.' : 'It does not say how much is used.'}</div>`) +
-    (also.length ? `<div class="peekw">Also answers in ${also.join(', ')}.</div>` : '');
+    (also.length ? `<div class="peekw last">Also answers in ${also.join(', ')}.</div>` : '');
 }
 function hidePeek() { clearTimeout(peekTimer); $('acctPeek').hidden = true; }
 $('acctBtn').addEventListener('mouseenter', () => {
@@ -382,7 +393,7 @@ $('acctBtn').addEventListener('click', hidePeek);
 function useRow(u) {
   const words = useLine(u); if (!words) return '';
   const top = ['session', 'week'].filter((k) => u[k]).sort((x, y) => usedNow(u[y]) - usedNow(u[x]))[0], v = usedNow(u[top]);
-  return `<div class="aiuse"><div class="auw"><span>${words}</span><span>${v >= 80 ? resets(u[top].resets) : ''}</span></div><div class="meter"><i style="width:${Math.min(100, v)}%"></i></div></div>`;
+  return `<div class="aiuse"><div class="auw"><span>${words}</span><span>${v >= 80 ? resetAt(u[top].resets) : ''}</span></div><div class="meter"><i style="width:${Math.min(100, v)}%"></i></div></div>`;
 }
 function renderAccounts() {
   const rows = (accts.list || []).map((a) => {

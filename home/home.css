@@ -15,14 +15,21 @@ body { background:var(--bg); color:var(--fg); font-family:'Inter Variable','Inte
 .stat.acct { display:flex; align-items:center; gap:8px; }
 #acctMark { display:flex; gap:6px; }
 /* Resting on it: who answers and how much of the plan is used. */
-.whocard { position:fixed; top:44px; width:280px; padding:18px 22px 20px; z-index:6; background:var(--bg); border-radius:18px;
+.whocard { position:fixed; top:44px; width:300px; padding:20px 24px 24px; z-index:6; background:var(--bg); border-radius:18px;
         box-shadow:0 0 0 1px var(--faint), 0 18px 48px rgba(0,0,0,.10); font-weight:300; animation:drop .3s cubic-bezier(.2,.7,.2,1) both; pointer-events:none; }
 body.night .whocard { background:#1b1b1b; box-shadow:0 0 0 1px var(--faint), 0 18px 48px rgba(0,0,0,.5); }
-.peekn { font-size:15px; }
-.peekw { font-size:12.5px; color:var(--muted); line-height:1.5; margin-top:4px; overflow:hidden; text-overflow:ellipsis; }
-.whocard .limit + .peekw { margin-top:14px; }
+.peekn { font-size:15px; line-height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.peekw { font-size:12.5px; line-height:18px; color:var(--muted); letter-spacing:.01em; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.peekw.last { margin-top:20px; white-space:normal; }
+/* One window of a plan: name, when it starts again, how much is used, all on one line; a fine level under it. */
+.use { margin-top:16px; }
+.peekw + .use, .peekn + .use { margin-top:22px; }
+.usew { display:flex; align-items:baseline; font-size:12.5px; line-height:18px; letter-spacing:.01em; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.uset { color:var(--muted); margin-left:auto; }
+.usev { width:46px; text-align:right; }
+.use .meter { height:2px; margin-top:7px; }
 .ais .aiuse { margin:5px 0 2px 30px; }
-.ais .auw { display:flex; justify-content:space-between; font-size:12.5px; font-weight:300; color:var(--muted); font-variant-numeric:tabular-nums; }
+.ais .auw { display:flex; justify-content:space-between; gap:16px; white-space:nowrap; font-size:12.5px; font-weight:300; color:var(--muted); font-variant-numeric:tabular-nums; }
 .ais .aiuse .meter { height:2px; margin-top:7px; }
 /* Settings: a set's mark beside its name, and the marks to choose from. */
 .st-cap .capn { display:inline-flex; align-items:center; gap:10px; }
@@ -382,12 +389,6 @@ textarea::placeholder { color:currentColor; opacity:.5; }
 .stoprow button:hover i { transform:scale(1.15); }
 .tokens { margin:-38px 0 0 23px; font-size:12px; font-weight:300; color:var(--muted); letter-spacing:.02em;
           font-variant-numeric:tabular-nums; animation:rise .35s both; }
-.day i { position:absolute; bottom:3px; left:50%; width:3px; height:3px; margin-left:-1.5px; border-radius:9px;
-         background:currentColor; }
-.limit { margin:14px 0 0; }
-.limit .top { display:flex; justify-content:space-between; font-size:14px; font-weight:300; }
-.limit .top span:last-child { color:var(--muted); font-size:12px; }
-.limit .meter { margin-top:9px; }
 .activity li:last-child { color:var(--fg); }
 /* Helpers at work: Claude's words so far, then one quiet line per helper. */
 .helpers { margin:-32px 0 0 23px; max-width:760px; animation:rise .35s cubic-bezier(.2,.7,.2,1) both; }

@@ -1,5 +1,5 @@
 """The computer, as Kūhaku's home screen sees it: battery, Wi-Fi, Bluetooth, power, trackpad,
-time, displays, apps and windows, and Claude's usage and plan limits.
+time, displays, apps and windows, and Claude's plan limits.
 
 Plain functions that read and change the system through its own tools (nmcli, bluetoothctl,
 xrandr, wmctrl) and Kūhaku's desktop.json. They never touch the window; kuhaku.py shows what they return.
@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import gi
@@ -470,60 +469,7 @@ def battery_details():
     }
 
 
-# --- Claude usage: tokens per day from Claude Code's transcripts, plan limits --
-_token_cache: dict = {}
-
-
-def daily_tokens():
-    """{"YYYY-MM-DD": {"written", "fresh", "cached", "replies"}} in local time."""
-    days: dict = {}
-    seen: set = set()
-    for f in (accounts.config_dir() / "projects").glob("**/*.jsonl"):
-        try:
-            mtime = f.stat().st_mtime
-        except OSError:
-            continue
-        cached = _token_cache.get(f)
-        if not cached or cached[0] != mtime:
-            entries = []
-            with open(f, errors="ignore") as fh:
-                for line in fh:
-                    if '"usage"' not in line or '"assistant"' not in line:
-                        continue
-                    try:
-                        e = json.loads(line)
-                        m = e["message"]
-                        u = m["usage"]
-                        day = (
-                            datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00"))
-                            .astimezone()
-                            .strftime("%Y-%m-%d")
-                        )
-                    except Exception:
-                        report()
-                        continue
-                    entries.append(
-                        (
-                            (m.get("id"), e.get("requestId")),
-                            day,
-                            u.get("output_tokens", 0),
-                            u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0),
-                            u.get("cache_read_input_tokens", 0),
-                        )
-                    )
-            cached = _token_cache[f] = (mtime, entries)
-        for key, day, written, fresh, reused in cached[1]:
-            if key in seen:
-                continue
-            seen.add(key)
-            d = days.setdefault(day, {"written": 0, "fresh": 0, "cached": 0, "replies": 0})
-            d["written"] += written
-            d["fresh"] += fresh
-            d["cached"] += reused
-            d["replies"] += 1
-    return days
-
-
+# --- Plan limits: how much of each Claude plan is used -------------------------
 LIMITS_FILE = STATE_DIR / "plan-limits.json"  # the account in use (Tsukuru reads it too)
 
 

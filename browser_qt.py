@@ -7,7 +7,7 @@ simply work. Running it again opens the URL as a tab in the window that is
 already there. The WebKit Mado lives on as browser_webkit.py (the fallback).
 
 Keys: Ctrl+L address, Ctrl+D favourite, Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab,
-Ctrl+Shift+W close every tab, Ctrl+F find, Ctrl+R reload, Alt+Left/Right back/forward, Ctrl+plus/minus zoom,
+Ctrl+Shift+W close every other tab, Ctrl+F find, Ctrl+R reload, Alt+Left/Right back/forward, Ctrl+plus/minus zoom,
 Ctrl+U the page's source.
 
 Three modes in the one window, switched on the bar:
@@ -306,7 +306,7 @@ class Browser:
             "Ctrl+D": self.toggle_favourite,
             "Ctrl+T": self.new_tab,
             "Ctrl+W": self.close_tab,
-            "Ctrl+Shift+W": self.close_all,
+            "Ctrl+Shift+W": self.close_others,
             "Ctrl+Q": self.quit,
             "Ctrl+Tab": lambda: self.step(1),
             "Ctrl+PgDown": lambda: self.step(1),
@@ -937,18 +937,11 @@ class Browser:
             self.switch(self.tabs[min(i, len(self.tabs) - 1)])
         self.push()
 
-    def close_all(self):
-        """Ctrl+Shift+W: every tab in this mode closes. Everyday tabs start again from one
-        empty tab (Mado stays open); private ones close, and are forgotten, as the last one does."""
-        if self.key() == "private":
-            for v in list(self.tabs):
+    def close_others(self):
+        """Ctrl+Shift+W: every tab in this mode closes but the one in front."""
+        for v in list(self.tabs):
+            if v is not self.current:
                 self.close_tab(v)
-            return
-        old = list(self.tabs)
-        self.new_tab()
-        for v in old:
-            self.close_tab(v)
-        self.save()
 
     def context_menu(self, view, pos):
         try:
@@ -1051,8 +1044,8 @@ class Browser:
             self.close_tab(self.tabs[i] if i is not None and 0 <= i < len(self.tabs) else None)
         elif kind == "newTab":
             self.new_tab()
-        elif kind == "closeAll":
-            self.close_all()
+        elif kind == "closeOthers":
+            self.close_others()
         elif kind == "mode":
             self.set_mode(msg.get("mode", "normal"))
         elif kind == "device":

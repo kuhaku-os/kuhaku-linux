@@ -10,7 +10,7 @@ tools are Chromium's own. Running `mado` again opens the URL as a tab in the win
 already there. Without Chromium, the Qt WebEngine Mado (browser_qt.py) is the fallback.
 
 Keys: Ctrl+L address, Ctrl+D favourite, Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab,
-Ctrl+Shift+W close every tab, Ctrl+F find, Ctrl+R reload, Alt+Left/Right back/forward,
+Ctrl+Shift+W close every other tab, Ctrl+F find, Ctrl+R reload, Alt+Left/Right back/forward,
 Ctrl+plus/minus zoom, Ctrl+U the page's source.
 
 Three modes, switched on the bar:
@@ -79,6 +79,7 @@ PANE = (HERE / "browser/comments.html").as_uri()
 SOCKET = os.environ.get("KUHAKU_MADO_SOCKET") or f"kuhaku-mado-{os.getuid()}"
 CHROME_HEIGHT = 52
 PANE_WIDTH = 360
+POPUP_TOP = 34  # the address strip of a window a page opened (a sign-in), measured the same way
 UI_TOP = 87  # Chromium's tab strip and toolbar, measured again once a page is there
 WORLD = "mado"  # the page world Mado's scripts live in, apart from the site's own scripts
 
@@ -115,7 +116,7 @@ GRABS = {
     ("n", C): "newTab",
     ("w", C): "closeTab",
     ("F4", C): "closeTab",
-    ("w", C | S): "closeAll",
+    ("w", C | S): "closeOthers",
     ("q", C): "quit",
     ("n", C | S): "private",
     ("Tab", C): "next",
@@ -169,7 +170,9 @@ class Tab:
         self.back = False
         self.forward = False
         self.world = 0  # Mado's world in the page now (its execution context)
-        self.popup = False  # a window of its own (a sign-in popup): not one of Mado's tabs
+        self.popup = False  # the page opened it as a window (a sign-in): a tab whose X window is its own
+        self.xid = 0  # that window
+        self.top = POPUP_TOP  # Chromium's own strip on it
         self.tools = False  # developer tools opened for it
         self.requests = {}  # private tabs: request id -> host, to name what was stopped
         self.born = time.monotonic()
@@ -194,6 +197,10 @@ class Browser:
         self.window_ids = {"normal": None, "private": None}  # Chromium's own window ids
         self.windows = {"normal": 0, "private": 0}  # their X windows
         self.known_xids: set[int] = set()
+        self.newborn: set[int] = set()  # windows just made, not yet known whose
+        self.loose: set[int] = set()  # Chromium's windows that are nobody's yet: covered
+        self.shown = 0  # the window in front now
+        self.settled = [0.0, 0]  # how often lately the window had to be put back in its place
         self.expect_private = 0.0  # a private window was asked for at this time
         self.bar_parent = 0
         self.fullscreen = False
@@ -251,7 +258,11 @@ class Browser:
         self.agree_timer = QTimer()  # once the windows have been still for a moment
         self.agree_timer.setSingleShot(True)
         self.agree_timer.timeout.connect(self.agree)
+        self.settle_timer = QTimer()
+        self.settle_timer.setSingleShot(True)
+        self.settle_timer.timeout.connect(self.settle)
         self.x.watch(int(self.bar.winId()))
+        self.x.watch_new()
         self.window_timer = QTimer()
         self.window_timer.timeout.connect(self.find_windows)
         self.window_timer.start(200)
@@ -485,11 +496,11 @@ class Browser:
                 self.cdp.call("Target.createBrowserContext", {"disposeOnDetach": True}, done=made_context)
                 return
             params["browserContextId"] = self.contexts["private"]
-            if not self.windows["private"] and not self.sets["private"]:
+            if not self.windows["private"] and not self.in_window("private"):
                 params["newWindow"] = True
                 self.expect_private = time.monotonic()
                 self.look_for_windows()
-        elif not self.windows["normal"] and not self.sets["normal"] and not self.window_coming:
+        elif not self.windows["normal"] and not self.in_window("normal") and not self.window_coming:
             # The first everyday tab: its window, already where Mado puts it. The tabs asked for
             # with it go into that window (Chromium does them in order).
             self.window_coming = True
@@ -515,6 +526,10 @@ class Browser:
                 self.place_tab(self.by_id[tid])
 
         self.cdp.call("Target.createTarget", params, done=made)
+
+    def in_window(self, key):
+        """The tabs in Mado's own window of this kind (not the pages with a window of their own)."""
+        return [t for t in self.sets[key] if not t.popup]
 
     def place_tab(self, tab):
         after, focus, wanted = self.placing.pop(tab.id, (None, False, ""))
@@ -563,18 +578,27 @@ class Browser:
         tab = Tab(tid, key, info.get("openerId", ""))
         tab.url, tab.title = url, info.get("title", "")
         self.by_id[tid] = tab
-        # Which window? A popup of its own (a sign-in) stays a window; Mado's own windows hold the tabs.
+        # Which window? Mado's own, one a page opened (a sign-in), or one Chromium made by itself.
         self.cdp.call("Browser.getWindowForTarget", {"targetId": tid}, done=lambda r, _e: self.window_of(tab, r))
         if tid in self.placing:
             self.place_tab(tab)
 
     def adopt_stray(self, tid, url):
-        if tid not in self.strays or not url or url == "about:blank":
+        if tid not in self.strays:
+            return
+        if not url or url == "about:blank":
+            QTimer.singleShot(5000, lambda: self.drop_stray(tid))  # its address is on the way
             return
         private = self.strays.pop(tid)
         self.adopted.add(tid)
         self.cdp.call("Target.closeTarget", {"targetId": tid})
-        self.open([url], private=private)
+        self.open([NEWTAB if url.startswith("chrome://") else url], private=private)
+
+    def drop_stray(self, tid):
+        """A window that never got an address holds nothing to keep."""
+        if self.strays.pop(tid, None) is not None:
+            self.adopted.add(tid)
+            self.cdp.call("Target.closeTarget", {"targetId": tid})
 
     def window_of(self, tab, result):
         wid = result.get("windowId")
@@ -597,13 +621,17 @@ class Browser:
                 self.place_tab(tab)
             return
         if tab.opener:
-            tab.popup = True  # window.open with a size: a sign-in popup, left as its own window
+            # window.open with a size (a sign-in): the page that opened it talks to it, so it stays
+            # the same page in its own window, and Mado shows that window as one of its tabs.
+            tab.popup = True
+            self.placing[tab.id] = (self.by_id.get(tab.opener), True, "")
+            self.place_tab(tab)
+            self.match_popups()
             return
-        # A whole new Chromium window ("open link in new window"): its page becomes a tab here.
-        url = tab.url
-        self.cdp.call("Target.closeTarget", {"targetId": tab.id})
-        if url and url != "about:blank":
-            QTimer.singleShot(300, lambda: self.create(url, tab.key, focus=True))
+        # A whole new Chromium window ("open link in new window"): its page becomes a tab here,
+        # once it says which page it is.
+        self.strays[tab.id] = tab.key == "private"
+        self.adopt_stray(tab.id, tab.url)
 
     def on_target_gone(self, tid):
         tab = self.by_id.pop(tid, None)
@@ -617,8 +645,12 @@ class Browser:
         if self.slept(tab):
             return
         tabs.remove(tab)
+        if not self.in_window(tab.key):
+            self.window_ids[tab.key] = None  # its window goes too: the next one is a new one
+        opener = self.by_id.get(tab.opener) if tab.popup else None
+        nxt = opener if opener in tabs else tabs[min(i, len(tabs) - 1)] if tabs else None
         if self.front.get(tab.key) is tab:
-            self.front[tab.key] = tabs[min(i, len(tabs) - 1)] if tabs else None
+            self.front[tab.key] = nxt
         if not tabs and tab.key == "private":
             self.forget_private()
             return
@@ -629,8 +661,8 @@ class Browser:
             return
         if tab is self.current:
             self.current = None
-            if tab.key == self.key() and tabs:
-                self.switch(tabs[min(i, len(tabs) - 1)])
+            if tab.key == self.key() and nxt:
+                self.switch(nxt)
         self.changed_tabs()
 
     def slept(self, tab):
@@ -703,6 +735,8 @@ class Browser:
             return
         self.current = tab
         self.front[tab.key] = tab
+        if self.front_window() != self.shown:
+            self.show_window()
         self.cdp.call("Target.activateTarget", {"targetId": tab.id})
         self.sync_notes(tab)
         if self.mode == "developer":
@@ -728,14 +762,13 @@ class Browser:
             self.switch(nxt)
         self.cdp.call("Target.closeTarget", {"targetId": tab.id})
 
-    def close_all(self):
-        """Ctrl+Shift+W: every tab in this mode closes. Everyday tabs start again from one
-        empty tab (Mado stays open); private ones close, and are forgotten, as the last one does."""
-        old = list(self.tabs)
-        if self.key() == "normal":
-            self.new_tab()
-        for t in old:
-            self.cdp.call("Target.closeTarget", {"targetId": t.id})
+    def close_others(self):
+        """Ctrl+Shift+W: every tab in this mode closes but the one in front."""
+        if self.current not in self.tabs:
+            return
+        for t in list(self.tabs):
+            if t is not self.current:
+                self.cdp.call("Target.closeTarget", {"targetId": t.id})
 
     def changed_tabs(self):
         self.save_timer.start(2000)
@@ -904,6 +937,8 @@ class Browser:
             self.changed(tab)
         elif method == "Page.domContentEventFired":
             tab.progress = max(tab.progress, 0.6)
+            if tab is self.current and self.mode != "developer":
+                self.measure()  # a slow page may take long to finish
             if not tab.world:
                 self.reach_world(tab)
             self.changed(tab)
@@ -1021,39 +1056,101 @@ class Browser:
     # --- windows ----------------------------------------------------------
     def find_windows(self):
         """Chromium's windows as they appear: the first holds the everyday tabs, the one asked
-        for next the private ones. Others (sign-in popups, undocked tools) are left alone."""
-        if not self.proc or self.proc.poll() is not None:
-            return
+        for next the private ones, and one a page opened is that page's tab. Others (undocked
+        tools) are left alone."""
+        if not self.proc or self.proc.poll() is not None or self.resting:
+            return  # (resting: what Chromium opens by itself stays covered, adopt_stray takes its page in)
         try:
             wins = self.x.windows_of(self.proc.pid)
         except Exception:
             report()
             return
-        ours = {w for w in self.windows.values() if w}
+        ours = self.our_windows()
         self.known_xids &= ours | set(wins)  # X gives the number of a closed window out again
+        self.loose &= set(wins)
         lost = not self.windows["normal"] and not self.window_coming and not self.expect_private
-        if lost and self.sets["normal"] and not any(t.popup for t in self.by_id.values()):
+        if lost and self.in_window("normal"):
             # The tabs' window went but tabs are left: the window they are in is Mado's now.
             self.known_xids &= ours
         for w in wins:
             if w in self.known_xids:
                 continue
             self.known_xids.add(w)
-            if not self.windows["normal"]:
+            tabbed = self.x.role(w) != "pop-up"
+            if tabbed and not self.windows["normal"]:
                 self.take_window(w, "normal")
             # A busy computer (just after logging in) can take a while to show the window.
-            elif self.expect_private and not self.windows["private"] and time.monotonic() - self.expect_private < 30:
+            elif (
+                tabbed
+                and self.expect_private
+                and not self.windows["private"]
+                and time.monotonic() - self.expect_private < 30
+            ):
                 self.expect_private = 0.0
                 self.take_window(w, "private")
+            else:
+                self.loose.add(w)
+                # Nobody's after a while (developer tools in a window of their own): shown as it is.
+                QTimer.singleShot(5000 if tabbed else 700, lambda w=w: self.let_be(w))
+        self.match_popups()
         # Looked for often only while a window is awaited; once found, now and then (LESSONS.md, 1).
         waiting = not self.windows["normal"] or (self.expect_private and time.monotonic() - self.expect_private < 30)
         self.look_for_windows(fast=bool(waiting))
         # The bar can fail to come up (a restart, the window manager missing a beat): then the
         # page shows with Chromium's toolbar half under Kūhaku's row and no address bar at all.
         # Whatever the cause, a shown window without its bar gets the bar back here.
-        w = self.windows.get(self.key())
+        w = self.front_window()
         if w and not self.fullscreen and not self.resting and not self.quitting and not self.bar.isVisible():
             self.agree_soon()
+
+    def our_windows(self):
+        """Mado's windows: of the everyday and the private tabs, and of pages with their own."""
+        popups = {t.xid for t in self.by_id.values() if t.xid}
+        return {w for w in self.windows.values() if w} | popups
+
+    def front_window(self):
+        """The X window of the tab in front."""
+        t = self.current
+        return t.xid if t and t.xid else self.windows.get(self.key()) or 0
+
+    def front_top(self):
+        t = self.current
+        return t.top if t and t.xid else self.ui_top
+
+    def meet(self, w):
+        """A new window, not on the screen yet: if it is Chromium's, it shows nothing until Mado
+        has put it in its place."""
+        if w not in self.newborn:
+            return
+        pid = self.x.pid(w)
+        if pid and self.proc and pid != self.proc.pid:
+            self.newborn.discard(w)
+            self.x.hear_names(w, False)
+        elif pid and self.x.role(w) in ("browser", "pop-up"):
+            self.newborn.discard(w)
+            self.x.hear_names(w, False)
+            self.x.cover(w)  # Chromium undoes this as it sizes the window; the veil stays
+            self.x.veil(w, True)
+
+    def let_be(self, w):
+        if w in self.loose:
+            self.loose.discard(w)
+            self.x.whole(w)
+            self.x.veil(w, False)
+
+    def match_popups(self):
+        """A window a page opened and its page are told of separately: put together here."""
+        for tab in [t for t in self.by_id.values() if t.popup and not t.xid]:
+            w = next((w for w in sorted(self.loose) if self.x.role(w) == "pop-up"), 0)
+            if not w:
+                return
+            self.loose.discard(w)
+            tab.xid = w
+            self.dress(w)
+            if tab is self.current:
+                self.show_window()
+            else:
+                self.x.unmap(w)
 
     def agree_soon(self):
         self.agree_timer.start(300)
@@ -1064,7 +1161,7 @@ class Browser:
         and a bar left alone lies over everything and cannot be closed."""
         if self.quitting or self.fullscreen:
             return
-        w = self.windows.get(self.key())
+        w = self.front_window()
         coming = self.window_coming or (self.expect_private and time.monotonic() - self.expect_private < 10)
         if coming and not w and not self.resting:
             self.agree_timer.start(1000)  # its window is on the way
@@ -1093,31 +1190,43 @@ class Browser:
     def take_window(self, w, key):
         if key == "normal":
             self.window_coming = False
+        self.dress(w)
+        self.windows[key] = w
+        if w == self.front_window():
+            self.show_window()
+        else:
+            self.x.unmap(w)
+
+    def dress(self, w):
+        """Chromium's window becomes Mado's: its name, its keys, no frame."""
         x = self.x
         x.no_decorations(w)
         x.set_class(w, "browser.py", "browser.py")
         x.watch(w)
         for (name, mods), _what in GRABS.items():
             x.grab(w, name, mods)
-        self.windows[key] = w
-        if key == self.key():
-            self.show_window(key)
-        else:
-            x.unmap(w)
 
-    def show_window(self, key):
-        w = self.windows.get(key)
+    def show_window(self):
+        """The window of the tab in front, and none of Mado's others."""
+        w = self.front_window()
         if not w:
             return
-        other = self.windows["private" if key == "normal" else "normal"]
-        if other:
-            self.x.unmap(other)
+        self.shown = w
         self.x.map(w)
         self.place()
         QTimer.singleShot(150, self.place)  # once the window manager has it again
+        QTimer.singleShot(120, lambda: self.unveil(w))  # by then it is in its place
         self.follow(w)
+        self.measure()
         # Closed in that moment: it stays closed (raise_ would open it again).
         QTimer.singleShot(200, lambda: None if self.resting else self.raise_())
+
+    def unveil(self, w):
+        """The window is in its place: it is seen now, and the one before it goes only then."""
+        self.x.veil(w, False)
+        if w == self.front_window():
+            for other in self.our_windows() - {w}:
+                QTimer.singleShot(50, lambda o=other: None if o == self.front_window() else self.x.unmap(o))
 
     def follow(self, w):
         """The bar rides on Chromium's window: transient for it, so they stack as one."""
@@ -1151,15 +1260,42 @@ class Browser:
             QTimer.singleShot(80, ride)
         self.place_bar()
 
+    def spot(self):
+        """Where the window in front belongs: Chromium's own top above the page's, under the bar."""
+        a, top = self.area(), self.front_top()
+        pane = PANE_WIDTH if self.picking and self.mode == "developer" else 0
+        return a.x(), a.y() + self.bar_h - top, a.width() - pane, a.height() - self.bar_h + top
+
+    def settle(self):
+        """Chromium or the window manager moved the window: back to its place (a few times at
+        most, so two programs never push it to and fro)."""
+        w = self.front_window()
+        if not w or self.fullscreen or self.resting or self.x.fullscreen(w) or not self.x.shown(w):
+            return
+        if self.x.place_of(w) in (None, self.spot()):
+            return
+        now = time.monotonic()
+        if now - self.settled[0] > 10:
+            self.settled = [now, 0]
+        self.settled[1] += 1
+        if self.settled[1] <= 5:
+            self.place()
+
+    def clip(self, w):
+        """Chromium's own tabs and toolbar cut off the window itself (Chromium undoes it when its
+        size changes, so it is done again on every change)."""
+        if not w or w not in self.our_windows() or self.fullscreen or self.x.fullscreen(w):
+            return
+        popup = next((t for t in self.by_id.values() if t.xid == w), None)
+        self.x.clip_top(w, popup.top if popup else self.ui_top)
+
     def place(self):
-        w = self.windows.get(self.key())
+        w = self.front_window()
         a = self.area()
         if w and not self.fullscreen:
             self.x.unmaximize(w)
-            pane = PANE_WIDTH if self.picking and self.mode == "developer" else 0
-            self.x.move_resize(
-                w, a.x(), a.y() + self.bar_h - self.ui_top, a.width() - pane, a.height() - self.bar_h + self.ui_top
-            )
+            self.x.move_resize(w, *self.spot())
+            self.clip(w)
         self.place_bar()
         if self.pane and self.pane.isVisible():
             self.pane.setGeometry(
@@ -1176,7 +1312,7 @@ class Browser:
         if not tab or not tab.session:
             return
 
-        w = self.windows.get(self.key())
+        w = self.front_window()
         if not w or self.fullscreen:
             return
 
@@ -1184,17 +1320,21 @@ class Browser:
             # The X window's real height, not Chromium's outerHeight: that one can be off by the
             # height of Kūhaku's top row, and then Chromium's toolbar shows under Mado's bar.
             outer = self.x.height(w)
-            if not isinstance(inner, (int, float)) or not outer:
+            if not isinstance(inner, (int, float)) or not outer or w != self.front_window() or self.fullscreen:
                 return
             v = outer - int(inner)
-            if 40 <= v <= 200 and v != self.ui_top:
+            if tab.xid:
+                if 0 <= v <= 200 and v != tab.top:
+                    tab.top = v
+                    self.place()
+            elif 40 <= v <= 200 and v != self.ui_top:
                 self.ui_top = v
                 self.place()
 
         self.in_page(tab, "innerHeight", done=got)
 
     def focus_page(self):
-        w = self.windows.get(self.key())
+        w = self.front_window()
         if w:
             self.x.activate(w)
 
@@ -1213,8 +1353,27 @@ class Browser:
                 if what:
                     QTimer.singleShot(0, lambda w=what: self.do(w))
             elif t == browser_x.PROPERTY_NOTIFY and ev.prop.atom == self.x.atom("_NET_WM_STATE"):
-                if ev.prop.window == self.windows.get(self.key()):
+                if ev.prop.window == self.front_window():
                     QTimer.singleShot(0, self.check_fullscreen)
+            elif t == browser_x.PROPERTY_NOTIFY and ev.prop.window == self.x.root:
+                if ev.prop.atom == self.x.atom("_NET_CLIENT_LIST"):
+                    for w in self.newborn:
+                        self.x.hear_names(w, False)  # shown, and never said it was Chromium's
+                    self.newborn.clear()
+                    self.find_windows()
+            elif t == browser_x.PROPERTY_NOTIFY and ev.prop.window in self.newborn:
+                self.meet(ev.prop.window)
+            elif t == browser_x.CREATE_NOTIFY:
+                if not ev.create.override_redirect:
+                    self.newborn.add(ev.create.window)
+                    self.x.hear_names(ev.create.window)
+                    self.meet(ev.create.window)
+            elif ev.any.window == self.x.root:
+                continue  # some other program's window moved, came or went
+            elif t in (browser_x.CONFIGURE_NOTIFY, self.x.shape_notify):
+                self.clip(ev.any.window)
+                if t == browser_x.CONFIGURE_NOTIFY and ev.any.window == self.front_window():
+                    self.settle_timer.start(60)
             elif t in (browser_x.MAP_NOTIFY, browser_x.UNMAP_NOTIFY):
                 self.agree_soon()
             elif t == browser_x.DESTROY_NOTIFY:
@@ -1226,12 +1385,13 @@ class Browser:
                         self.look_for_windows()
 
     def check_fullscreen(self):
-        w = self.windows.get(self.key())
+        w = self.front_window()
         fs = bool(w) and self.x.fullscreen(w)
         if fs == self.fullscreen:
             return
         self.fullscreen = fs
         if fs:
+            self.x.whole(w)
             self.bar.hide()
             if self.pane:
                 self.pane.hide()
@@ -1248,7 +1408,7 @@ class Browser:
             "address": self.edit_address,
             "newTab": self.new_tab,
             "closeTab": self.close_tab,
-            "closeAll": self.close_all,
+            "closeOthers": self.close_others,
             "quit": self.rest,
             "private": lambda: self.set_mode("normal" if self.mode == "private" else "private"),
             "next": lambda: self.step(1),
@@ -1296,7 +1456,7 @@ class Browser:
             "Ctrl+D": self.toggle_favourite,
             "Ctrl+T": self.new_tab,
             "Ctrl+W": self.close_tab,
-            "Ctrl+Shift+W": self.close_all,
+            "Ctrl+Shift+W": self.close_others,
             "Ctrl+Q": self.rest,
             "Ctrl+Tab": lambda: self.step(1),
             "Ctrl+PgDown": lambda: self.step(1),
@@ -1437,8 +1597,8 @@ class Browser:
             self.close_tab(self.tabs[i] if i is not None and 0 <= i < len(self.tabs) else None)
         elif kind == "newTab":
             self.new_tab()
-        elif kind == "closeAll":
-            self.close_all()
+        elif kind == "closeOthers":
+            self.close_others()
         elif kind == "mode":
             self.set_mode(msg.get("mode", "normal"))
         elif kind == "device":
@@ -1458,7 +1618,7 @@ class Browser:
                 self.bar_h = h
                 self.place()
         elif kind == "minimize":
-            w = self.windows.get(self.key())
+            w = self.front_window()
             if w:
                 self.x.iconify(w)
         elif kind == "quit":
@@ -1537,12 +1697,9 @@ class Browser:
             self.tabs = self.sets[new]
             if self.tabs:
                 f = self.front.get(new)
-                self.show_window(new)
                 self.switch(f if f in self.tabs else self.tabs[-1])
             else:
-                self.current = None
-                if self.windows[old]:
-                    self.x.unmap(self.windows[old])
+                self.current = None  # (the old window stays until the new one is there)
                 self.create(first or NEWTAB, new, focus=True)
         if mode == "developer":
             self.developer(True)
@@ -1583,7 +1740,7 @@ class Browser:
         through once, on the tab in front."""
         if tab is None or tab is not self.current:
             return
-        w = self.windows.get(self.key())
+        w = self.front_window()
         if not w:
             return
         tab.tools = not tab.tools
@@ -1660,7 +1817,7 @@ class Browser:
             self.build_pane()
         if self.pane:
             if on:
-                w = self.windows.get(self.key())
+                w = self.front_window()
                 if w:
                     self.x.set_transient(int(self.pane.winId()), w)
                 self.pane.show()
@@ -1938,7 +2095,7 @@ class Browser:
         if self.resting:
             self.come_back([])
             return
-        w = self.windows.get(self.key())
+        w = self.front_window()
         if w:
             self.x.map(w)
             self.x.activate(w)
@@ -1982,6 +2139,8 @@ class Browser:
         self.placing.clear()
         self.waking.clear()
         self.current = None
+        self.loose.clear()
+        self.shown = 0
         self.bar_parent = 0
         self.window_coming = False
         self.fullscreen = False
@@ -2036,6 +2195,8 @@ class Browser:
             "current": self.current.id if self.current else "",
             "engine": self.proc.pid if self.proc else 0,
             "windows": self.windows,
+            "front": self.front_window(),
+            "top": self.front_top(),
             "shown": self.bar.isVisible(),
             "resting": self.resting,
         }
@@ -2043,7 +2204,7 @@ class Browser:
     def save(self, closed=False):
         """closed: the user closed the last everyday tab, so nothing comes back next time
         (the list before stays in browser.json.previous)."""
-        urls = [] if closed else [t.url for t in self.sets["normal"] if not self.blank(t) and t.url]
+        urls = [] if closed else [t.url for t in self.sets["normal"] if not t.popup and not self.blank(t) and t.url]
         if not closed and not urls and not self.sets["normal"]:
             return  # Chromium went before Mado knew its tabs: keep what was saved
         STATE.parent.mkdir(parents=True, exist_ok=True)

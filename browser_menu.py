@@ -2,7 +2,7 @@
 
 A link offers its tabs and its address, an image its copy and download, a text field
 its editing, a selection its copy and a search; anywhere else back, forward, reload,
-and closing every tab (Ctrl+Shift+W).
+and closing every other tab (Ctrl+Shift+W).
 """
 
 import urllib.parse
@@ -128,7 +128,7 @@ def show(browser, view, pos: QPoint):
         m.line()
         m.item("New tab", browser.new_tab, "Ctrl+T")
         m.item("Close tab", lambda: browser.close_tab(view), "Ctrl+W")
-        m.item("Close all tabs", browser.close_all, "Ctrl+Shift+W", len(browser.tabs) > 1)
+        m.item("Close other tabs", browser.close_others, "Ctrl+Shift+W", len(browser.tabs) > 1)
         m.line()
         m.item("Page source", lambda: browser.new_tab("view-source:" + view.url().toString()), "Ctrl+U")
 

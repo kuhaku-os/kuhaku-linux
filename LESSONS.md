@@ -614,3 +614,18 @@ Rule: after a change to how Chromium is started, look at what a page sees of it,
 
 Guard: `uitests/test_mado_live.py`, `test_pages_are_not_told_a_robot_drives_mado`;
 `tests/test_mado_chromium.py`, `test_flags_open_no_port`.
+
+## 52. What must not be seen is cut off, not covered (2027-01)
+
+Mado hid Chromium's tabs and toolbar by laying its own bar over them. Whenever the two windows were a moment
+apart (a private window opening, a page slow to load, the window moved), Chromium's own face showed. A window
+a page opened itself (a sign-in) was left alone: all Chromium, no Mado. A link opened in a new window was
+closed before it had said its address, and the page was lost.
+
+Rule: what must never be seen is not on the screen at all (the window's shape leaves it out), and a new window
+shows nothing until it is in its place. A new window is heard of from X as it is made, not looked for every
+few seconds. Nothing is thrown away before it has said what it is.
+
+Guard: `uitests/test_mado_live.py`, `test_chromiums_toolbar_is_cut_off_and_its_window_stays_in_place`,
+`test_a_window_a_page_opens_is_a_tab_under_mados_bar`, `test_a_link_opened_in_a_new_window_becomes_a_tab`,
+`test_a_window_chromium_opens_while_mado_is_open_becomes_a_tab`.

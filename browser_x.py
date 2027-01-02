@@ -11,6 +11,7 @@ needs are declared here, with exact types.
 """
 
 import ctypes
+import ctypes.util
 
 from kuhaku_x11 import X, open_display  # noqa: F401  (open_display is part of this module's use)
 
@@ -36,12 +37,36 @@ X.XGetGeometry.argtypes = [
 X.XSetErrorHandler.argtypes = [vp]
 X.XSetErrorHandler.restype = vp
 
+X.XTranslateCoordinates.argtypes = [
+    vp, ul, ul, ctypes.c_int, ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ul),
+]  # fmt: skip
+
+
+class Rect(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short), ("w", ctypes.c_ushort), ("h", ctypes.c_ushort)]
+
+
+X.XDeleteProperty.argtypes = [vp, ul, ul]
+
+XEXT = ctypes.CDLL(ctypes.util.find_library("Xext") or "libXext.so.6")
+XEXT.XShapeCombineRectangles.argtypes = [
+    vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(Rect), ctypes.c_int, ctypes.c_int, ctypes.c_int,
+]  # fmt: skip
+XEXT.XShapeCombineMask.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_int, ul, ctypes.c_int]
+XEXT.XShapeGetRectangles.restype = ctypes.POINTER(Rect)
+XEXT.XShapeGetRectangles.argtypes = [vp, ul, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+XEXT.XShapeSelectInput.argtypes = [vp, ul, ul]
+XEXT.XShapeQueryExtension.argtypes = [vp, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+
 XA_ATOM, XA_CARDINAL, XA_WINDOW, XA_STRING = 4, 6, 33, 31
 PROP_REPLACE = 0
+CREATE_NOTIFY = 16
 KEY_PRESS, KEY_RELEASE, DESTROY_NOTIFY, UNMAP_NOTIFY, MAP_NOTIFY = 2, 3, 17, 18, 19
 CONFIGURE_NOTIFY, PROPERTY_NOTIFY, CLIENT_MESSAGE = 22, 28, 33
 KEY_PRESS_MASK = 1 << 0
 STRUCTURE_NOTIFY_MASK = 1 << 17
+SUBSTRUCTURE_NOTIFY_MASK = 1 << 19
 PROPERTY_CHANGE_MASK = 1 << 22
 SHIFT, LOCK, CONTROL, MOD1, MOD2, MOD4 = 1, 2, 4, 8, 16, 64  # Mod1 is Alt, Mod2 NumLock, Mod4 Super
 GRAB_ASYNC = 1
@@ -97,6 +122,23 @@ class ClientEvent(ctypes.Structure):
     ]
 
 
+class CreateEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ul),
+        ("send_event", ctypes.c_int),
+        ("display", vp),
+        ("parent", ul),
+        ("window", ul),
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("width", ctypes.c_int),
+        ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int),
+        ("override_redirect", ctypes.c_int),
+    ]
+
+
 class Event(ctypes.Union):
     _fields_ = [
         ("type", ctypes.c_int),
@@ -104,6 +146,7 @@ class Event(ctypes.Union):
         ("key", KeyEvent),
         ("prop", PropertyEvent),
         ("client", ClientEvent),
+        ("create", CreateEvent),
         ("pad", ctypes.c_long * 24),
     ]
 
@@ -129,6 +172,9 @@ class Display:
         self.root = X.XDefaultRootWindow(self.dpy)
         self.atoms = {}
         self.grabs = []
+        base, err = ctypes.c_int(), ctypes.c_int()
+        XEXT.XShapeQueryExtension(self.dpy, ctypes.byref(base), ctypes.byref(err))
+        self.shape_notify = base.value  # the event type that says a window's shape changed
 
     def atom(self, name):
         if name not in self.atoms:
@@ -202,6 +248,23 @@ class Display:
                             ctypes.byref(w), ctypes.byref(h), ctypes.byref(border), ctypes.byref(depth))  # fmt: skip
         return int(h.value) if ok else 0
 
+    def pid(self, win):
+        return (self.longs(win, "_NET_WM_PID") or [0])[0]
+
+    def role(self, win):
+        """Chromium says what a window is before it shows it: "browser" (tabs) or "pop-up"."""
+        return self.text(win, "WM_WINDOW_ROLE")
+
+    def place_of(self, win):
+        """Where the window really is on the screen: x, y, width, height (None when it is gone)."""
+        root, x, y, child = ul(), ctypes.c_int(), ctypes.c_int(), ul()
+        w, h, border, depth = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+        if not X.XGetGeometry(self.dpy, win, ctypes.byref(root), ctypes.byref(x), ctypes.byref(y),
+                              ctypes.byref(w), ctypes.byref(h), ctypes.byref(border), ctypes.byref(depth)):  # fmt: skip
+            return None
+        X.XTranslateCoordinates(self.dpy, win, self.root, 0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
+        return x.value, y.value, int(w.value), int(h.value)
+
     def workarea(self):
         """The screen less Kūhaku's top row: x, y, width, height."""
         got = self.longs(self.root, "_NET_WORKAREA")
@@ -212,6 +275,44 @@ class Display:
     # --- doing ------------------------------------------------------------
     def move_resize(self, win, x, y, w, h):
         X.XMoveResizeWindow(self.dpy, win, int(x), int(y), max(1, int(w)), max(1, int(h)))
+        self.flush()
+
+    def _shape(self, win):
+        n, order = ctypes.c_int(), ctypes.c_int()
+        got = XEXT.XShapeGetRectangles(self.dpy, win, 0, ctypes.byref(n), ctypes.byref(order))
+        if not got:
+            return []
+        out = [(r.x, r.y, r.w, r.h) for r in got[: n.value]]
+        X.XFree(got)
+        return out
+
+    def _set_shape(self, win, x, y, w, h):
+        if self._shape(win) != [(x, y, w, h)]:  # only a real change: each one is told back as an event
+            XEXT.XShapeCombineRectangles(self.dpy, win, 0, 0, 0, ctypes.byref(Rect(x, y, w, h)), 1, 0, 0)
+            self.flush()
+
+    def clip_top(self, win, top):
+        """The window without its first rows: Chromium's own tabs and toolbar are not on the
+        screen at all, whatever stands (or for a moment does not stand) over them."""
+        self._set_shape(win, 0, int(top), 32000, 32000)
+
+    def cover(self, win):
+        """The window shows nothing yet: one dot in its corner, the least a shape can be."""
+        self._set_shape(win, 0, 0, 1, 1)
+
+    def veil(self, win, on):
+        """Clear as glass (the compositor draws nothing of it), or there again."""
+        a = self.atom("_NET_WM_WINDOW_OPACITY")
+        if on:
+            none = ctypes.cast(ctypes.byref(ctypes.c_ulong(0)), ctypes.c_char_p)
+            X.XChangeProperty(self.dpy, win, a, XA_CARDINAL, 32, PROP_REPLACE, none, 1)
+        else:
+            X.XDeleteProperty(self.dpy, win, a)
+        self.flush()
+
+    def whole(self, win):
+        """All of the window again (a film on the full screen)."""
+        XEXT.XShapeCombineMask(self.dpy, win, 0, 0, 0, 0, 0)
         self.flush()
 
     def no_decorations(self, win):
@@ -282,6 +383,17 @@ class Display:
     def watch(self, win):
         """Hear about the window's state (fullscreen), size and end."""
         X.XSelectInput(self.dpy, win, PROPERTY_CHANGE_MASK | STRUCTURE_NOTIFY_MASK)
+        XEXT.XShapeSelectInput(self.dpy, win, 1)
+        self.flush()
+
+    def watch_new(self):
+        """Hear of every new window before it is shown."""
+        X.XSelectInput(self.dpy, self.root, PROPERTY_CHANGE_MASK | SUBSTRUCTURE_NOTIFY_MASK)
+        self.flush()
+
+    def hear_names(self, win, on=True):
+        """Hear a new window say whose it is and what it is (its properties), or no longer."""
+        X.XSelectInput(self.dpy, win, PROPERTY_CHANGE_MASK if on else 0)
         self.flush()
 
     # --- keys -------------------------------------------------------------

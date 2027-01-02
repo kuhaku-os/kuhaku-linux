@@ -66,7 +66,7 @@ def missing():
 class Screen:
     """A hidden X screen with a window manager on it."""
 
-    def __init__(self):
+    def __init__(self, compositor="off"):
         r, w = os.pipe()
         self.x = subprocess.Popen(
             [find_xvfb(), "-displayfd", str(w), "-screen", "0", "1600x1000x24", "-nolisten", "tcp"],
@@ -79,7 +79,7 @@ class Screen:
             self.display = ":" + f.readline().strip()
         env = dict(os.environ, DISPLAY=self.display)
         self.wm = subprocess.Popen(
-            ["xfwm4", "--compositor=off", "--sm-client-disable"],
+            ["xfwm4", f"--compositor={compositor}", "--sm-client-disable"],
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -235,6 +235,29 @@ class Mado:
         """Another program maps or unmaps a window on the hidden screen."""
         code = f"import browser_x; d = browser_x.Display(); d.{what}({int(xid)}); browser_x.X.XSync(d.dpy, 0)"
         subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, check=True)
+
+    def click(self, page, x, y, shift=False):
+        """A click on a page (the one whose address has `page` in it), with Shift or without."""
+        for kind in ("mousePressed", "mouseReleased"):
+            at = {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1, "modifiers": 8 if shift else 0}
+            self.cdp("Input.dispatchMouseEvent", at, "page", page)
+
+    def top_cut(self):
+        """Chromium's own top is cut off its window, and the page starts right under Mado's bar."""
+        s = self.state()
+        code = (
+            f"import browser_x; d = browser_x.Display(); w = {s['front']}; bar = [c for c in d.clients() "
+            "if 'mado-bar' in d.text(c, 'WM_CLASS')][0]; b = d.place_of(bar); p = d.place_of(w); "
+            f"print(d._shape(w)[0][1] == {s['top']} and p[1] + {s['top']} == b[1] + b[3])"
+        )
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True)
+        return out.stdout.strip() == "True"
+
+    def cut(self):
+        """How many rows are cut off the top of the window in front."""
+        code = f"import browser_x; print(browser_x.Display()._shape({self.state()['front']})[0][1])"
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=self.env, capture_output=True, text=True)
+        return int(out.stdout)
 
     def on_screen(self):
         """The names (class) of the windows that can be seen now, as the X server has them."""

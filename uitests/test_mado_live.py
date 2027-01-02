@@ -185,6 +185,97 @@ class Live(unittest.TestCase):
         m.run().wait(10)
         self.assertTrue(wait_for(lambda: m.on_screen() == both, 5), m.on_screen())
 
+    # --- Chromium's own face --------------------------------------------------
+    def opener(self, m):
+        """A page with a link and a button that opens a window, as a sign-in does."""
+        two = self.page(m, "two")
+        f = m.home / "opener.html"
+        f.write_text(
+            f"<title>opener</title><body style='margin:0'><a href='{two}' "
+            "style='position:absolute;left:0;top:0;width:200px;height:50px'>link</a>"
+            f"<button onclick=\"window.open('{two}?popup','x','width=500,height=400')\" "
+            "style='position:absolute;left:0;top:100px;width:200px;height:50px'>open</button>"
+        )
+        m.run(f.as_uri()).wait(10)
+        self.assertTrue(wait_for(lambda: m.urls()[-1] == f.as_uri() and m.top_cut(), 10))
+        wait_for(lambda: m.state()["normal"][-1]["title"] == "opener", 10)
+        time.sleep(0.5)
+        return f.as_uri(), two
+
+    def test_a_window_a_page_opens_is_a_tab_under_mados_bar(self):
+        m = self.start(names=("one",))
+        self.wait_urls(m, m.pages)
+        page, two = self.opener(m)
+        main = m.state()["front"]
+        m.click("opener.html", 50, 120)
+        self.wait_urls(m, [m.pages[0], page, two + "?popup"])
+        self.assertTrue(wait_for(lambda: m.state()["front"] != main and m.top_cut(), 10), m.state())
+        both = ["browser.py.browser.py", "mado-bar.Mado-bar"]
+        self.assertTrue(wait_for(lambda: m.on_screen() == both, 5), m.on_screen())
+        # It still is the window the page opened: the two can talk, as a sign-in must.
+        said = m.cdp(
+            "Runtime.evaluate", {"expression": "!!window.opener", "returnByValue": True}, "page", "two.html?popup"
+        )
+        self.assertIs(said["result"]["value"], True)
+        # Closed: back to the page that opened it. It is never saved for next time.
+        m.do("closeTab")
+        self.wait_urls(m, [m.pages[0], page])
+        self.assertTrue(wait_for(lambda: m.state()["front"] == main and m.on_screen() == both and m.top_cut(), 5))
+
+    def test_a_link_opened_in_a_new_window_becomes_a_tab(self):
+        m = self.start(names=("one",))
+        self.wait_urls(m, m.pages)
+        page, two = self.opener(m)
+        m.click("opener.html", 50, 20, shift=True)
+        self.wait_urls(m, [m.pages[0], page, two])
+        self.assertTrue(
+            wait_for(lambda: m.on_screen() == ["browser.py.browser.py", "mado-bar.Mado-bar"], 5), m.on_screen()
+        )
+
+    def test_a_window_chromium_opens_while_mado_is_open_becomes_a_tab(self):
+        m = self.start(names=("one",))
+        self.wait_urls(m, m.pages)
+        news = self.page(m, "news")
+        self.assertTrue(m.window_from_chromium(news))
+        self.wait_urls(m, [m.pages[0], news])
+
+    def test_chromiums_toolbar_is_cut_off_and_its_window_stays_in_place(self):
+        m = self.start()
+        self.wait_urls(m, m.pages)
+        self.assertTrue(wait_for(m.top_cut, 10))
+        time.sleep(1)
+        win = m.state()["front"]
+        subprocess.run(["wmctrl", "-i", "-r", hex(win), "-e", "0,0,40,1400,900"], env=m.env, check=True)
+        time.sleep(0.3)
+        self.assertTrue(wait_for(m.top_cut, 5), "Chromium's toolbar can be seen")
+        m.do("private")
+        self.assertTrue(wait_for(lambda: m.state()["front"] not in (0, win) and m.top_cut(), 10))
+
+    def test_a_film_on_the_full_screen_is_whole(self):
+        m = self.start(names=("one",))
+        self.wait_urls(m, m.pages)
+        self.assertTrue(wait_for(m.top_cut, 10))
+        time.sleep(0.5)
+        full = {"expression": "document.documentElement.requestFullscreen(), 0", "userGesture": True}
+        m.cdp("Runtime.evaluate", full, "page", "one.html")
+        self.assertTrue(wait_for(lambda: m.on_screen() == ["browser.py.browser.py"], 10), m.on_screen())
+        time.sleep(0.5)
+        self.assertFalse(m.cut(), "the top of the film is cut off")
+        m.cdp("Runtime.evaluate", {"expression": "document.exitFullscreen(), 0"}, "page", "one.html")
+        self.assertTrue(wait_for(m.top_cut, 10))
+
+    def test_ctrl_shift_w_keeps_the_tab_in_front(self):
+        m = self.start()
+        self.wait_urls(m, m.pages)
+        wait_for(lambda: [t["title"] for t in m.state()["normal"]] == ["one", "two", "three"], 10)
+        m.do("tab2")
+        time.sleep(0.5)
+        m.do("closeOthers")
+        self.wait_urls(m, [m.pages[1]])
+        m.do("closeOthers")  # alone already: it stays
+        time.sleep(0.5)
+        self.assertEqual(m.urls(), [m.pages[1]])
+
     # --- memory saver -------------------------------------------------------
     def test_a_tab_that_slept_keeps_its_place(self):
         m = self.start()

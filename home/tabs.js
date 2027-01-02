@@ -300,38 +300,96 @@ $('panel').addEventListener('click', (e) => {
 });
 
 // Who answers: the top bar's switcher. A Claude account is a mark of Kūhaku's (a house for a
-// private one, a desk for work); another AI is its owner's mark, in one ink. A click opens the list.
+// private one, a desk for work, or the one its set was given); another AI is its owner's mark, in one ink. A click opens the list.
 let accts = { list: [] };
+const switcher = () => accts.list || [];
 const isWork = (name) => !/priv|person|home|own/i.test(name || '') && /work|team|company|office|job|org/i.test(name || '');
+// The marks a set of accounts can wear (claude_accounts.py keeps the same list).
+const MARKS = {
+  home: ['House', '<path d="M7 9v10h10V9"/><path class="acc" d="M4 12l8-8 8 8"/>'],
+  work: ['Desk', '<path d="M7 8v11M17 8v11"/><path class="acc" d="M4 8h16"/>'],
+  case: ['Case', '<path d="M4 9h16v10H4z"/><path class="acc" d="M9 5h6"/>'],
+  door: ['Door', '<path d="M6 20V4h12v16"/><path class="acc" d="M14 10v4"/>'],
+  code: ['Code', '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/><path class="acc" d="M14.5 9.5l-5 5"/>'],
+  pen: ['Pen', '<path d="M5 19L19 5"/><path class="acc" d="M12 19h8"/>'],
+  book: ['Book', '<path d="M5 5h14v14H5z"/><path class="acc" d="M9 5v14"/>'],
+  flag: ['Flag', '<path d="M6 4v16"/><path class="acc" d="M9 5h10v7H9z"/>'],
+  cup: ['Cup', '<path d="M5 9h11v10H5zM16 11h4v5h-4"/><path class="acc" d="M8 5h5"/>'],
+  steps: ['Steps', '<path d="M4 20h5v-5h5v-5h6"/><path class="acc" d="M4 10l6-6"/>'],
+};
+const setMark = (k, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${(MARKS[k] || MARKS.home)[1]}</svg>`;
 const LOGOS = {
   codex: 'M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z',
   grok: 'M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815',
   gemini: 'M12 24A14.3 14.3 0 0 0 0 12 14.3 14.3 0 0 0 12 0a14.3 14.3 0 0 0 12 12 14.3 14.3 0 0 0-12 12',
 };
 function aiMark(a, size = 16) {
-  if (a.kind === 'claude') {
-    return isWork(a.name)
-      ? `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7 8v11M17 8v11"/><path class="acc" d="M4 8h16"/></svg>`
-      : `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M7 9v10h10V9"/><path class="acc" d="M4 12l8-8 8 8"/></svg>`;
-  }
+  if (a.kind === 'claude') return setMark(a.mark || (isWork(a.name) ? 'work' : 'home'), size);
   if (LOGOS[a.kind]) return `<svg class="logo" width="${size}" height="${size}" viewBox="-1.5 -1.5 27 27" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="${LOGOS[a.kind]}"/></svg>`;
   return `<span class="letter" aria-hidden="true">${escT((a.label || a.kind || '?')[0].toUpperCase())}</span>`;
 }
 window.setAccount = (d) => {
-  const b = $('acctBtn'), changed = accts.label && accts.label !== d.label;
+  const b = $('acctBtn'), changed = accts.label && accts.label !== d.label,
+    fresh = JSON.stringify((d.list || []).map((x) => x.usage)) !== JSON.stringify((accts.list || []).map((x) => x.usage));
   accts = d;
   b.hidden = !d.many;
-  $('acctMark').innerHTML = aiMark(d);
-  b.title = `${d.label || d.name}: click to choose who answers`; b.setAttribute('aria-label', `Who answers: ${d.label || d.name}`);
+  // Two accounts with the same company's mark are told apart by their set's mark beside it.
+  const twins = d.kind !== 'claude' && (d.list || []).filter((x) => x.kind === d.kind && x.signedIn).length > 1;
+  $('acctMark').innerHTML = aiMark(d) + (twins ? setMark(d.mark) : '');
+  const on = (d.list || []).find((x) => x.on), used = on ? useLine(on.usage) : '';
+  b.removeAttribute('title'); b.setAttribute('aria-label', `Who answers: ${d.label || d.name}${used ? '. ' + used : ''}. Click to choose`);
   if (changed) { b.classList.remove('flip'); void b.offsetWidth; b.classList.add('flip'); }
   if (panel === 'account') renderAccounts();
+  if (!$('acctPeek').hidden) drawPeek();
+  if (fresh && page === 'settings' && settingsCat === 'ai' && prefs && !dragging) renderSettings();
 };
+// How much of an account's plan is used, as its own tool last said (ai_usage.py). A window whose
+// reset time has passed is empty again, whatever was last heard.
+const USES = [['session', 'This session'], ['week', 'This week'], ['opus', 'This week, Opus'], ['sonnet', 'This week, Sonnet'], ['fable', 'This week, Fable']];
+const usedNow = (w) => w.resets && new Date(w.resets) <= new Date() ? 0 : Math.round(w.percent);
+function useLine(u) {
+  return [['session', 'Session'], ['week', 'Week']].filter(([k]) => u && u[k]).map(([k, n]) => `${n} ${usedNow(u[k])}%`).join(' · ');
+}
+function useMeters(u) {
+  return USES.filter(([k]) => u && u[k]).map(([k, name]) => { const v = usedNow(u[k]);
+    return `<div class="limit"><div class="top"><span>${name} · ${v}%</span><span>${v || new Date(u[k].resets) > new Date() ? resets(u[k].resets) : ''}</span></div>
+       <div class="meter"><i style="width:${Math.min(100, v)}%"></i></div></div>`; }).join('');
+}
+// Resting the pointer on the switcher shows who answers and how much of that plan is used.
+const APP_OF = { mail: 'Mail', dev: 'Tsukuru', notes: 'Notes', film: 'Films' };
+let peekTimer;
+function drawPeek() {
+  const a = (accts.list || []).find((x) => x.on); if (!a) return;
+  const also = (a.for || []).map((k) => APP_OF[k]).filter(Boolean);
+  $('acctPeek').innerHTML = `<div class="peekn">${escT(a.label)}</div>${a.who ? `<div class="peekw">${escT(a.who)}</div>` : ''}` +
+    (useMeters(a.usage) || `<div class="peekw">${a.tells ? 'Its use shows here once it has answered.' : 'It does not say how much is used.'}</div>`) +
+    (also.length ? `<div class="peekw">Also answers in ${also.join(', ')}.</div>` : '');
+}
+function hidePeek() { clearTimeout(peekTimer); $('acctPeek').hidden = true; }
+$('acctBtn').addEventListener('mouseenter', () => {
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => {
+    if (panel) return;
+    drawPeek(); $('acctPeek').hidden = false;
+    const r = $('acctBtn').getBoundingClientRect();
+    $('acctPeek').style.right = Math.max(20, innerWidth - r.right - 24) + 'px';
+    native({ type: 'panel', action: 'usage' });
+  }, 250);
+});
+$('acctBtn').addEventListener('mouseleave', hidePeek);
+$('acctBtn').addEventListener('click', hidePeek);
+// One quiet line under a name: both windows in words, and a hairline filled by the fuller one.
+function useRow(u) {
+  const words = useLine(u); if (!words) return '';
+  const top = ['session', 'week'].filter((k) => u[k]).sort((x, y) => usedNow(u[y]) - usedNow(u[x]))[0], v = usedNow(u[top]);
+  return `<div class="aiuse"><div class="auw"><span>${words}</span><span>${v >= 80 ? resets(u[top].resets) : ''}</span></div><div class="meter"><i style="width:${Math.min(100, v)}%"></i></div></div>`;
+}
 function renderAccounts() {
   const rows = (accts.list || []).map((a) => {
     const state = a.signing ? 'Signing in…' : !a.signedIn ? 'Sign in' : a.on ? 'Answering' : '';
     return `<li class="net ai${a.on ? ' on' : ''}${a.signedIn ? '' : ' out'}" data-acct="${escT(a.id)}"><div class="top">` +
       `<span class="aimark">${aiMark(a)}</span><span class="n">${escT(a.label)}</span>` +
-      (state ? `<span class="aistate">${state}</span>` : '') + '</div></li>';
+      (state ? `<span class="aistate">${state}</span>` : '') + '</div>' + (a.signedIn ? useRow(a.usage) : '') + '</li>';
   }).join('');
   $('panel').innerHTML = `<div class="p-head"><h2 class="p-title">Who answers</h2></div>` +
     `<p class="p-sub">For the open tab.</p><ul class="nets ais">${rows}</ul>`;

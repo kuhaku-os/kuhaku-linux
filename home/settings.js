@@ -2,7 +2,7 @@
 // A place is a title, one grey line saying how things stand, then groups of rows. A row is one setting:
 // its name (a grey hint under it if it needs one) and its control, every control on one right edge
 // (the codex, Controls 9.4). Classic script, loaded after pages.js: it uses CHOICE, OPT and chose.
-let settingsCat = 'look', settingsQuery = '', acctAdding = false, unlockForget = null, settingsAsk = null, settingsTimer = 0;
+let settingsCat = 'look', settingsQuery = '', acctAdding = false, setEditing = '', unlockForget = null, settingsAsk = null, settingsTimer = 0;
 
 // The places, in three groups. What is used most comes first in each.
 const PLACES = [
@@ -18,7 +18,7 @@ const catOf = (s) => PLACE_ALIAS[s] || (PLACES.some(([, l]) => l.some(([id]) => 
 // Opened from the menu, a card or a key: go to that place, with an empty search.
 function settingsOpened(section) {
   if (section && section !== 'settings') settingsCat = catOf(section);
-  settingsQuery = ''; acctAdding = false; unlockForget = null; settingsAsk = null;
+  settingsQuery = ''; acctAdding = false; setEditing = ''; unlockForget = null; settingsAsk = null;
   settingsFetch();
 }
 // Battery and network come from the cards' own readers; the battery is read again every 10 seconds.
@@ -210,6 +210,13 @@ function privacyPlace(p) {
   return { title: 'Privacy', sub: 'Who can open the lock, what the AI may do, and what is kept here.', parts };
 }
 
+// A set's new name: shown at once; claude_accounts.py keeps it (and refuses one that is taken).
+function renameSet(field) {
+  const old = field.dataset.v, to = field.value.trim().replace(/\s+/g, ' '), sets = (prefs || {}).ai_sets || [];
+  if (!to || to === old || sets.some((x) => x.name !== old && x.name.toLowerCase() === to.toLowerCase())) return;
+  const s = sets.find((x) => x.name === old); if (s) s.name = to;
+  native({ type: 'panel', action: 'ai-set-rename', name: old, to });
+}
 // AI: what the home screen asks first, then the other apps, voice, and the accounts.
 function aiPlace(p) {
   const sets = p.ai_sets || [], signing = p.ai_signing || [], accts = p.accounts || [],
@@ -219,16 +226,15 @@ function aiPlace(p) {
   const slot = (set, k) => { const x = set.slots[k];
     if (x && x.signedIn) return '<span class="st-on">Signed in</span>';
     if (x && signing.includes(x.id)) return '<span class="st-wait"><span class="dot"></span>Signing in</span>';
-    return WORD('Sign in', `data-act2="ai-signin" data-set="${esc(set.name)}" data-v="${k}"`); };
+    return ''; };
   const mode = p.permission_mode === 'default' ? 'acceptEdits' : p.permission_mode;
   const L = p.ai_local || {};
   const homeUses = (p.account_for || {}).home || '';
   const homeName = homeUses ? ((ready.find((x) => x.id === homeUses) || {}).label || 'another AI') : (home.set ? home.set + ' Claude' : 'Claude');
   const parts = [
     { cap: 'Home screen', rows: [
-      { n: 'Home uses', h: 'The AI the home screen asks.', k: 'assistant provider openai gemini grok copilot',
-        c: PICK('account_home', [['', 'Claude']].concat(ready.filter((x) => x.kind !== 'claude').map((x) => [x.id, esc(x.label)])), homeUses) },
-      sets.length > 1 && { n: 'Claude account', k: 'personal work subscription', c: OPT('home_set', sets.map((x) => [x.name, esc(x.name)]), home.set) },
+      { n: 'Home uses', h: 'The AI the home screen asks.', k: 'assistant provider openai gemini grok copilot claude account personal work subscription',
+        c: PICK('account_home', ready.map((x) => [x.id, esc(x.label)]), homeUses || home.id) },
       { n: 'Model', k: 'opus fable sonnet haiku claude', c: OPT('model', [['default', 'Default'], ['opus', 'Opus'], ['fable', 'Fable'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']], p.model) },
       { n: 'May do', h: mode === 'acceptEdits' ? 'Reads and edits files, but runs no commands.' : 'Edits, runs and installs on its own. Asks before anything that cannot be undone.',
         k: 'permissions safety careful commands', c: OPT('permission_mode', [['bypassPermissions', 'Anything'], ['acceptEdits', 'Careful']], mode) },
@@ -238,22 +244,36 @@ function aiPlace(p) {
     (p.ai_apps || []).length && { cap: 'On the bar', rows: [['claude', 'Claude', 'Anthropic'], ['chatgpt', 'ChatGPT', 'OpenAI'], ['grok', 'Grok Build', 'xAI'], ['antigravity', 'Antigravity', 'Google']]
       .filter(([k]) => p.ai_apps.includes(k)).map(([k, n, by]) => ({ n, h: `The ${by} app, beside Miru and Mado.`, k: 'bar dock app ai chatgpt grok antigravity claude',
         c: SWITCH((p.bar_ai || []).includes(k), `data-switch="bar_ai" data-v="${k}"`, n + ' on the bar') })) },
-    { cap: 'Other apps', rows: [['mail', 'Mail uses', 'Tegami: sorting, summaries and drafts.'], ['dev', 'Dev tools use', 'Tsukuru and the terminal.']].map(([k, n, h]) => ({ n, h, k: 'tegami tsukuru account',
+    { cap: 'Other apps', rows: [['mail', 'Mail uses', 'Tegami: sorting, summaries and drafts.'], ['dev', 'Dev tools use', 'Tsukuru and the terminal. A project can have its own, in Tsukuru.'], ['notes', 'Notes use', 'Kami: tidying, summing up and answers from your notes.'],
+      p.ai_films && ['film', 'Films use', 'Eiga: cutting and notes.']].filter(Boolean).map(([k, n, h]) => ({ n, h, k: 'tegami tsukuru kami eiga account',
       c: PICK('account_' + k, [['', 'Same as home']].concat(ready.map((x) => [x.id, esc(x.label)])), (p.account_for || {})[k] || '') })) },
     { cap: 'Voice', rows: [
       { n: 'The microphone button', k: 'voice speech talk', c: OPT('mic_button', [['talk', 'Talk with Claude'], ['dictate', 'Dictate']], p.mic_button) },
       { n: 'Dictation', h: 'Offline, on this computer.', k: 'voice speech whisper transcribe', c: OPT('dictation_model', [['auto', 'Best'], ['base', 'Fast'], ['small', 'Accurate']], p.dictation_model) }] },
   ];
-  sets.forEach((set) => parts.push({ cap: esc(set.name) + ' accounts',
-    act: set.removable ? WORD('Remove', `data-act2="ai-set-remove" data-v="${esc(set.name)}"`) : '',
-    rows: KIND.map(([k, n, h]) => ({ n, h: esc((set.slots[k] || {}).who || '') || h, k: 'account sign in subscription email', c: slot(set, k) })) }));
+  // A set shows the AIs it has, each with how much of its plan is used; the others wait in one row.
+  const useOf = (id) => useLine(((switcher().find((x) => x.id === id)) || {}).usage);
+  sets.forEach((set) => {
+    const name = esc(set.name), has = ([k]) => { const x = set.slots[k]; return x && (x.signedIn || signing.includes(x.id)); };
+    const mine = KIND.filter(has), rest = KIND.filter((k) => !has(k)), editing = setEditing === set.name;
+    parts.push({ cap: `<span class="capn">${setMark(set.mark)}${name}</span>`,
+      act: `<span class="capa">${WORD(editing ? 'Done' : 'Change', `data-act2="ai-set-edit" data-v="${name}"`)}${set.removable ? WORD('Remove', `data-act2="ai-set-remove" data-v="${name}"`) : ''}</span>`,
+      rows: [
+        editing && { n: 'Name', h: 'Enter keeps it.', c: FIELD(`id="setName" maxlength="30" data-v="${name}" aria-label="Name of the set"`, set.name) },
+        editing && { n: 'Mark', h: 'Shown in the top bar.', c: `<div class="markpick">${(p.ai_marks || []).filter((m) => MARKS[m]).map((m) =>
+          `<button class="${m === set.mark ? 'sel' : ''}" aria-pressed="${m === set.mark}" title="${MARKS[m][0]}" data-act2="ai-set-mark" data-set="${name}" data-v="${m}">${setMark(m)}</button>`).join('')}</div>` },
+        ...mine.map(([k, n, h]) => { const x = set.slots[k];
+          return { n, h: [esc(x.who || ''), useOf(x.id)].filter(Boolean).join('<br>') || h, k: 'account sign in subscription email usage plan limit ' + name, c: slot(set, k) }; }),
+        rest.length && { n: mine.length ? 'Add another' : 'Sign in to', h: mine.length ? '' : 'The ones you use with this set.', k: 'account sign in subscription ' + name,
+          c: `<div class="st-words">${rest.map(([k, n]) => WORD(n, `data-act2="ai-signin" data-set="${name}" data-v="${k}" aria-label="Sign in to ${n}"`)).join('')}</div>` }] });
+  });
   parts.push({ cap: 'More', rows: [
     { n: 'On this computer', k: 'local ollama offline model',
       h: L.running && L.models.length ? 'A model that runs here, through Ollama.' : L.running ? 'Ollama runs, without a model yet.'
         : L.installed ? 'Ollama is here but not running.' : 'A model that runs here, without the cloud, through Ollama.',
       c: L.running && L.models.length ? PICK('local_model', L.models.map((m) => [m, esc(m)]), L.model)
         : L.running ? '<a class="st-w" href="https://ollama.com/library">Pick a model</a>' : L.installed ? '' : '<a class="st-w" href="https://ollama.com/download">Get Ollama</a>' },
-    { n: 'Add a set of accounts', h: 'Another Claude, OpenAI, Gemini, Grok and Copilot, like Work or Client.', k: 'account new',
+    { n: 'Add a set of accounts', h: 'For a client or a team: its own Claude, OpenAI, Gemini, Grok and Copilot, with its own name and mark.', k: 'account new',
       c: acctAdding ? FIELD('id="acctNew" placeholder="Name of the set"', '') : WORD('Add', 'data-act2="ai-set-add"') }] });
   return { title: 'AI', sub: `The home screen asks ${esc(homeName)}.`, parts };
 }
@@ -333,7 +353,7 @@ function partHtml(pt) {
 function renderSettings() {
   const pg = $('page'), p = prefs, act = document.activeElement;
   const keep = { top: pg.scrollTop, find: act && act.id === 'setFind' ? act.selectionStart : null,
-    field: act && act.id === 'acctNew' ? act.value : null };
+    field: act && act.id === 'acctNew' ? act.value : null, name: act && act.id === 'setName' ? act.value : null };
   const all = p ? settingsPlaces(p) : {};
   const places = PLACES.map(([g, list]) => [g, list.filter(([id]) => !p || all[id])]).filter(([, l]) => l.length);
   if (p && !all[settingsCat]) settingsCat = 'look';
@@ -363,13 +383,15 @@ function renderSettings() {
   pg.scrollTop = keep.top;
   if (keep.find != null) { const f = $('setFind'); f.focus(); f.setSelectionRange(keep.find, keep.find); }
   const nf = $('acctNew'); if (nf) { nf.value = keep.field || ''; nf.focus(); }
+  const sn = $('setName'); if (sn && keep.name != null) { sn.value = keep.name; sn.focus(); }
 }
 
 // Settings' own presses; the shared ones (a choice, a list, a level, a display) are in pages.js.
 $('page').addEventListener('click', (e) => {
   if (page !== 'settings') return;
   const cat = e.target.closest('[data-cat]');
-  if (cat) { e.stopPropagation(); settingsCat = cat.dataset.cat; settingsQuery = ''; acctAdding = false; unlockForget = null; settingsFetch(); renderSettings(); $('page').scrollTop = 0; return; }
+  if (cat) { e.stopPropagation(); settingsCat = cat.dataset.cat; settingsQuery = ''; acctAdding = false; setEditing = ''; unlockForget = null; settingsFetch();
+    if (settingsCat === 'ai') native({ type: 'panel', action: 'usage' }); renderSettings(); $('page').scrollTop = 0; return; }
   const sw = e.target.closest('[data-switch]');
   if (sw) { e.stopPropagation(); sw.classList.toggle('on'); sw.setAttribute('aria-checked', sw.classList.contains('on'));
     return native({ type: 'panel', action: 'pref', key: sw.dataset.switch, value: sw.dataset.v }); }
@@ -379,6 +401,9 @@ $('page').addEventListener('click', (e) => {
   const a = t.dataset.act2;
   if (a === 'wifi-radio') { e.stopPropagation(); wifi.toggling = true; renderSettings(); return native({ type: 'panel', action: 'wifi-radio', on: !(wifi.data ? wifi.data.enabled : true) }); }
   if (a === 'wifi') { e.stopPropagation(); closePage(); openPanel('wifi'); if (t.dataset.v) { wifi.tab = t.dataset.v; renderWifi(); } return; }
+  if (a === 'ai-set-edit') { e.stopPropagation(); const f = $('setName'); if (f) renameSet(f); setEditing = setEditing === t.dataset.v ? '' : t.dataset.v; renderSettings(); }
+  if (a === 'ai-set-mark') { e.stopPropagation(); const s = ((prefs || {}).ai_sets || []).find((x) => x.name === t.dataset.set); if (s) s.mark = t.dataset.v;
+    renderSettings(); native({ type: 'panel', action: 'ai-set-mark', name: t.dataset.set, mark: t.dataset.v }); }
   if (a === 'ai-set-add') { e.stopPropagation(); acctAdding = true; renderSettings(); }
   if (a === 'unlock-ask') { e.stopPropagation(); unlockForget = t.dataset.v || 'all'; renderSettings();
     setTimeout(() => { unlockForget = null; if (page === 'settings') renderSettings(); }, 5000); }
@@ -400,8 +425,13 @@ $('page').addEventListener('keydown', (e) => {
       closePage(); setAsk(''); show('working', q); native({ type: 'ask', text: q });
     }
   }
+  if (e.target.id === 'setName') {
+    if (e.key === 'Escape') { e.stopPropagation(); setEditing = ''; renderSettings(); }
+    if (e.key === 'Enter' && e.target.value.trim()) { renameSet(e.target); setEditing = ''; renderSettings(); }
+  }
   if (e.target.id === 'acctNew') {
     if (e.key === 'Escape') { e.stopPropagation(); acctAdding = false; renderSettings(); }
-    if (e.key === 'Enter' && e.target.value.trim()) { acctAdding = false; native({ type: 'panel', action: 'ai-set-add', name: e.target.value.trim() }); renderSettings(); }
+    if (e.key === 'Enter' && e.target.value.trim()) { acctAdding = false; setEditing = e.target.value.trim().replace(/\s+/g, ' ');  // it opens with its marks to choose from
+      native({ type: 'panel', action: 'ai-set-add', name: setEditing }); renderSettings(); }
   }
 });

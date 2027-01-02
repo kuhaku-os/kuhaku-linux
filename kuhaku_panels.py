@@ -264,6 +264,10 @@ class Panels(Home):
             subprocess.run(["fprintd-delete", me], capture_output=True, timeout=15)
         return Reply("prefs", self.read_prefs())
 
+    def _usage(self, _msg):
+        self.refresh_usage()  # each account's answer comes as setAccount
+        return QUIET
+
     def _account(self, msg):
         action = msg.get("action")
         if action == "ai-signin":
@@ -274,6 +278,12 @@ class Panels(Home):
                 later(self.sign_in, accounts.ensure(set_name, k))
         elif action == "ai-set-add":
             accounts.add_set(msg.get("name"))
+        elif action == "ai-set-rename":
+            accounts.rename_set(msg.get("name"), msg.get("to"))
+            later(self.push_status)
+        elif action == "ai-set-mark":
+            accounts.set_mark(msg.get("name"), msg.get("mark"))
+            later(self.push_status)
         elif action == "ai-set-remove":
             accounts.remove_set(msg.get("name"))
             later(self.push_status)
@@ -326,6 +336,7 @@ PANEL = {
     "notices-clear": Panels._notices,
     "prefs": Panels._prefs,
     "pref": Panels._pref,
+    "usage": Panels._usage,
     "welcome": Panels._welcome,
     "unlock": Panels._unlock,
     **{
@@ -339,6 +350,8 @@ PANEL = {
             "account-remove",
             "ai-signin",
             "ai-set-add",
+            "ai-set-rename",
+            "ai-set-mark",
             "ai-set-remove",
         )
     },

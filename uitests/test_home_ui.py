@@ -596,6 +596,30 @@ class AccountMark(PageCase):
         self.page.click('[data-acct="work"]')
         self.assertIn({"type": "panel", "action": "account-pick", "id": "work"}, self.page.messages)
 
+    def test_resting_on_it_shows_how_much_is_used(self):
+        self.page = home()
+        use = {"session": {"percent": 37, "resets": "2026-11-12T10:41:00Z"}, "week": {"percent": 88, "resets": None}}
+        old = {"session": {"percent": 100, "resets": "2026-11-12T01:00:00Z"}}
+        rows = [
+            {"id": "a", "kind": "codex", "name": "Acme", "label": "Acme OpenAI", "mark": "flag", "usage": use},
+            {"id": "b", "kind": "codex", "name": "Work", "label": "Work OpenAI", "mark": "work", "usage": old},
+        ]
+        rows = [dict(r, signedIn=True, tells=True, on=r["id"] == "a") for r in rows]
+        self.page.js(f"setAccount({json.dumps(dict(rows[0], many=True, list=rows))}); return true;")
+        # Two accounts of one company: the set's own mark stands beside the company's.
+        self.assertIn("M6 4v16", self.page.js("return document.getElementById('acctMark').innerHTML;"))
+        self.page.js("document.getElementById('acctBtn').dispatchEvent(new MouseEvent('mouseenter')); return true;")
+        self.page.wait(400)
+        peek = self.page.js("const p = document.getElementById('acctPeek'); return p.hidden ? '' : p.textContent;")
+        self.assertIn("This session · 37%", peek)
+        self.assertIn("This week · 88%", peek)
+        self.assertIn({"type": "panel", "action": "usage"}, self.page.messages)
+        self.page.click("#acctBtn")
+        self.assertTrue(self.page.js("return document.getElementById('acctPeek').hidden;"))
+        listed = self.page.js("return [...document.querySelectorAll('[data-acct]')].map((r) => r.textContent);")
+        self.assertIn("Session 37% · Week 88%", listed[0])
+        self.assertIn("Session 0%", listed[1])  # its reset time has passed: empty again
+
 
 FINGER = """
 const c = document.querySelector('#drawing canvas'), r = c.getBoundingClientRect();

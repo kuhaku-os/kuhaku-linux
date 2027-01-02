@@ -33,6 +33,7 @@ SOURCES = [
 
 SVG = re.compile(r"<svg\b[^>]*>.*?</svg>", re.S)
 LABEL = re.compile(r'(?:aria-label|title|data-id|id)="([^"$]{1,80})"')
+SET_MARK = re.compile(r"^  \w+: \['(\w+)', '(<path[^']*)'\],$", re.M)
 TOKEN = re.compile(r"--([a-z]+):\s*(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))")
 
 
@@ -117,6 +118,12 @@ def gather():
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
+        if rel == "home/tabs.js":  # the marks of the sets of accounts are kept as their strokes alone
+            text = SET_MARK.sub(
+                r'<svg aria-label="Account · \1" width="16" height="16" viewBox="0 0 24 24" fill="none"'
+                r' stroke="currentColor" stroke-width="1.5">\2</svg>',
+                text,
+            )
         for m in SVG.finditer(text):
             svg = m.group(0)
             if "${" in svg:  # drawn from data at run time: not a fixed icon

@@ -543,7 +543,7 @@ class Studio(Assist):
 
     def look(self, frame):
         """Claude looks at one picture from the camera: light, background, framing. "" if it cannot."""
-        if accounts.kind(accounts.pick(purpose="home")) != "claude":
+        if accounts.kind(accounts.pick(purpose="film")) != "claude":
             return ""
         exe = shutil.which("claude") or str(HOME / ".local/bin/claude")
         r = subprocess.run(
@@ -573,7 +573,7 @@ class Studio(Assist):
             text=True,
             timeout=180,
             cwd=str(HOME),
-            env=accounts.env(purpose="home"),
+            env=accounts.env(purpose="film"),
         )
         return (r.stdout or "").strip()[:800]
 
@@ -1434,8 +1434,8 @@ class Studio(Assist):
         threading.Thread(target=run, daemon=True).start()
 
     def claude(self, prompt, system, schema, timeout=900):
-        if accounts.kind(accounts.pick(purpose="home")) != "claude":
-            return accounts.ask(prompt, system, purpose="home", timeout=timeout, schema=schema)
+        if accounts.kind(accounts.pick(purpose="film")) != "claude":
+            return accounts.ask(prompt, system, purpose="film", timeout=timeout, schema=schema)
         exe = shutil.which("claude") or str(HOME / ".local/bin/claude")
         r = subprocess.run(
             [
@@ -1458,7 +1458,7 @@ class Studio(Assist):
             text=True,
             timeout=timeout,
             cwd=str(HOME),
-            env=accounts.env(purpose="home"),
+            env=accounts.env(purpose="film"),
         )
         out = json.loads(r.stdout or "{}")
         if out.get("is_error") or not out.get("structured_output"):

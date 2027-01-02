@@ -55,6 +55,9 @@ def exe(k):
 
 SETS = ["Personal", "Work"]
 
+# The marks a set can wear, drawn in home/tabs.js (MARKS). The first two are the first two sets'.
+MARKS = ("home", "work", "case", "door", "code", "pen", "book", "flag", "cup", "steps")
+
 
 def load():
     data = None
@@ -111,7 +114,8 @@ def config_dir(acct=None):
 
 
 # What can have its own account: mail (Tegami) and dev tools (Tsukuru). Unset follows home.
-PURPOSES = ("home", "mail", "dev")  # home: the home screen, when not the active Claude
+# home: the home screen, when not the active Claude; notes: Kami; film: Eiga.
+PURPOSES = ("home", "mail", "dev", "notes", "film")
 
 
 def pick(ident=None, purpose=None):
@@ -492,8 +496,46 @@ def add_set(name):
     name = re.sub(r"\s+", " ", name or "").strip()[:30]
     data = load()
     if name and name.lower() not in (x.lower() for x in data["sets"]):
+        taken = {mark_of(x, data) for x in data["sets"]}
         data["sets"].append(name)
+        # A mark of its own, so sets are told apart at a glance; it can be changed.
+        free = next((m for m in MARKS if m not in taken), None)
+        if free and mark_of(name, data) in taken:
+            data.setdefault("marks", {})[name] = free
         save(data)
+
+
+def mark_of(name, data=None):
+    """The mark a set wears: the one chosen, else a desk for work and a house for the rest."""
+    chosen = ((data or load()).get("marks") or {}).get(name)
+    if chosen in MARKS:
+        return chosen
+    return "work" if re.search(r"work|team|company|office|job|org", name or "", re.I) else "home"
+
+
+def set_mark(name, mark):
+    data = load()
+    if name in data["sets"] and mark in MARKS:
+        data.setdefault("marks", {})[name] = mark
+        save(data)
+
+
+def rename_set(old, new):
+    """Another name for a set. Its accounts keep their ids and folders, so nobody signs in again."""
+    new = re.sub(r"\s+", " ", new or "").strip()[:30]
+    data = load()
+    if not new or old not in data["sets"] or new.lower() in (x.lower() for x in data["sets"] if x != old):
+        return False
+    mark = mark_of(old, data)  # a new name never changes the mark by itself
+    data["sets"] = [new if x == old else x for x in data["sets"]]
+    for a in data["accounts"]:
+        if kind(a) != "local" and a["set"] == old:
+            a["set"] = a["name"] = new
+    marks = data.setdefault("marks", {})
+    marks.pop(old, None)
+    marks[new] = mark
+    save(data)
+    return True
 
 
 def remove_set(name):
@@ -507,6 +549,7 @@ def remove_set(name):
     if data.get("active") in gone:
         data["active"] = data["accounts"][0]["id"]
     data["for"] = {p: v for p, v in (data.get("for") or {}).items() if v not in gone}
+    (data.get("marks") or {}).pop(name, None)
     save(data)
 
 
@@ -519,7 +562,14 @@ def sets_listing():
         for k in CLOUD:
             a = find(name, k)
             slots[k] = {"id": a["id"], "signedIn": signed_in(a), "who": who(a)} if a else None
-        out.append({"name": name, "slots": slots, "removable": name != data["accounts"][0]["set"]})
+        out.append(
+            {
+                "name": name,
+                "mark": mark_of(name, data),
+                "slots": slots,
+                "removable": name != data["accounts"][0]["set"],
+            }
+        )
     return out
 
 

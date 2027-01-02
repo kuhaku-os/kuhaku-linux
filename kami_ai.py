@@ -109,10 +109,10 @@ def ask(notes, request, md="", everything=False):
         given = f"<note>\n{md}\n</note>"
         images = pictures(notes, md)
     prompt = f"{given}\n\nThe request: {request}"
-    if accounts.kind(accounts.pick(purpose="home")) != "claude":
+    if accounts.kind(accounts.pick(purpose="notes")) != "claude":
         if images:
             prompt += "\n(The note's pictures cannot be shown to you; say so if the request is about them.)"
-        out = accounts.ask(prompt, SYSTEM, purpose="home", schema=SCHEMA)
+        out = accounts.ask(prompt, SYSTEM, purpose="notes", schema=SCHEMA)
     else:
         out = claude(prompt, images)
     known = {e["id"]: e["title"] for e in notes.list()}
@@ -154,7 +154,7 @@ def claude(prompt, images, timeout=240):
         text=True,
         timeout=timeout,
         cwd=str(HOME),
-        env=accounts.env(purpose="home"),
+        env=accounts.env(purpose="notes"),
     )
     end: dict = {}
     for line in r.stdout.splitlines():

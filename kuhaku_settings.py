@@ -206,6 +206,8 @@ class Settings(Home):
             "accounts": accounts.listing(),
             "account_for": accounts.uses(),
             "ai_sets": accounts.sets_listing(),
+            "ai_marks": accounts.MARKS,
+            "ai_films": (HERE / "eiga.py").exists(),
             "ai_signing": sorted(getattr(self, "signing", set())),
             "ai_local": accounts.local_status(),
             "trackpad": read_trackpad(),
@@ -253,7 +255,16 @@ class Settings(Home):
         elif key == "home_set":
             ident = accounts.ensure(str(value), "claude")
             GLib.idle_add(lambda: self.switch_account(ident) and False)
-        elif key in ("account_home", "account_mail", "account_dev"):
+        elif key == "account_home":
+            # A Claude account becomes the one in use; another AI is asked instead of it.
+            ident = str(value or "")
+            claude = ident in {a["id"] for a in accounts.ready("claude")}
+            accounts.set_for("home", "" if claude else ident)
+            if claude:
+                GLib.idle_add(lambda: self.switch_account(ident) and False)
+            else:
+                GLib.idle_add(self.push_status)
+        elif key.startswith("account_") and key[8:] in accounts.PURPOSES:
             accounts.set_for(key[8:], str(value or ""))
         elif key == "local_model":
             accounts.set_local_model(value)

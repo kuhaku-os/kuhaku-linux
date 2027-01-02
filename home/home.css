@@ -13,9 +13,28 @@ body { background:var(--bg); color:var(--fg); font-family:'Inter Variable','Inte
 .status .time { color:var(--fg); font-weight:400; font-variant-numeric:tabular-nums; }
 /* The Claude account in use: shown only when there is more than one; a click switches. */
 .stat.acct { display:flex; align-items:center; gap:8px; }
-#acctMark { display:flex; }
+#acctMark { display:flex; gap:6px; }
+/* Resting on it: who answers and how much of the plan is used. */
+.whocard { position:fixed; top:44px; width:280px; padding:18px 22px 20px; z-index:6; background:var(--bg); border-radius:18px;
+        box-shadow:0 0 0 1px var(--faint), 0 18px 48px rgba(0,0,0,.10); font-weight:300; animation:drop .3s cubic-bezier(.2,.7,.2,1) both; pointer-events:none; }
+body.night .whocard { background:#1b1b1b; box-shadow:0 0 0 1px var(--faint), 0 18px 48px rgba(0,0,0,.5); }
+.peekn { font-size:15px; }
+.peekw { font-size:12.5px; color:var(--muted); line-height:1.5; margin-top:4px; overflow:hidden; text-overflow:ellipsis; }
+.whocard .limit + .peekw { margin-top:14px; }
+.ais .aiuse { margin:5px 0 2px 30px; }
+.ais .auw { display:flex; justify-content:space-between; font-size:12.5px; font-weight:300; color:var(--muted); font-variant-numeric:tabular-nums; }
+.ais .aiuse .meter { height:2px; margin-top:7px; }
+/* Settings: a set's mark beside its name, and the marks to choose from. */
+.st-cap .capn { display:inline-flex; align-items:center; gap:10px; }
+.st-cap .capa { display:inline-flex; gap:20px; }
+.markpick { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0; margin:-6px -8px -6px 0; }
+.markpick button { width:34px; height:34px; display:grid; place-items:center; border:0; background:none; padding:0; color:var(--muted); cursor:pointer; outline:none; }
+.markpick button:hover { color:var(--fg); background:var(--faint); }
+.markpick button.sel { color:var(--fg); }
+.markpick button.sel svg .acc { stroke:var(--accent); }
+.markpick button:focus-visible { outline:1px solid var(--accent); }
 .stat.acct .letter, .ais .letter { font-size:12.5px; font-weight:300; width:16px; text-align:center; }
-.ais { margin-top:22px; }
+.nets.ais { margin-top:22px; }
 .ais .net .top { gap:14px; }
 .ais .aimark { display:flex; width:16px; color:var(--muted); }
 .ais .net.on .aimark { color:var(--fg); }

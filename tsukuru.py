@@ -501,8 +501,9 @@ class Tsukuru:
         return work.rules_text(work.rules_on(self.state))
 
     def send_limits(self):
-        """Each Claude account's plan limits: the meter shows the account of the session in view."""
+        """Each AI's plan limits, as last heard: the meter shows the account of the session in view."""
         ids = [a["id"] for a in accounts.ready("claude") or [chat.account()]]
+        ids += [a["id"] for a in accounts.ready("codex")] + [chat.ai_usage.AGY]
         self.js("limits", work.all_limits(ids, accounts.active()["id"]))
 
     def send_rules(self):
@@ -1567,6 +1568,8 @@ class Tsukuru:
             self.in_thread(
                 lambda: self.sessions(root), lambda lst: self.js("sessions", {"root": str(root), "list": lst})
             )
+        elif kind == "usage":  # the list of AIs is open: how much of each plan is used, now
+            self.in_thread(self.runner.refresh_usage, lambda _: None)
         elif kind == "setBuilder" and msg.get("root"):
             # The project's own default: new sessions in it, and tasks the home screen hands it, use this AI.
             b = chat.builder(self.state, msg["root"], msg.get("id"))

@@ -17,7 +17,7 @@ function openPanel(name) {
   clearInterval(panelTimer);
   if (name === 'calendar') { calAdding = false; calNote = ''; calAsked = ''; native({ type: 'panel', action: 'calendar' }); cal.y = today().getFullYear(); cal.m = today().getMonth(); cal.mode = 'month'; cal.sel = today(); renderCal(); askEvents(); }
   if (name === 'light') renderLight();
-  if (name === 'account') renderAccounts();
+  if (name === 'account') { renderAccounts(); native({ type: 'panel', action: 'usage' }); }
   if (name === 'notices') { notices = null; renderNotices(); native({ type: 'panel', action: 'notices' }); }
   if (name === 'wifi') { speed.failed = false; native({ type: 'panel', action: 'speed' }); native({ type: 'panel', action: 'vpn' }); safety.asked = ''; native({ type: 'panel', action: 'safety' }); bt.note = ''; native({ type: 'panel', action: 'bt' }); wifi.open = null; renderWifi(); native({ type: 'panel', action: 'wifi' }); native({ type: 'panel', action: 'wifi', rescan: true }); }
   if (name === 'battery') {
@@ -241,13 +241,8 @@ function usageHtml(day) {
       [['Written by Claude', fmt(u.written)], ['Read, new', fmt(u.fresh)], ['Read again from cache', fmt(u.cached)], ['Replies', u.replies]]
         .map(([k, v]) => `<div class="p-row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('') + '</div>';
   }
-  const L = limits || {};
-  const items = [['session', 'This session'], ['week', 'This week'], ['opus', 'This week, Opus'], ['sonnet', 'This week, Sonnet']].filter(([k]) => L[k]);
-  if (items.length) {
-    h += `<div class="p-label"><span>Plan limits</span></div>` + items.map(([k, name]) =>
-      `<div class="limit"><div class="top"><span>${name} · ${Math.round(L[k].percent)}%</span><span>${resets(L[k].resets)}</span></div>
-       <div class="meter"><i style="width:${Math.min(100, L[k].percent)}%"></i></div></div>`).join('');
-  }
+  const meters = useMeters(limits);
+  if (meters) h += `<div class="p-label"><span>Plan limits</span></div>` + meters;
   return h;
 }
 

@@ -428,7 +428,7 @@ class Assist:
         """Claude, allowed to read these pictures, answering in the schema."""
         import claude_accounts as accounts
 
-        if accounts.kind(accounts.pick(purpose="home")) != "claude":
+        if accounts.kind(accounts.pick(purpose="film")) != "claude":
             raise RuntimeError("Looking at pictures needs Claude as the home AI.")
         exe = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
         dirs = sorted({str(f.parent) for f in files})
@@ -455,7 +455,7 @@ class Assist:
             text=True,
             timeout=600,
             cwd=str(Path.home()),
-            env=accounts.env(purpose="home"),
+            env=accounts.env(purpose="film"),
         )
         out = json.loads(r.stdout or "{}")
         if out.get("is_error") or not out.get("structured_output"):

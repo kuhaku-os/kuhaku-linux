@@ -29,6 +29,7 @@ gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ai_usage
 import claude_accounts as accounts
 import claude_models
 import jobs
@@ -819,7 +820,9 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs, Drawing):
         from. One not signed in is listed too (it offers Sign in), so the switcher never vanishes."""
         tab = self.tabs.get(self.tabs.current) or {}
         agent = tab.get("agent") or ""
-        here = agent[5:] if agent.startswith("acct:") else accounts.active()["id"]
+        here = agent[5:] if agent.startswith("acct:") else accounts.pick(purpose="home")["id"]
+        data = accounts.load()
+        uses = data.get("for") or {}
         rows = [
             {
                 "id": a["id"],
@@ -829,12 +832,34 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs, Drawing):
                 "signedIn": accounts.signed_in(a),
                 "signing": a["id"] in getattr(self, "signing", set()),
                 "on": a["id"] == here,
+                "mark": accounts.mark_of(a["set"], data),
+                "who": accounts.who(a),
+                "usage": ai_usage.read(a["id"]) if accounts.kind(a) in ai_usage.KINDS else None,
+                "tells": accounts.kind(a) in ai_usage.KINDS,
+                "for": [p for p in accounts.PURPOSES if p != "home" and uses.get(p) == a["id"]],
             }
-            for a in accounts.load()["accounts"]
+            for a in data["accounts"]
             if accounts.kind(a) != "local" or accounts.signed_in(a)
         ]
         on = next((r for r in rows if r["on"]), rows[0] if rows else {"name": "", "kind": "claude", "label": ""})
-        return {"name": on["name"], "kind": on["kind"], "label": on["label"], "many": len(rows) > 1, "list": rows}
+        return {
+            "name": on["name"],
+            "kind": on["kind"],
+            "label": on["label"],
+            "mark": on.get("mark"),
+            "many": len(rows) > 1,
+            "list": rows,
+        }
+
+    def refresh_usage(self, idents=None, force=False):
+        """Ask how much of each plan is used (ai_usage.py); the switcher and Settings show it as it comes."""
+
+        def heard(ident, limits):
+            GLib.idle_add(lambda: self.send("setAccount", self.account_status()) and False)
+            if ident == accounts.pick(purpose="home")["id"]:
+                GLib.idle_add(lambda: self.send("setLimits", limits) and False)
+
+        ai_usage.refresh(ai_usage.telling() if idents is None else idents, heard, force)
 
     def use_account(self, ident):
         """Chosen in the top bar's switcher. A Claude account becomes the one the home screen uses
@@ -850,6 +875,7 @@ class Kuhaku(Panels, Voice, Settings, ClaudeJobs, Drawing):
         if accounts.kind(acct) == "claude":
             if (tab.get("agent") or "").startswith("acct:"):
                 tab.update(agent="", session_id=None)
+            accounts.set_for("home", "")  # another AI chosen for the home screen gives way to this Claude
             self.switch_account(ident)
         else:
             if tab["status"] in ("running", "queued"):

@@ -3,6 +3,7 @@ Ollama is never asked (ollama_models is mocked): no network."""
 
 import base64
 import json
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -149,7 +150,7 @@ class AddAndRemove(AccountsCase):
         self.assertTrue(acc.remove(w))
         data = acc.load()
         self.assertEqual(data["active"], "private")
-        self.assertEqual(acc.uses(), {"home": "", "mail": "", "dev": ""})
+        self.assertEqual(acc.uses(), dict.fromkeys(acc.PURPOSES, ""))
         self.assertTrue((acc.ROOT / w).is_dir())  # its folder stays
 
     def test_sets(self):
@@ -327,6 +328,41 @@ class Ask(AccountsCase):
         with mock.patch("subprocess.run", return_value=mock.Mock(stdout="  ", stderr="quota exceeded")):
             with self.assertRaisesRegex(RuntimeError, "quota exceeded"):
                 acc.ask("q", "s", purpose="dev")
+
+
+class SetsOfYourOwn(AccountsCase):
+    def test_a_new_name_keeps_the_sign_ins(self):
+        ident = acc.ensure("Work", "claude")
+        self.sign_in(ident)
+        acc.set_for("mail", ident)
+        before = acc.pick(ident=ident)["dir"]
+        self.assertTrue(acc.rename_set("Work", "  Acme   Ltd "))
+        self.assertEqual(acc.load()["sets"], ["Personal", "Acme Ltd"])
+        a = acc.pick(purpose="mail")
+        self.assertEqual((a["id"], a["dir"], acc.label(a)), (ident, before, "Acme Ltd Claude"))
+        self.assertEqual(acc.mark_of("Acme Ltd"), "work")  # the mark stays too
+        self.assertNotEqual(acc.ensure("Work", "claude"), ident)  # the old name is free again
+
+    def test_a_name_that_is_taken_is_refused(self):
+        self.assertFalse(acc.rename_set("Work", "personal"))
+        self.assertFalse(acc.rename_set("Work", " "))
+        self.assertTrue(acc.rename_set("Work", "work"))
+
+    def test_each_new_set_gets_a_mark_of_its_own(self):
+        for name in ("Client A", "Client B"):
+            acc.add_set(name)
+        marks = [s["mark"] for s in acc.sets_listing()]
+        self.assertEqual(marks, ["home", "work", "case", "door"])
+        acc.set_mark("Client A", "flag")
+        acc.set_mark("Client A", "no such mark")
+        self.assertEqual(acc.mark_of("Client A"), "flag")
+        acc.remove_set("Client A")
+        self.assertNotIn("Client A", acc.load()["marks"])
+
+    def test_the_page_draws_every_mark(self):
+        js = (Path(acc.__file__).parent / "home/tabs.js").read_text()
+        drawn = js[js.index("const MARKS = {") : js.index("const setMark")]
+        self.assertEqual(tuple(re.findall(r"^  (\w+): \[", drawn, re.M)), acc.MARKS)
 
 
 if __name__ == "__main__":

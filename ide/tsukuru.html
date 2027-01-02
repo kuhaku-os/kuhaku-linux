@@ -97,7 +97,7 @@ body.noside .side { display:none; }
 .acctm { padding:4px 0 6px; } .acctm .o { display:flex; align-items:center; gap:10px; height:30px; padding:0 8px; font-size:13px; color:var(--fg2); cursor:pointer; }
 .acctm .o:hover { color:var(--fg); } .acctm .o .sq { width:12px; height:12px; box-sizing:border-box; box-shadow:inset 0 0 0 1px var(--fg2); flex-shrink:0; } .acctm .o.on .sq { background:var(--fg); box-shadow:none; }
 .acctm .h { padding:0 8px 4px; font-size:11.5px; color:var(--dim); }
-.acctm .o .tag { margin-left:auto; font-size:11.5px; color:var(--dim); } .acctm .note { padding:6px 8px 0; font-size:11.5px; line-height:1.45; color:var(--dim); max-width:240px; }
+.acctm .o .dflt { font-size:11.5px; color:var(--dim); } .acctm .o .tag { margin-left:auto; padding-left:22px; white-space:nowrap; font-variant-numeric:tabular-nums; font-size:11.5px; color:var(--dim); } .acctm .note { padding:6px 8px 0; font-size:11.5px; line-height:1.45; color:var(--dim); max-width:240px; }
 .acctm .o.act { color:var(--fg); box-shadow:inset 0 1px 0 var(--line); margin-top:4px; padding-top:2px; }
 .aimenu { position:fixed; z-index:30; min-width:220px; background:var(--card); border-radius:10px; box-shadow:0 0 0 1px var(--line2), 0 12px 32px rgba(0,0,0,.12); padding:8px 6px 8px; }
 .me .av { width:22px; height:22px; border-radius:99px; background:var(--card); box-shadow:inset 0 0 0 1px var(--line2); display:grid; place-items:center; font-size:11px; color:var(--fg2); }
@@ -740,9 +740,10 @@ function aiMenu(kind, anchor) {
   const d = defOf(), sel = kind === 'default' ? d.id : S.pick;
   m.dataset.kind = kind;
   m.innerHTML = `<div class="h">${kind === 'default' ? esc(S.name) + ' builds with' : 'This session is with'}</div>` +
-    S.builders.map((b) => `<div class="o${b.id === sel ? ' on' : ''}" data-b="${esc(b.id)}"><span class="sq"></span>${esc(b.label)}${b.id === d.id && kind !== 'default' ? '<span class="tag">project default</span>' : ''}</div>`).join('') +
+    S.builders.map((b) => `<div class="o${b.id === sel ? ' on' : ''}" data-b="${esc(b.id)}"><span class="sq"></span>${esc(b.label)}${b.id === d.id && kind !== 'default' ? '<span class="dflt">default</span>' : ''}<span class="tag" data-use="${esc(b.acct || b.agent)}">${useLine(S.limits[b.acct || b.agent])}</span></div>`).join('') +
     (kind === 'default' ? '<div class="note">New sessions in this project, and work the home screen hands to Tsukuru, use it unless you choose otherwise.</div>'
       : `<div class="note">${esc(S.name)} remembers your choice for its next sessions.</div>`);
+  send({ type: 'usage' });  // the numbers are asked afresh while the list is open
   m.hidden = false;
   const r = anchor.getBoundingClientRect(), h = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px';
@@ -846,24 +847,28 @@ setInterval(() => { if (S.view === 'now') send({ type: 'now' }); }, 5000);
 setInterval(() => { if (S.view === 'now') drawNow(); }, 30000);
 
 // --- the plan's limits: a level per window, the number beside it, red only near the end --------------
-// Each Claude account has its own plan: show the one the session in view is with (a new session: the
-// account chosen for it; another AI: the project's default Claude, else the first).
+// Each account has its own plan: show the one the session in view is with (a new session: the account
+// chosen for it). Claude, ChatGPT and Gemini each say how much is used (ai_usage.py).
+const usedNow = (w) => w.resets && new Date(w.resets) <= new Date() ? 0 : Math.max(0, Math.min(100, Math.round(w.percent)));
+const useLine = (u) => [['session', 'Session'], ['week', 'Week']].filter(([k]) => u && u[k]).map(([k, n]) => `${n} ${usedNow(u[k])}%`).join(' · ');
 function meterAcct() {
-  const claudeOf = (b) => b && b.agent === 'claude' ? b.acct : '';
-  if (!S.sid || S.sid.startsWith('new:')) { const a = claudeOf(bOf(S.pick)); if (a) return a; }
-  else { const x = S.sessions.find((y) => y.id === S.sid) || (S.all || []).find((y) => y.id === S.sid) || {}; if (x.acctId && sessionAgent() === 'claude') return x.acctId; }
-  return claudeOf(defOf()) || S.acctId || Object.keys(S.limits)[0];
+  const who = (b) => b ? b.acct || b.agent : '', fresh = !S.sid || S.sid.startsWith('new:'), agent = sessionAgent();
+  if (fresh) { const a = who(bOf(S.pick)); if (a) return a; }
+  else { const x = S.sessions.find((y) => y.id === S.sid) || (S.all || []).find((y) => y.id === S.sid) || {}; if (x.acctId) return x.acctId; }
+  const same = [bOf(S.pick), defOf(), ...S.builders].find((b) => b && b.agent === agent);
+  return who(same) || (agent === 'claude' ? S.acctId || '' : agent);
 }
 function drawMeter() {
   const L = S.limits[meterAcct()], el = $('meter'); if (!el) return;
   if (!L || (!L.session && !L.week)) { el.innerHTML = ''; return; }
   const when = (iso) => { if (!iso) return ''; const d = new Date(iso), h = (d - Date.now()) / 3600000; return h < 20 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { weekday: 'long' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
-  const lv = (name, w) => { if (!w) return ''; const v = Math.max(0, Math.min(100, Math.round(w.percent)));
+  const lv = (name, w) => { if (!w) return ''; const v = usedNow(w);
     return `<span class="lv" title="${name}: ${v}% of the plan used${w.resets ? ', starts again ' + when(w.resets) : ''}">${name}<span class="bar"><i class="${v >= 90 ? 'hot' : ''}" style="width:${v}%"></i></span><span class="num">${v}%</span></span>`; };
   el.innerHTML = `<div class="meter">${lv('Session', L.session)}${lv('Week', L.week)}</div>`;
 }
 window.limits = (all) => { S.limits = all || {}; drawMeter(); };
-window.limitsOf = (d) => { S.limits[d.acct] = d.limits; drawMeter(); };
+window.limitsOf = (d) => { S.limits[d.acct] = d.limits; drawMeter();
+  const u = document.querySelector(`#aiMenu:not([hidden]) [data-use="${CSS.escape(d.acct)}"]`); if (u) u.textContent = useLine(d.limits); };
 
 // --- checks after each turn ---------------------------------------------------------------------------
 // Kept by session: sessions on their own branch are checked apart, each in its worktree. Sessions in the

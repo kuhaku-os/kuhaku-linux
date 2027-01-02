@@ -572,6 +572,8 @@ class ClaudeJobs(Home):
                 run["wh"], run["wh_from"] = jobs.energy_wh(run["seconds"], cpu, watts)
                 if not anon:
                     jobs.log_run(run)
+                if kind == "codex":  # Claude Code says it while it works; Codex is asked after
+                    self.refresh_usage([who["id"]], force=True)
                 if kind == "claude" and not anon:
                     self.ready_next(argv, acct, env, session_id if result else None)
         if lost and not result:

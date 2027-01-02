@@ -22,6 +22,7 @@ import time
 import uuid
 from pathlib import Path
 
+import ai_usage
 import claude_accounts as accounts
 import kuhaku_cap
 import tsukuru_work as work
@@ -190,6 +191,10 @@ def builder(state, root, want=None):
         b = next((x for x in every if x["id"] == ident), None)
         if b:
             return b
+    dev = accounts.pick(purpose="dev")  # ChatGPT chosen for dev tools in Settings
+    b = next((x for x in every if x["agent"] == accounts.kind(dev) and x["acct"] == dev["id"]), None)
+    if b:
+        return b
     cur = f"claude:{account()['id']}"
     return next((x for x in every if x["id"] == cur), every[0])
 
@@ -215,6 +220,11 @@ def find_builder(word):
     words = w.replace("·", " ").replace(":", " ").split()
     agent = next((aliases[x] for x in words if x in aliases), "claude")
     sets = [x for x in words if x not in aliases and x != "claude"]
+    # A set's own name first ("Acme", "Client A"): an older id may still say what a set was once called.
+    for b in every:
+        named = accounts.pick(ident=b["acct"]).get("set", "") if b["acct"] else ""
+        if sets and b["agent"] == agent and named.lower() == " ".join(sets):
+            return b
     for b in every:
         if b["agent"] != agent:
             continue
@@ -326,6 +336,7 @@ def sessions(root, limit=14, names=None, closed=(), with_closed=False):
                     "at": f.stat().st_mtime,
                     "closed": f.stem in closed,
                     "acct": "",
+                    "acctId": data.get("acct") or "",
                     "agent": data.get("agent") or "codex",
                 }
             )
@@ -1218,10 +1229,18 @@ class Runner:
             b.pop("running", None)
         keep(root, sid, data)
         self.answered[sid] = last_text
+        if data.get("acct"):  # Codex does not say how much of the plan is used while it works
+            self.refresh_usage([data["acct"]], force=True)
         self.emit(
             "busy",
             {"root": root, "sid": sid, "busy": False, "needs": last_text.rstrip().endswith("?"), "at": time.time()},
         )
+
+    def refresh_usage(self, idents=None, force=False):
+        """Ask how much of each AI's plan is used (ai_usage.py); each answer comes as "limits"."""
+        if idents is None:
+            idents = ai_usage.telling() + ([ai_usage.AGY] if agy() else [])
+        ai_usage.refresh(idents, lambda ident, lim: self.emit("limits", {"acct": ident, "limits": lim}), force)
 
     # --- Gemini, through Google's Antigravity CLI ---------------------------------------------
     AGY_VERBS = {
